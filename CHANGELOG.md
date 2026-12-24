@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-beta.3 — 2026-12-24
 - **Added:** agents whose model can see now receive the pictures you attach, up to the four most recent. PNG, JPEG, WebP and GIF all work. Pictures follow the same privacy rule as text.
 - **Added:** Settings → Inference → Pictures (Auto, Always send, Never send).
 - **Fixed:** errors a model server reports in the middle of a reply were ignored; they are now shown.

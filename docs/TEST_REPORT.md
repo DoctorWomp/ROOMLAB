@@ -1,6 +1,6 @@
 # RoomLab test report
 
-## Unreleased (pictures)
+## 0.1.0-beta.3 — 2026-12-24 (pictures)
 
 | Suite | Result |
 |---|---|

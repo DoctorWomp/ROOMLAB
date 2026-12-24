@@ -1,4 +1,12 @@
-# RoomLab 0.1.0-beta.2 — release notes
+# RoomLab 0.1.0-beta.3 — release notes
+
+- Agents whose model can see now receive the pictures you attach (tested with Gemma 4 in LM Studio).
+- Pictures in private messages stay private until you share them.
+- Settings → Inference → Pictures: Auto, Always send or Never send.
+
+Update the same way as described for beta.2 below.
+
+# 0.1.0-beta.2
 
 **Update recommended:** in beta.1 an agent's reply to a direct message was posted to the whole room.
 
