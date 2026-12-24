@@ -1,4 +1,13 @@
-# RoomLab 0.1.0-beta.3 — release notes
+# RoomLab 0.1.0-beta.4 — release notes
+
+- Every message you address to an agent gets its own reply. Correct answers are no longer dropped over a malformed reaction.
+- 🧠 Thinking button next to Send: on is more careful, off is several times faster. Each reply shows its time and mode.
+- Several agents can reply at once (Settings → Inference, default 2). Replies that include pictures run alone.
+- The window opens wide enough to show everything without scrolling sideways.
+
+Update the same way as described for beta.2 below. The database is upgraded on first start, after a backup.
+
+# 0.1.0-beta.3
 
 - Agents whose model can see now receive the pictures you attach (tested with Gemma 4 in LM Studio).
 - Pictures in private messages stay private until you share them.
