@@ -11,7 +11,7 @@ function Attachment({ runId, id }: { runId: string; id: string }) {
     api.getAttachment(runId, id).then(setSrc).catch((e) => setErr(errText(e)));
   }, [runId, id]);
   if (err) return <div className="small faint">[image unavailable to this view]</div>;
-  return src ? <img className="att" src={src} alt="Attached image (shown to you; text-only agents cannot see it)" /> : <div className="small faint">loading image…</div>;
+  return src ? <img className="att" src={src} alt="Attached picture" /> : <div className="small faint">loading image…</div>;
 }
 
 const confClass = (c?: string | null) => (c === "HELD_OPEN" ? "amber" : c === "COMMIT" ? "green" : "cyan");

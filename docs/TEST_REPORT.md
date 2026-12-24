@@ -1,5 +1,17 @@
 # RoomLab test report
 
+## Unreleased (pictures)
+
+| Suite | Result |
+|---|---|
+| Rust core + integration | **79 passed, 0 failed** (2 opt-in real tests not run) |
+| Frontend unit | **7 passed** |
+| GUI smoke on the built `RoomLab.exe` (demo) | **22/22 checks passed** |
+| GUI with Gemma 4 26B in LM Studio, `real_model.mjs` | **7/7 checks passed**; it read a green triangle and "4817" from a WebP picture |
+| Picture code broken on purpose in three ways | each caught by `p2_pictures.rs` |
+
+This covers T51 for agents that see pictures directly. Refused pictures were tested against a stand-in server only.
+
 ## 0.1.0-beta.2 — 2026-12-24
 
 | Suite | Result |

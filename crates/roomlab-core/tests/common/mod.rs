@@ -82,11 +82,29 @@ pub fn point_provider_at(e: &Engine, base: &str, model: &str) {
 pub struct StubLog {
     pub requests: Arc<Mutex<Vec<(String, String, String)>>>, // (request line, headers, body)
     pub max_concurrent: Arc<AtomicUsize>,
+    /// Report the model as able to see pictures, the way LM Studio does.
+    pub vision: Arc<std::sync::atomic::AtomicBool>,
+    /// How the server refuses a request that contains pictures.
+    pub refuse_pictures: Arc<Mutex<Refusal>>,
     current: Arc<AtomicUsize>,
     calls: Arc<AtomicUsize>,
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum Refusal {
+    #[default]
+    No,
+    /// llama-server without a vision part answers HTTP 500.
+    Http,
+    /// Some servers answer 200 and report the error inside the stream.
+    InStream,
+}
+
 impl StubLog {
+    /// The parsed JSON of every chat request, in order.
+    pub fn chats(&self) -> Vec<serde_json::Value> {
+        self.requests.lock().unwrap().iter().filter(|r| r.0.contains("/chat/completions")).map(|r| serde_json::from_str(&r.2).unwrap()).collect()
+    }
     pub fn chat_calls(&self) -> usize {
         self.requests.lock().unwrap().iter().filter(|r| r.0.contains("/chat/completions")).count()
     }
@@ -147,8 +165,22 @@ pub async fn start_stub(replies: Vec<String>, chunk_delay_ms: u64) -> Stub {
                     let _ = sock.write_all(resp.as_bytes()).await;
                     return;
                 }
+                if line.starts_with("GET") && line.contains("/api/v0/models") && log.vision.load(Ordering::SeqCst) {
+                    let j = r#"{"data":[{"id":"stub-model","type":"vlm","state":"loaded"},{"id":"stub-model-2","type":"llm","state":"loaded"}]}"#;
+                    let _ = sock.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{j}", j.len()).as_bytes()).await;
+                    return;
+                }
                 if line.starts_with("GET") {
                     let _ = sock.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+                    return;
+                }
+                let refusal = *log.refuse_pictures.lock().unwrap();
+                if refusal != Refusal::No && body.contains("image_url") {
+                    let (status, kind, b) = match refusal {
+                        Refusal::Http => ("500 Internal Server Error", "application/json", r#"{"error":{"message":"image input is not supported"}}"#.to_string()),
+                        _ => ("200 OK", "text/event-stream", "event: error\ndata: {\"error\":{\"message\":\"image input is not supported\"}}\n\n".to_string()),
+                    };
+                    let _ = sock.write_all(format!("HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}", b.len()).as_bytes()).await;
                     return;
                 }
                 let idx = log.calls.fetch_add(1, Ordering::SeqCst);

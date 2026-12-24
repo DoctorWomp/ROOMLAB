@@ -68,6 +68,26 @@ try {
   record("T21 real model reply committed with model id label (not DEMO)", !txt.includes("DEMO") && txt.includes(model), txt.replace(/\s+/g, " ").slice(0, 200));
   const drafts = await page.locator(".msg.draft").count();
   record("T20 draft cleared after final commit", drafts === 0);
+
+  // T51: the model must describe shapes it could only know from the pixels. WebP also proves conversion.
+  const webp = await page.evaluate(() => {
+    const c = Object.assign(document.createElement("canvas"), { width: 480, height: 300 }), g = c.getContext("2d");
+    g.fillStyle = "white"; g.fillRect(0, 0, 480, 300);
+    g.fillStyle = "#1e8a3c"; g.beginPath(); g.moveTo(130, 60); g.lineTo(220, 230); g.lineTo(40, 230); g.fill();
+    g.fillStyle = "black"; g.font = "bold 64px sans-serif"; g.fillText("4817", 270, 170);
+    return c.toDataURL("image/webp", 0.95).split(",")[1];
+  });
+  await page.locator('input[type="file"]').setInputFiles({ name: "holiday.webp", mimeType: "image/webp", buffer: Buffer.from(webp, "base64") });
+  await page.getByText("holiday.webp").waitFor({ timeout: 10000 });
+  await box.fill("@Nova what shape and colour is on the left, and what number is written on the right?");
+  await box.press("Enter");
+  const before = await page.locator("article.msg").filter({ hasText: model }).count();
+  const reply = page.locator("article.msg").filter({ hasText: model }).nth(before);
+  await reply.waitFor({ timeout: 300000 });
+  const seen = (await reply.innerText()).toLowerCase();
+  await sleep(500);
+  await page.screenshot({ path: path.join(shots, "14_real_model_sees_picture.png") });
+  record("T51 real model describes the attached picture", seen.includes("triang") && seen.includes("green") && seen.includes("4817"), seen.replace(/\s+/g, " ").slice(0, 220));
   // Metrics tab shows measured latency.
   await page.getByRole("button", { name: /Observatory/ }).click();
   await page.getByRole("tab", { name: "Metrics" }).click();

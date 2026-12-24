@@ -66,7 +66,7 @@ export interface AgentProfile {
 
 export interface ProviderConfig {
   provider_kind: ProviderKind; base_url: string; model_id?: string | null; remote_acknowledged: boolean;
-  timeout_secs: number; temperature: number; reasoning_allowance_tokens: number;
+  timeout_secs: number; temperature: number; reasoning_allowance_tokens: number; pictures?: "AUTO" | "ON" | "OFF";
 }
 
 export interface Settings {

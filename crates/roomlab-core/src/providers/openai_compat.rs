@@ -109,6 +109,25 @@ pub async fn lmstudio_loaded_models(ep: &Endpoint) -> Option<Vec<ModelInfo>> {
     )
 }
 
+/// Does this server say the model can see pictures? None when it doesn't say.
+pub async fn reports_vision(ep: &Endpoint, model: &str) -> Option<bool> {
+    if let Some(v) = lmstudio_loaded_models(ep).await.and_then(|ms| ms.into_iter().find(|m| m.id == model)).and_then(|m| m.vision) {
+        return Some(v);
+    }
+    let root = ep.base_url.trim_end_matches('/').trim_end_matches("/v1").to_string();
+    let c = ep.client(Duration::from_secs(3)).ok()?;
+    // llama-server
+    if let Ok(r) = ep.auth(c.get(format!("{root}/props"))).send().await {
+        if let Some(v) = r.json::<Value>().await.ok().and_then(|v| v.pointer("/modalities/vision").and_then(|x| x.as_bool())) {
+            return Some(v);
+        }
+    }
+    // Ollama
+    let r = ep.auth(c.post(format!("{root}/api/show")).json(&json!({"model": model}))).send().await.ok()?;
+    let v: Value = r.json().await.ok()?;
+    Some(v.get("capabilities")?.as_array()?.iter().any(|x| x == "vision"))
+}
+
 pub async fn health(ep: &Endpoint) -> ProviderHealth {
     let t0 = Instant::now();
     let loop_ok = is_loopback(&ep.base_url);
@@ -144,10 +163,19 @@ pub struct Usage {
     pub reasoning_tokens: Option<i64>,
 }
 
+/// A picture prepared for the model, with the name the prompt text uses for it.
+#[derive(Clone, Debug)]
+pub struct Picture {
+    pub label: String,
+    pub data_url: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct GenRequest {
     pub model: String,
     pub messages: Vec<ChatMsg>,
+    /// Sent with the first user message, before its text.
+    pub pictures: Vec<Picture>,
     pub max_tokens: i64,
     pub temperature: f32,
 }
@@ -163,12 +191,39 @@ pub struct GenResult {
     pub cancelled: bool,
 }
 
+impl GenRequest {
+    fn messages_json(&self) -> Value {
+        let mut pictures = &self.pictures[..];
+        self.messages
+            .iter()
+            .map(|m| {
+                if m.role != "user" || pictures.is_empty() {
+                    return json!(m);
+                }
+                let mut parts = vec![];
+                for p in std::mem::take(&mut pictures) {
+                    parts.push(json!({"type": "text", "text": p.label}));
+                    parts.push(json!({"type": "image_url", "image_url": {"url": p.data_url}}));
+                }
+                parts.push(json!({"type": "text", "text": m.content}));
+                json!({"role": m.role, "content": parts})
+            })
+            .collect()
+    }
+}
+
+/// The server answered but would not process the request, as opposed to being unreachable or slow.
+pub fn is_refusal(e: &CoreError) -> bool {
+    matches!(e, CoreError::Provider(m) if m.starts_with("HTTP ") || m.starts_with(STREAM_ERROR))
+}
+const STREAM_ERROR: &str = "The model server reported an error: ";
+
 /// Streaming chat completion. `on_delta` receives each content fragment as it arrives.
 pub async fn chat_stream(ep: &Endpoint, req: &GenRequest, cancel: &AtomicBool, on_delta: &mut (dyn FnMut(&str) + Send)) -> Result<GenResult> {
     let c = ep.client(Duration::from_secs(ep.timeout_secs.max(5)))?;
     let body = json!({
         "model": req.model,
-        "messages": req.messages,
+        "messages": req.messages_json(),
         "max_tokens": req.max_tokens,
         "temperature": req.temperature,
         "stream": true,
@@ -201,6 +256,10 @@ pub async fn chat_stream(ep: &Endpoint, req: &GenRequest, cancel: &AtomicBool, o
                 break 'outer;
             }
             let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
+            if let Some(e) = v.get("error").filter(|e| !e.is_null()) {
+                let why = e.get("message").and_then(|m| m.as_str()).map(String::from).unwrap_or_else(|| e.to_string());
+                return Err(CoreError::Provider(format!("{STREAM_ERROR}{}", why.chars().take(300).collect::<String>())));
+            }
             if let Some(m) = v.get("model").and_then(|m| m.as_str()) {
                 out.model.get_or_insert_with(|| m.to_string());
             }
@@ -233,7 +292,7 @@ pub async fn chat_stream(ep: &Endpoint, req: &GenRequest, cancel: &AtomicBool, o
 /// Non-streaming completion (used for the single bounded repair request).
 pub async fn chat_once(ep: &Endpoint, req: &GenRequest) -> Result<GenResult> {
     let c = ep.client(Duration::from_secs(ep.timeout_secs.max(5)))?;
-    let body = json!({"model": req.model, "messages": req.messages, "max_tokens": req.max_tokens, "temperature": req.temperature, "stream": false});
+    let body = json!({"model": req.model, "messages": req.messages_json(), "max_tokens": req.max_tokens, "temperature": req.temperature, "stream": false});
     let t0 = Instant::now();
     let resp = ep.auth(c.post(ep.url("chat/completions")).json(&body)).send().await.map_err(|e| CoreError::Provider(diagnose(&ep.base_url, &e)))?;
     let resp = resp.error_for_status().map_err(|e| CoreError::Provider(diagnose(&ep.base_url, &e)))?;

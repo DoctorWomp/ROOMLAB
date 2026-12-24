@@ -6,6 +6,7 @@
 | Only delivered observations reach a prompt | `comms.rs` delivery → `observations`; `context.rs` joins reader's observations only | T04, T14, T28 |
 | Knowledge ACL deny-by-default, filtered inside SQL | `knowledge.rs` `AUTH_SQL` | T28, T29, T38 |
 | DM replies stay private; public prompts carry no private material | `audience.rs` (Gate), `scheduler.rs` `private_with`, `actions.rs` `keep_private` | `p1_private_audience.rs` |
+| Pictures follow the same rule; copies sent to a model lose hidden data (EXIF/GPS); remote servers get them only on *Always send* | `context.rs` `compile`, `attachments.rs` `for_model`, `runner.rs` `can_see` | `p2_pictures.rs` |
 | Unauthorized == nonexistent | `knowledge::read_resource` | T38 |
 | World truth / sealed keys never to agents | `KnowledgeKind::WorldTruth`, `HiddenTestKey` + `Sealed/OperatorOnly` excluded from `AUTH_SQL` | T29, T42, T49 |
 | Narrator cannot add facts | `narrative::validate_grounding`; deterministic renderer receives observable facts only | T43 |

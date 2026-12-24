@@ -39,6 +39,7 @@ macro_rules! screaming_enum {
 screaming_enum!(OriginKind { Human, Agent, Narrator, World, Tool, System });
 screaming_enum!(AudienceScope { RoomMembers, Direct, ParentOnly, Location, OperatorOnly, ActorOnly, Public });
 screaming_enum!(Modality { Text, Image, Mixed });
+screaming_enum!(PictureMode { Auto, On, Off });
 screaming_enum!(RenderStatus { Draft, Final });
 screaming_enum!(ObsChannel { RoomChat, Direct, WorldLocal, Task, System, Reveal });
 screaming_enum!(ObsKind {
@@ -542,10 +543,18 @@ pub struct ProviderConfig {
     /// Added to each turn's visible-output ceiling; actual usage is still charged to the run budget.
     #[serde(default)]
     pub reasoning_allowance_tokens: i64,
+    /// Send chat pictures to the model. AUTO: only to a server on this computer that reports the
+    /// model can see. ON also covers remote servers and servers that don't say.
+    #[serde(default = "picture_auto")]
+    pub pictures: PictureMode,
     /// Never serialized; supplied per session from memory only.
     #[serde(skip)]
     #[schemars(skip)]
     pub api_key: Option<String>,
+}
+
+fn picture_auto() -> PictureMode {
+    PictureMode::Auto
 }
 
 impl Default for ProviderConfig {
@@ -558,6 +567,7 @@ impl Default for ProviderConfig {
             timeout_secs: 120,
             temperature: 0.7,
             reasoning_allowance_tokens: 0,
+            pictures: PictureMode::Auto,
             api_key: None,
         }
     }

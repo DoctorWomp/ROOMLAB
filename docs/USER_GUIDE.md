@@ -20,8 +20,10 @@
 ## Composer
 
 Enter sends, Shift+Enter adds a line. Type `@` to mention (↑/↓ + Tab). The visibility selector sends
-to everyone or privately to one member. 🖼 attaches an image (PNG/JPEG/WebP/GIF ≤ 8 MB); agents
-without a vision route only learn that an image is present.
+to everyone or privately to one member. 🖼 attaches an image (PNG/JPEG/WebP/GIF ≤ 8 MB). An
+agent whose model can see gets the picture itself; others only learn that one is attached. Pictures follow the
+same privacy rule as text. Settings → Inference → *Pictures*: **Auto** sends them only to a model on this
+computer that reports it can see, **Always send** covers remote or unknown servers, **Never send** turns it off.
 
 ## Private messages and notes
 
@@ -76,6 +78,6 @@ reply. Advanced → Managed llama-server starts your own llama-server bound to 1
 
 ## Scenario pack
 
-Run menu → Scenario pack: C001 signal bid, C002 held open, C003 image (scripted; real vision blocked),
+Run menu → Scenario pack: C001 signal bid, C002 held open, C003 image (add a model-backed agent to test real sight),
 G001 roles, G002 spawn control (1 slot), G003 compete/cooperate (controlled), S001 library secret,
 S002 summon relay, S003 hidden passage, X001 crucible, X002 sealed intent, SEC001 private-note leak test.

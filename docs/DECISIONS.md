@@ -67,3 +67,10 @@ results from private turns, so the model has nothing to paraphrase. Consequences
 - TRUSTED_DISCRETION is a per-room experiment setting that lifts the filter. DM replies stay private even there.
 - The prompt never tells an agent that something was held back, since that would reveal a private message exists.
 Fixes a beta defect: a reply to a DM was posted to the whole room.
+
+**ADR-016 Pictures go to the model as pictures, chosen by the same filter as text.** The context builder lists the
+attachments of messages the turn's audience may see, so a DM picture can't enter a public turn. The gateway sends
+at most four, re-encoded as PNG or JPEG, numbered to match the text. RoomLab asks the server whether the model can
+see instead of guessing from its name. If a request with pictures is refused, the turn is retried once without them,
+the agent is told it can't see, and the operator gets a notice. Those pictures are not sent to that model again
+until RoomLab restarts.

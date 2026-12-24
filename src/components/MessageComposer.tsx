@@ -68,11 +68,11 @@ export default function MessageComposer({ runId, room, disabledReason }: { runId
       {atts.length > 0 && (
         <div className="row small" style={{ marginBottom: 6 }}>
           {atts.map((a) => <span key={a.id} className="badge outline">🖼 {a.name} <button className="btn ghost sm" onClick={() => setAtts(atts.filter((x) => x.id !== a.id))} aria-label="Remove attachment">✕</button></span>)}
-          <span className="faint">Text-only agents receive only “image_attachment_present”.</span>
+          <span className="faint">Agents whose model can see get the picture. Others are only told that one is attached.</span>
         </div>
       )}
       <div className="row" style={{ alignItems: "flex-end" }}>
-        <button className="btn" onClick={() => fileRef.current?.click()} disabled={!!disabledReason} aria-label="Attach image" title="Attach image (PNG, JPEG, WebP, GIF ≤ 8 MB)">🖼</button>
+        <button className="btn" onClick={() => fileRef.current?.click()} disabled={!!disabledReason || room.kind === "STORY"} aria-label="Attach image" title={room.kind === "STORY" ? "Pictures aren't supported in Story rooms yet" : "Attach image (PNG, JPEG, WebP, GIF ≤ 8 MB)"}>🖼</button>
         <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ""; }} />
         <textarea
           ref={taRef}

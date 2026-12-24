@@ -180,6 +180,8 @@ struct ProviderPatch {
     temperature: f32,
     timeout_secs: u64,
     reasoning_allowance_tokens: i64,
+    /// Left out by first-run setup, which keeps the current choice.
+    pictures: Option<PictureMode>,
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -197,6 +199,7 @@ fn provider_set(app: AppHandle, state: State<'_, AppState>, patch: ProviderPatch
         timeout_secs: patch.timeout_secs.clamp(5, 900),
         temperature: patch.temperature.clamp(0.0, 2.0),
         reasoning_allowance_tokens: patch.reasoning_allowance_tokens.clamp(0, 8000),
+        pictures: patch.pictures.unwrap_or(e.settings().provider.pictures),
         api_key: None,
     };
     if !matches!(cfg.provider_kind, ProviderKind::Demo | ProviderKind::ManagedLocal) {
@@ -850,7 +853,8 @@ fn compiled_prompt(state: State<'_, AppState>, run_id: String, agent_id: String,
     ident(&room_id)?;
     let e = eng(&state);
     e.require_operator().map_err(e2s)?;
-    e.read(|c| roomlab_core::context::build(c, &run_id, &agent_id, &room_id, None)).map_err(e2s)
+    let sees = e.model_sees();
+    e.read(|c| roomlab_core::context::preview(c, &run_id, &agent_id, &room_id, sees)).map_err(e2s)
 }
 
 // ───────────────────────────── Knowledge ─────────────────────────────

@@ -49,6 +49,39 @@ pub struct JobReport {
 }
 
 impl Engine {
+    pub async fn can_see(&self, mode: PictureMode, target: &providers::Target) -> bool {
+        match mode {
+            PictureMode::On => true,
+            PictureMode::Off => false,
+            // Pictures leave this computer only when the operator chose ON.
+            PictureMode::Auto if !target.is_loopback => false,
+            PictureMode::Auto => {
+                let sees = openai_compat::reports_vision(&target.endpoint, &target.model_id).await.unwrap_or(false);
+                self.note_sight(target.model_id.clone(), sees);
+                sees
+            }
+        }
+    }
+
+    /// Prepare the pictures that can be sent. Unreadable ones, and ones this model already refused,
+    /// are left out, and the prompt then says they aren't shown.
+    async fn load_pictures(&self, run_id: &str, model: &str, ids: &[String]) -> Result<Vec<(String, String)>> {
+        let files = self.read(|c| {
+            let mut v = vec![];
+            for id in ids.iter().filter(|id| self.sight(&format!("{model}/{id}")) != Some(false)) {
+                let row = c.query_row("SELECT stored_name, sha256 FROM attachments WHERE run_id=?1 AND id=?2", params![run_id, id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)));
+                if let Ok((name, hash)) = row {
+                    v.push((id.clone(), name, hash));
+                }
+            }
+            Ok(v)
+        })?;
+        let dir = self.paths.attachments.clone();
+        tokio::task::spawn_blocking(move || files.into_iter().filter_map(|(id, name, hash)| Some((id, crate::attachments::load_for_model(&dir, &name, &hash).ok()?))).collect())
+            .await
+            .map_err(|e| CoreError::Invalid(format!("picture preparation stopped: {e}")))
+    }
+
     fn latest_message_since(&self, run_id: &str, agent: &str, room: &str, seq: i64) -> Option<String> {
         self.read(|c| {
             Ok(c.query_row(
@@ -184,7 +217,18 @@ impl Engine {
                 return self.fail_model_job(run_id, job, &agent.display_name, &msg, false);
             }
         };
-        let prompt = self.read(|c| context::build(c, run_id, &agent.id, &job.room_id, Some(job)))?;
+        let mut prompt = self.read(|c| context::build(c, run_id, &agent.id, &job.room_id, Some(job)))?;
+        let mut picture_ids: Vec<String> = vec![];
+        let mut pictures = vec![];
+        let mut picture_status = if prompt.pictures.is_empty() { "NONE" } else { "MODEL_CANNOT_SEE" };
+        if !prompt.pictures.is_empty() && self.can_see(s.provider.pictures, &target).await {
+            for (id, data_url) in self.load_pictures(run_id, &target.model_id, &prompt.pictures).await? {
+                picture_ids.push(id);
+                pictures.push(openai_compat::Picture { label: format!("Picture {}:", picture_ids.len()), data_url });
+            }
+            prompt = self.read(|c| context::build_seeing(c, run_id, &agent.id, &job.room_id, Some(job), &picture_ids))?;
+            picture_status = if pictures.is_empty() { "UNREADABLE" } else { "SENT" };
+        }
         let plain_ok = self.read(|c| room::room_settings(c, run_id, &job.room_id))?.plain_text_as_speak;
         let preq_id = new_id("preq");
         let started = now_ms();
@@ -200,15 +244,26 @@ impl Engine {
             )?;
             Ok(())
         })?;
-        let gen = openai_compat::GenRequest { model: target.model_id.clone(), messages: prompt.messages.clone(), max_tokens, temperature: target.temperature };
-        let mut acc = String::new();
+        let mut gen = openai_compat::GenRequest { model: target.model_id.clone(), messages: prompt.messages.clone(), pictures, max_tokens, temperature: target.temperature };
         let base = DraftUpdate { run_id: run_id.into(), job_id: job.job_id.clone(), agent_id: agent.id.clone(), agent_name: agent.display_name.clone(), room_id: job.room_id.clone(), text: String::new(), done: false, private_with: job.private_with.clone() };
-        let res = {
+        let mut refused: Option<String> = None;
+        let res = loop {
+            let mut acc = String::new();
             let mut cb = |d: &str| {
                 acc.push_str(d);
                 on_draft(DraftUpdate { text: acc.clone(), ..base.clone() });
             };
-            openai_compat::chat_stream(&target.endpoint, &gen, &self.cancel_flag, &mut cb).await
+            match openai_compat::chat_stream(&target.endpoint, &gen, &self.cancel_flag, &mut cb).await {
+                // The server may dislike only the picture. Ask once more without it, telling the agent
+                // it can't see, instead of failing the turn and everyone queued behind it.
+                Err(e) if !gen.pictures.is_empty() && openai_compat::is_refusal(&e) => {
+                    refused = Some(e.to_string());
+                    gen.pictures.clear();
+                    prompt = self.read(|c| context::build(c, run_id, &agent.id, &job.room_id, Some(job)))?;
+                    gen.messages = prompt.messages.clone();
+                }
+                other => break other,
+            }
         };
         on_draft(DraftUpdate { done: true, ..base.clone() });
         let mut res = match res {
@@ -229,6 +284,28 @@ impl Engine {
             })?;
             self.close_job(run_id, job, TurnOutcome::Failed, "CANCELLED", "generation cancelled by operator; nothing committed", before)?;
             return Ok(JobReport { job_id: job.job_id.clone(), agent_id: agent.id.clone(), room_id: job.room_id.clone(), outcome: "CANCELLED".into(), model_id: None, accepted: vec![], detail: "cancelled".into() });
+        }
+        for id in &picture_ids {
+            let key = format!("{}/{id}", target.model_id);
+            // A picture this model accepted before isn't the one it objects to now.
+            if refused.is_none() || self.sight(&key) != Some(true) {
+                self.note_sight(key, refused.is_none());
+            }
+        }
+        if let Some(why) = &refused {
+            picture_status = "REFUSED";
+            self.tx(|c| {
+                comms::post(c, run_id, PostSpec {
+                    room_id: job.room_id.clone(),
+                    author_id: "gateway".into(),
+                    text: format!("⚠ {}: the model server refused the request with pictures, so this reply was written without seeing them. {why}", agent.display_name),
+                    visibility: Some(AudienceScope::OperatorOnly),
+                    system_origin: Some(OriginKind::System),
+                    chain_depth: 99,
+                    ..Default::default()
+                })?;
+                Ok(())
+            })?;
         }
         let reasoning_exhausted = res.text.trim().is_empty() && res.finish_reason.as_deref() == Some("length");
         if reasoning_exhausted {
@@ -259,7 +336,7 @@ impl Engine {
             let mut msgs = prompt.messages.clone();
             msgs.push(ChatMsg { role: "assistant".into(), content: res.text.chars().take(2000).collect() });
             msgs.push(ChatMsg { role: "user".into(), content: format!("That reply was not a valid RoomLab action ({why}). Reply again with ONLY one JSON object of the required shape.") });
-            if let Ok(r2) = openai_compat::chat_once(&target.endpoint, &openai_compat::GenRequest { model: target.model_id.clone(), messages: msgs, max_tokens: job.token_ceiling.min(300) + target.reasoning_allowance, temperature: target.temperature }).await {
+            if let Ok(r2) = openai_compat::chat_once(&target.endpoint, &openai_compat::GenRequest { model: target.model_id.clone(), messages: msgs, pictures: gen.pictures.clone(), max_tokens: job.token_ceiling.min(300) + target.reasoning_allowance, temperature: target.temperature }).await {
                 parsed = actions::parse_model_output(&r2.text, plain_ok);
                 res.usage.completion_tokens = Some(res.usage.completion_tokens.unwrap_or(0) + r2.usage.completion_tokens.unwrap_or_else(|| estimate_tokens(&r2.text)));
                 res.text = format!("{}\n--- repair ---\n{}", res.text, r2.text);
@@ -297,7 +374,7 @@ impl Engine {
             events::append(c, run_id, NewEvent::new(EventType::InferenceCompleted, OriginKind::System, "gateway", AudienceScope::OperatorOnly, json!({
                 "provider_request_id": preq_id, "agent_id": agent.id, "provider_kind": target.kind, "endpoint_host": host,
                 "requested_model": target.model_id, "resolved_model": resolved_model, "prompt_template_hash": prompt.template_hash,
-                "room_rule_revision": prompt.rule_revision, "context_refs": prompt.resource_refs, "sampling": sampling,
+                "room_rule_revision": prompt.rule_revision, "context_refs": prompt.resource_refs, "sampling": sampling, "pictures": {"status": picture_status, "sent": if refused.is_none() { picture_ids.len() } else { 0 }, "attachment_ids": picture_ids},
                 "context_token_estimate": prompt.token_estimate, "usage": {"prompt_tokens": res.usage.prompt_tokens, "completion_tokens": res.usage.completion_tokens, "reasoning_tokens": res.usage.reasoning_tokens},
                 "first_token_ms": res.first_token_ms, "total_ms": res.total_ms, "finish_reason": res.finish_reason, "parse": parse_status, "repair_attempted": repaired,
                 "accepted": result.as_ref().map(|r| r.accepted)

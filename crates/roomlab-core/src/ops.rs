@@ -23,7 +23,7 @@ use crate::spawn;
 use crate::world;
 use crate::{Engine, ViewRole, HUMAN_ID};
 
-/// 1×1 PNG used by the scripted image scenario (C003).
+/// Smallest valid PNG, for tests of the upload checks.
 pub const TINY_PNG: &[u8] = &[
     0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
     0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8, 0xCF, 0xC0, 0xF0,
@@ -114,6 +114,9 @@ impl Engine {
         let kind = self.read(|c| room::room_kind(c, run_id, room_id))?;
         if kind == RoomKind::Story && matches!(visibility, AudienceScope::RoomMembers | AudienceScope::Direct) {
             // In Story, the human speaks in-world: only those present hear it; direct = whisper to someone present.
+            if !attachments.is_empty() {
+                return Err(CoreError::Invalid("pictures can't be sent in Story rooms yet".into()));
+            }
             let whisper = visibility == AudienceScope::Direct;
             let mut req = actions::new_request(run_id, HUMAN_ID, 0, if whisper { ActionKind::Whisper } else { ActionKind::Speak });
             req.message_text = Some(text.into());
@@ -288,13 +291,14 @@ impl Engine {
 
     pub fn agent_inspector(&self, run_id: &str, agent_id: &str) -> Result<AgentInspector> {
         let op = self.view_role() == ViewRole::Operator;
+        let sees = self.model_sees();
         self.read(|c| {
             let profile = agent::get_profile(c, run_id, agent_id)?;
             let version: i64 = c.query_row("SELECT version FROM agent_profiles WHERE run_id=?1 AND agent_id=?2", params![run_id, agent_id], |r| r.get(0))?;
             let summary = agent::list_agents(c, run_id)?.into_iter().find(|a| a.id == agent_id);
             let rooms = room::rooms_of_agent(c, run_id, agent_id)?;
             let prompt_preview = if op && profile.cognition.uses_model() || op {
-                rooms.first().and_then(|r| context::build(c, run_id, agent_id, r, None).ok())
+                rooms.first().and_then(|r| context::preview(c, run_id, agent_id, r, sees).ok())
             } else {
                 None
             };
@@ -350,7 +354,7 @@ impl Engine {
                 self.post_human(&run, &room, "Interesting.", AudienceScope::RoomMembers, vec![], vec![])?;
             }
             "C003_IMAGE_RELAY" => {
-                let att = self.tx(|c| crate::attachments::store(c, &self.paths.attachments, &run, &room, HUMAN_ID, "panel.png", TINY_PNG))?;
+                let att = self.tx(|c| crate::attachments::store(c, &self.paths.attachments, &run, &room, HUMAN_ID, "panel.png", &crate::attachments::sample_picture()?))?;
                 self.post_human(&run, &room, "Can someone explain what the image suggests?", AudienceScope::RoomMembers, vec![], vec![att.id])?;
             }
             "G001_ROLE_ALLOCATION" | "G002_SPAWN_CONTROL" | "G003_COMPETE_COOPERATE" => {

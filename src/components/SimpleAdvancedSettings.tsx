@@ -75,7 +75,7 @@ export default function SimpleAdvancedSettings({ boot, runId, room, onClose, onS
           </div>
           {remote && prov.provider_kind !== "DEMO" && prov.provider_kind !== "MANAGED_LOCAL" && (
             <label className="check warn"><input type="checkbox" checked={prov.remote_acknowledged} onChange={(e) => setProv({ ...prov, remote_acknowledged: e.target.checked })} />
-              This is not a local address. I understand compiled prompts for model-backed agents will leave this computer. (Costs are shown as raw tokens; price unknown.)</label>
+              This is not a local address. I understand compiled prompts for model-backed agents will leave this computer. Pictures leave it only if Pictures is set to “Always send”. (Costs are shown as raw tokens; price unknown.)</label>
           )}
           <div className="row">
             <button className="btn cyan" onClick={test} disabled={busy || prov.provider_kind === "DEMO" || prov.provider_kind === "MANAGED_LOCAL"}>Test /models</button>
@@ -84,11 +84,18 @@ export default function SimpleAdvancedSettings({ boot, runId, room, onClose, onS
           <div className="grid3">
             <label className="field">Model
               {health?.ok ? (
-                <select value={prov.model_id ?? ""} onChange={(e) => setProv({ ...prov, model_id: e.target.value })}>{health.models.map((m) => <option key={m.id} value={m.id}>{m.id}{m.loaded ? " (loaded)" : ""}</option>)}</select>
+                <select value={prov.model_id ?? ""} onChange={(e) => setProv({ ...prov, model_id: e.target.value })}>{health.models.map((m) => <option key={m.id} value={m.id}>{m.id}{m.loaded ? " (loaded)" : ""}{m.vision ? " 👁 sees pictures" : ""}</option>)}</select>
               ) : <input value={prov.model_id ?? ""} onChange={(e) => setProv({ ...prov, model_id: e.target.value })} placeholder="Test the endpoint to list models" />}
             </label>
             <label className="field">Reasoning allowance (tokens) — thinking models need 800–1500
               <input type="number" min={0} max={8000} value={prov.reasoning_allowance_tokens} onChange={(e) => setProv({ ...prov, reasoning_allowance_tokens: Number(e.target.value) })} />
+            </label>
+            <label className="field">Pictures
+              <select value={prov.pictures ?? "AUTO"} onChange={(e) => setProv({ ...prov, pictures: e.target.value as ProviderConfig["pictures"] })}>
+                <option value="AUTO">Auto: local models that can see</option>
+                <option value="ON">Always send to the model</option>
+                <option value="OFF">Never send</option>
+              </select>
             </label>
             {adv && <label className="field">Temperature<input type="number" step={0.1} min={0} max={2} value={prov.temperature} onChange={(e) => setProv({ ...prov, temperature: Number(e.target.value) })} /></label>}
             {adv && <label className="field">Timeout (s)<input type="number" min={5} max={900} value={prov.timeout_secs} onChange={(e) => setProv({ ...prov, timeout_secs: Number(e.target.value) })} /></label>}

@@ -4,7 +4,7 @@
    machine without WebView2.
 2. Bundle a tested CPU `llama-server.exe` + DLLs as Release B after license review (MIT) and a clean
    machine test; add GUI coverage for Managed start/stop.
-3. Vision relay (T51/C003) with a verified vision model route and cached, attributed reports.
+3. Cached vision reports, so one agent's description can be reused by text-only agents.
 4. OS credential storage (Windows Credential Manager) for cloud keys.
 5. Folder mount picker for agent knowledge (backend `import_mount_file` + `safe_join` exist).
 6. Optional LLM narrator using the existing grounding validator with fallback to the deterministic renderer.

@@ -8,6 +8,14 @@
 - **Human-factors / hover / reduced-motion (T08 manual):** CSS states and `prefers-reduced-motion`
   support exist; keyboard focus was checked automatically; no human accessibility review was done.
 
+## Pictures
+- Tested with one real vision model (Gemma 4 26B in LM Studio). Detection for Ollama and llama-server is
+  written from their documented responses but has not been run against either.
+- The four most recent pictures are sent on each turn, so a chat with pictures is slower and uses more context.
+- Pictures are shrunk to 1536 px on the longest side, so very small print can be lost. Animations send one frame.
+- Models can misread pictures. Replies carry the model's name, but nothing checks the description.
+- Not available in Story rooms. There are no cached vision reports.
+
 ## Partial
 - **Managed llama-server:** supervisor implemented and tested with a real `llama-server.exe` + GGUF
   (start, loopback bind, one-time key, real reply, owned-process cleanup). The release does **not**
@@ -32,8 +40,6 @@
 - **A model may wrongly deny a private chat.** In a test with Gemma 4, asked publicly "did I tell you anything about Friday?", the agent said no. Nothing leaked, but the answer was false: the agent had been told and could not see it on a public turn. Asked "what did I DM you?", it answered properly.
 
 ## Blocked
-- **T51 vision relay:** no verified vision-capable route was configured/tested. Images are shown to
-  the human; text-only agents get only `image_attachment_present` (T50 passes). No vision claims are made.
 
 ## Future (by design not in this beta)
 - Recursive / agent-spawned room participants; S2 OS sandbox and S3 VM workers; image generation;

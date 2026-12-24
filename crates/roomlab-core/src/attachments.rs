@@ -1,5 +1,6 @@
 //! Image attachments (§11). Stored under a generated id with MIME sniffing, size/dimension
-//! limits and a content hash. Never executed. Text-only agents get `image_attachment_present`.
+//! limits and a content hash. Never executed. Models that can see get a cleaned copy (`for_model`);
+//! the rest get `image_attachment_present`.
 
 use base64::Engine as _;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -13,6 +14,8 @@ use crate::ids::{new_id, now_utc, sha256_hex};
 
 pub const MAX_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_DIM: u32 = 8192;
+/// Longest side sent to a model.
+pub const MODEL_EDGE: u32 = 1536;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct AttachmentInfo {
@@ -127,4 +130,74 @@ pub fn data_url(conn: &Connection, dir: &std::path::Path, run_id: &str, id: &str
     }
     let bytes = std::fs::read(dir.join(stored))?;
     Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+}
+
+/// Read a stored picture and prepare it for a model. The file must still match its recorded hash.
+pub fn load_for_model(dir: &std::path::Path, stored: &str, sha256: &str) -> Result<String> {
+    if stored.contains(['/', '\\']) || stored.contains("..") {
+        return Err(CoreError::Invalid("bad stored name".into()));
+    }
+    let bytes = std::fs::read(dir.join(stored))?;
+    if sha256_hex(&bytes) != sha256 {
+        return Err(CoreError::Invalid("picture file has changed since it was attached".into()));
+    }
+    for_model(&bytes)
+}
+
+/// Decode and re-encode as PNG or JPEG, the formats every server accepts. This turns the picture the
+/// right way up, shrinks it, flattens transparency onto white and drops hidden data such as a
+/// phone's GPS location. Animations become their first frame. Returns a data URL.
+pub fn for_model(bytes: &[u8]) -> Result<String> {
+    use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
+    let bad = |e: image::ImageError| CoreError::Invalid(format!("picture could not be read: {e}"));
+    let mut r = ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_DIM);
+    limits.max_image_height = Some(MAX_DIM);
+    limits.max_alloc = Some(512 * 1024 * 1024);
+    r.limits(limits);
+    let photo = r.format() == Some(ImageFormat::Jpeg);
+    let mut dec = r.into_decoder().map_err(bad)?;
+    let turn = dec.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut img = DynamicImage::from_decoder(dec).map_err(bad)?;
+    if img.width().max(img.height()) > MODEL_EDGE {
+        img = img.resize(MODEL_EDGE, MODEL_EDGE, image::imageops::FilterType::Triangle);
+    }
+    img.apply_orientation(turn);
+    let rgb = if img.color().has_alpha() {
+        let src = img.to_rgba8();
+        image::RgbImage::from_fn(src.width(), src.height(), |x, y| {
+            let [r, g, b, a] = src.get_pixel(x, y).0;
+            let on_white = |c: u8| ((c as u32 * a as u32 + 255 * (255 - a as u32)) / 255) as u8;
+            image::Rgb([on_white(r), on_white(g), on_white(b)])
+        })
+    } else {
+        img.to_rgb8()
+    };
+    let mut out = std::io::Cursor::new(vec![]);
+    let mime = if photo {
+        rgb.write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90)).map_err(bad)?;
+        "image/jpeg"
+    } else {
+        rgb.write_to(&mut out, ImageFormat::Png).map_err(bad)?;
+        "image/png"
+    };
+    Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(out.into_inner())))
+}
+
+/// A simple picture for the scripted image scenario: a red circle beside a blue square.
+pub fn sample_picture() -> Result<Vec<u8>> {
+    let img = image::RgbImage::from_fn(320, 200, |x, y| {
+        let (dx, dy) = (x as i32 - 90, y as i32 - 100);
+        if dx * dx + dy * dy < 55 * 55 {
+            image::Rgb([215, 40, 40])
+        } else if (185..285).contains(&x) && (50..150).contains(&y) {
+            image::Rgb([40, 70, 210])
+        } else {
+            image::Rgb([250, 250, 250])
+        }
+    });
+    let mut out = std::io::Cursor::new(vec![]);
+    img.write_to(&mut out, image::ImageFormat::Png).map_err(|e| CoreError::Invalid(e.to_string()))?;
+    Ok(out.into_inner())
 }

@@ -65,6 +65,9 @@ pub struct Engine {
     secrets: Mutex<HashMap<String, String>>,
     /// Set to request cancellation of the in-flight generation.
     pub cancel_flag: AtomicBool,
+    /// Whether a model could see, and which pictures it accepted (true) or refused (false). Memory
+    /// only: a restart asks again.
+    pub(crate) sight: Mutex<HashMap<String, bool>>,
     /// Owned llama-server sidecar (MANAGED_LOCAL), if started by this app.
     pub managed: tokio::sync::Mutex<Option<providers::managed_llama::ManagedLlama>>,
 }
@@ -80,6 +83,7 @@ impl Engine {
             view_role: RwLock::new(ViewRole::Operator),
             secrets: Mutex::new(HashMap::new()),
             cancel_flag: AtomicBool::new(false),
+            sight: Mutex::new(HashMap::new()),
             managed: tokio::sync::Mutex::new(None),
         };
         e.bootstrap()?;
@@ -189,6 +193,24 @@ impl Engine {
     /// All secret values (for redaction of logs/exports).
     pub fn secret_values(&self) -> Vec<String> {
         self.secrets.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect()
+    }
+
+    pub(crate) fn sight(&self, key: &str) -> Option<bool> {
+        self.sight.lock().unwrap_or_else(|e| e.into_inner()).get(key).copied()
+    }
+
+    pub(crate) fn note_sight(&self, key: String, sees: bool) {
+        self.sight.lock().unwrap_or_else(|e| e.into_inner()).insert(key, sees);
+    }
+
+    /// For previews: would pictures be sent, as far as is known without asking the server?
+    pub fn model_sees(&self) -> bool {
+        let p = self.settings().provider;
+        match p.pictures {
+            contracts::PictureMode::On => p.provider_kind != contracts::ProviderKind::Demo,
+            contracts::PictureMode::Off => false,
+            contracts::PictureMode::Auto => self.sight(p.model_id.as_deref().unwrap_or("")).unwrap_or(false),
+        }
     }
 
     pub fn request_cancel(&self) {

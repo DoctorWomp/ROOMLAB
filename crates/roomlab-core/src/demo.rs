@@ -164,7 +164,7 @@ pub fn decide(conn: &Connection, inp: &DemoInput) -> Result<Vec<ActionRequest>> 
             if author_is_agent(m) {
                 o.speak("🟣 Fair. Let's hold that against what we actually know before deciding.", None, Some(Confidence::Lean));
             } else if c.image {
-                o.speak("🟣 An image is attached, but I can't see images — no vision route is configured for me. Could someone describe it?", None, Some(Confidence::HeldOpen));
+                o.speak("🟣 An image is attached, but I'm a scripted demo agent and can't see it. A model-backed agent could. Could someone describe it?", None, Some(Confidence::HeldOpen));
             } else if c.bid {
                 o.speak("🟡 That reads like thanks with a sting in it — glad it helped, sorry about the part that hurt. Which bit should we keep?", None, Some(Confidence::Lean));
             } else if c.short {
