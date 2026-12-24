@@ -15,7 +15,10 @@ RoomLab (beta) — first run
 
 Where is my data?  data\ next to RoomLab.exe (or %LOCALAPPDATA%\RoomLab if this folder is
 read-only). Exports go to exports\, logs to logs\. Nothing runs in the background after you close
-the window. Deleting this folder removes RoomLab completely.
+the window. Deleting this folder removes RoomLab completely,
+including your chats.
+
+Backing up:  close RoomLab, then copy the data\ folder.
 
 Honesty notes: DEMO agents are scripted, not AI. SOMA reaction lanes and confidence labels are
 expressive conventions, not emotion detection. No model weights or inference engines are included.

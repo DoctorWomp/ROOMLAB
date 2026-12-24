@@ -131,6 +131,11 @@ impl Engine {
         Ok(out)
     }
 
+    /// Call when closing: leaves one complete database file behind.
+    pub fn save_to_main_file(&self) -> Result<()> {
+        self.read(db::checkpoint)
+    }
+
     pub fn read<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         let guard = self.conn();
         f(&guard)

@@ -20,6 +20,8 @@ foreach ($c in "cargo", "rustc", "node", "npm") {
 }
 Write-Host "rustc: $(rustc --version)"; Write-Host "node:  $(node --version)"
 
+& "$PSScriptRoot\package_portable.ps1" -CheckOnly
+
 Write-Host "== npm ci (locked) =="
 npm ci --no-audit --no-fund
 if ($LASTEXITCODE) { throw "npm ci failed" }

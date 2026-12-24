@@ -365,7 +365,19 @@ pub fn open(path: &Path) -> Result<Connection> {
         }
     }
     migrate(&conn)?;
+    // Fold in anything a crash left in the side file. Not fatal: SQLite still reads both.
+    let _ = checkpoint(&conn);
     Ok(conn)
+}
+
+/// Move everything from the write-ahead side file into the main database file, so that copying
+/// roomlab.sqlite on its own is a complete backup.
+pub fn checkpoint(conn: &Connection) -> Result<()> {
+    let busy: i64 = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
+    if busy != 0 {
+        return Err(crate::error::CoreError::Invalid("database is in use, so the side file could not be merged".into()));
+    }
+    Ok(())
 }
 
 pub fn open_memory() -> Result<Connection> {

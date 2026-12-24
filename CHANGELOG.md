@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-beta.2 — 2026-12-24
+- **Fixed (backups):** closing RoomLab now leaves every chat in `roomlab.sqlite`. Before, recent chats could sit only in `roomlab.sqlite-wal`. After a crash they are merged on the next start.
+- **Fixed (packaging):** the packaging script refuses to run if its output folder contains saved chats or exports.
 - **Fixed (privacy):** an agent answering a direct message posted its reply to the whole room. Replies now go only to the person who asked.
 - **Fixed:** confirmations (deleting an agent, opening operator truth in a trial) went ahead without asking, and export messages never appeared.
 - **Added:** private messages, notes and worker reports are kept out of public turns. Release them with "Share with room" or "OK to use in public".

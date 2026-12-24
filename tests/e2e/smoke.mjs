@@ -232,6 +232,9 @@ async function main() {
   }
   if (!gone) { try { execSync(`taskkill /PID ${child.pid} /T /F`); } catch {} }
   record("Clean exit on window close", gone);
+  const wal = path.join(portable ? path.join(path.dirname(exe), "data") : path.join(dataDir, "data"), "roomlab.sqlite-wal");
+  const left = fs.existsSync(wal) ? fs.statSync(wal).size : 0;
+  record("Chats all in the main database file after closing", left === 0, `${left} bytes left in the side file`);
 
   if (portable) {
     const db = path.join(path.dirname(exe), "data", "roomlab.sqlite");

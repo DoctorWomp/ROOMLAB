@@ -4,15 +4,26 @@
   The frontend is embedded in RoomLab.exe; WebView2 is an OS prerequisite (preinstalled on Windows 11).
   No model weights or inference binaries are included.
 #>
+param(
+  # Only check that packaging is safe; build_windows.ps1 calls this before a long build.
+  [switch]$CheckOnly
+)
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
 if (Test-Path "$env:USERPROFILE\.cargo\bin") { $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH" }
 
 $exe = @("target\release\RoomLab.exe", "target\release\roomlab.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
-if (-not $exe) { throw "No release exe found. Run: npx tauri build --no-bundle" }
+if (-not $CheckOnly -and -not $exe) { throw "No release exe found. Run: npx tauri build --no-bundle" }
 
 $out = Join-Path $root "release\RoomLab_Win64_Portable"
+# This folder is rebuilt from scratch. Never do that to one someone has been using.
+foreach ($d in "data", "exports") {
+  if (Get-ChildItem "$out\$d" -Recurse -File -Force -ErrorAction SilentlyContinue | Select-Object -First 1) {
+    throw "Stopped: $out\$d contains saved RoomLab data, and packaging would delete it. Move that folder somewhere safe, then run this again."
+  }
+}
+if ($CheckOnly) { return }
 if (Test-Path $out) { Remove-Item -Recurse -Force $out }
 New-Item -ItemType Directory -Force $out, "$out\app", "$out\runtime\inference", "$out\docs", "$out\templates\commons", "$out\templates\guild", "$out\templates\story", "$out\templates\crucible" | Out-Null
 

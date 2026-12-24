@@ -276,3 +276,30 @@ fn t63_unwritable_portable_folder_falls_back_with_visible_notice() {
     assert!(p.notice.as_deref().unwrap_or("").contains("not writable"));
     assert!(roomlab_core::settings::is_writable(&p.data));
 }
+
+#[test]
+fn main_database_file_alone_is_a_complete_backup_after_closing() {
+    let copy_opens_with = |main: &std::path::Path, text: &str| -> i64 {
+        // Copy only roomlab.sqlite, as someone backing up by hand would.
+        let d = tempfile::tempdir().unwrap();
+        let to = d.path().join("copy.sqlite");
+        std::fs::copy(main, &to).unwrap();
+        let c = rusqlite::Connection::open(&to).unwrap();
+        c.query_row("SELECT COUNT(*) FROM messages WHERE text=?1", [text], |r| r.get(0)).unwrap_or(-1)
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let e = Engine::open_temp(dir.path()).unwrap();
+    let db = e.paths.db_file.clone();
+    let run = e.first_run("DEMO").unwrap();
+    let room = e.read(|c| Ok(room::list_rooms(c, &run)?[0].id.clone())).unwrap();
+    e.post_human(&run, &room, "saved on exit", AudienceScope::RoomMembers, vec![], vec![]).unwrap();
+    e.save_to_main_file().unwrap();
+    assert_eq!(copy_opens_with(&db, "saved on exit"), 1);
+    // After a crash the side file is folded in the next time RoomLab opens.
+    e.post_human(&run, &room, "before a crash", AudienceScope::RoomMembers, vec![], vec![]).unwrap();
+    assert_eq!(copy_opens_with(&db, "before a crash"), 0, "without the fix the main file is behind");
+    std::mem::forget(e);
+    let e2 = Engine::open_temp(dir.path()).unwrap();
+    assert_eq!(copy_opens_with(&db, "before a crash"), 1);
+    drop(e2);
+}

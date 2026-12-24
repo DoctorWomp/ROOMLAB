@@ -1,4 +1,21 @@
-# RoomLab test report — 0.1.0-beta.1
+# RoomLab test report
+
+## 0.1.0-beta.2 — 2026-12-24
+
+| Suite | Result |
+|---|---|
+| Rust core + integration, `cargo test -p roomlab-core` | **65 passed, 0 failed** (2 opt-in real tests not run) |
+| Frontend unit, `npx vitest run` | **7 passed** |
+| GUI smoke on the built `RoomLab.exe` (demo) | **22/22 checks passed** |
+| Privacy rule broken on purpose in four ways | each caught by `p1_private_audience.rs` |
+| Upgrade of copies of two beta.1 databases | schema v2, integrity ok, messages and attachments present |
+| Packaging with saved data in the output folder | refused; the data was left untouched |
+| Gemma 4 26B via LM Studio, public question after a DM | no leak in 3 replies; 2 of them wrongly denied the chat (see KNOWN_LIMITATIONS). A 4th run gave no reply to read |
+
+Everything below was measured on beta.1. The real-model GUI run, managed llama-server test and benchmark
+were not repeated for beta.2.
+
+# 0.1.0-beta.1
 
 Build machine: Windows 11 Pro 10.0.26200, x64; AMD integrated + NVIDIA RTX 4070 Ti SUPER; 94 GB RAM.
 Toolchain: rustc/cargo 1.99.1 (MSVC), Node 26.13.0 / npm 11.20.0, Tauri 2.12.5, rusqlite 0.32.1

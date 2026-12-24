@@ -129,7 +129,10 @@ fn main() {
                     m.stop().await;
                 }
             });
-            roomlab_core::redact::log_line(&st.engine.paths.logs, &[], "RoomLab exited cleanly");
+            match st.engine.save_to_main_file() {
+                Ok(()) => roomlab_core::redact::log_line(&st.engine.paths.logs, &[], "RoomLab exited cleanly"),
+                Err(e) => roomlab_core::redact::log_line(&st.engine.paths.logs, &[], &format!("RoomLab exited; keep roomlab.sqlite-wal with the database: {e}")),
+            }
         }
     });
 }

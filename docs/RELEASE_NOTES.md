@@ -1,4 +1,16 @@
-# RoomLab 0.1.0-beta.1 — release notes
+# RoomLab 0.1.0-beta.2 — release notes
+
+**Update recommended:** in beta.1 an agent's reply to a direct message was posted to the whole room.
+
+- Private messages, private notes and worker reports stay out of public turns until you share them.
+- Confirmation boxes now really ask before going ahead.
+- Closing RoomLab leaves every chat in `data\roomlab.sqlite`, so that file is complete on its own.
+
+**To update:** close RoomLab, copy your whole RoomLab folder somewhere safe, then copy the new files over the
+old ones. Your `data` folder is not in the zip, so it stays. Chats upgrade on first start.
+To go back, restore the copy you made; don't open upgraded chats with beta.1.
+
+# 0.1.0-beta.1
 
 Release A, "Connected Portable" (Windows 11 x64). `RoomLab.exe` with embedded UI; Demo Mode needs
 nothing else. Connect LM Studio/Ollama for real inference, or point Managed mode at your own
