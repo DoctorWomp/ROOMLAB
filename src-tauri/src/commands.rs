@@ -10,6 +10,7 @@ use roomlab_core::contracts::*;
 use roomlab_core::experiments::{self, DirectorChange, ExportKind};
 use roomlab_core::providers::{self, managed_llama, openai_compat};
 use roomlab_core::room::RoomSettings;
+use roomlab_core::runner::MAX_PARALLEL;
 use roomlab_core::{agent, attachments, crucible, events, knowledge, org, room, scenarios, scheduler, spawn, CoreError, Engine, ViewRole, HUMAN_ID};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -31,7 +32,7 @@ fn eng(s: &State<'_, AppState>) -> Arc<Engine> {
 }
 
 fn changed(app: &AppHandle, s: &State<'_, AppState>, run: &str, reason: &str) {
-    s.wake.notify_one();
+    s.wake.notify_waiters();
     let _ = app.emit("roomlab://changed", json!({"run_id": run, "reason": reason}));
 }
 
@@ -182,6 +183,8 @@ struct ProviderPatch {
     reasoning_allowance_tokens: i64,
     /// Left out by first-run setup, which keeps the current choice.
     pictures: Option<PictureMode>,
+    thinking: Option<ThinkingMode>,
+    parallel_replies: Option<u32>,
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -191,6 +194,7 @@ fn provider_set(app: AppHandle, state: State<'_, AppState>, patch: ProviderPatch
     if let Some(m) = &patch.model_id {
         short(m, 200, "model id")?;
     }
+    let before = e.settings().provider;
     let cfg = ProviderConfig {
         provider_kind: patch.provider_kind,
         base_url: patch.base_url,
@@ -199,7 +203,9 @@ fn provider_set(app: AppHandle, state: State<'_, AppState>, patch: ProviderPatch
         timeout_secs: patch.timeout_secs.clamp(5, 900),
         temperature: patch.temperature.clamp(0.0, 2.0),
         reasoning_allowance_tokens: patch.reasoning_allowance_tokens.clamp(0, 8000),
-        pictures: patch.pictures.unwrap_or(e.settings().provider.pictures),
+        pictures: patch.pictures.unwrap_or(before.pictures),
+        thinking: patch.thinking.unwrap_or(before.thinking),
+        parallel_replies: patch.parallel_replies.unwrap_or(before.parallel_replies).clamp(1, MAX_PARALLEL),
         api_key: None,
     };
     if !matches!(cfg.provider_kind, ProviderKind::Demo | ProviderKind::ManagedLocal) {
@@ -209,13 +215,13 @@ fn provider_set(app: AppHandle, state: State<'_, AppState>, patch: ProviderPatch
     if let Some(k) = patch.api_key {
         e.set_secret("provider", Some(k));
     }
-    let before = e.settings().provider;
     let s = e
         .update_settings(|s| {
             s.provider = cfg.clone();
             s.mode = if cfg.provider_kind == ProviderKind::Demo { "DEMO".into() } else { "LOCAL_CONNECTED".into() };
         })
         .map_err(e2s)?;
+    switch_thinking(&e, before.thinking, cfg.thinking)?;
     if let Some(run) = s.active_run_id.clone() {
         if is_controlled(&e, &run) && (before.model_id != cfg.model_id || before.provider_kind != cfg.provider_kind) {
             e.tx(|c| experiments::record_intervention(c, &run, HUMAN_ID, "model route changed during controlled run", &json!({"model": before.model_id}), &json!({"model": cfg.model_id}), false)).map_err(e2s)?;
@@ -228,6 +234,45 @@ fn provider_set(app: AppHandle, state: State<'_, AppState>, patch: ProviderPatch
         changed(&app, &state, &run, "provider");
     }
     Ok(serde_json::to_value(s).unwrap_or_default())
+}
+
+fn switch_thinking(e: &Engine, before: ThinkingMode, now: ThinkingMode) -> R<()> {
+    e.set_thinking(now).map_err(e2s)?;
+    match e.settings().active_run_id {
+        Some(run) if before != now && is_controlled(e, &run) => e
+            .tx(|c| experiments::record_intervention(c, &run, HUMAN_ID, "thinking changed during controlled run", &json!({"thinking": before}), &json!({"thinking": now}), false).map(|_| ()))
+            .map_err(e2s),
+        _ => Ok(()),
+    }
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn set_thinking(state: State<'_, AppState>, mode: ThinkingMode) -> R<()> {
+    let e = eng(&state);
+    switch_thinking(&e, e.settings().provider.thinking, mode)
+}
+
+/// Widen a normal (not maximized) window by this factor, keeping its centre and staying on its screen.
+#[tauri::command(rename_all = "snake_case")]
+fn fit_window(window: tauri::Window, widen: f64) -> R<()> {
+    let t = |e: tauri::Error| e.to_string();
+    if !widen.is_finite() || window.is_maximized().map_err(t)? || window.is_fullscreen().map_err(t)? || window.is_minimized().map_err(t)? {
+        return Ok(());
+    }
+    let Some(screen) = window.current_monitor().map_err(t)? else { return Ok(()) };
+    let area = screen.work_area();
+    let (inner, outer, pos) = (window.inner_size().map_err(t)?, window.outer_size().map_err(t)?, window.outer_position().map_err(t)?);
+    let (frame_w, frame_h) = (outer.width - inner.width, outer.height - inner.height);
+    let w = ((inner.width as f64 * widen.clamp(1.0, 4.0)).ceil() as u32).min(area.size.width.saturating_sub(frame_w));
+    let h = inner.height.min(area.size.height.saturating_sub(frame_h));
+    if (w, h) == (inner.width, inner.height) {
+        return Ok(());
+    }
+    window.set_size(tauri::PhysicalSize::new(w, h)).map_err(t)?;
+    let place = |centre: i32, size: u32, start: i32, len: u32| (centre - size as i32 / 2).min(start + len as i32 - size as i32).max(start);
+    let x = place(pos.x + outer.width as i32 / 2, w + frame_w, area.position.x, area.size.width);
+    let y = place(pos.y + outer.height as i32 / 2, h + frame_h, area.position.y, area.size.height);
+    window.set_position(tauri::PhysicalPosition::new(x, y)).map_err(t)
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -357,7 +402,7 @@ fn runtime_status(state: State<'_, AppState>, run_id: String) -> R<Value> {
         // Honest residency: only what the provider reported; otherwise null ("unknown").
         "model_loaded": loaded,
         "provider_reachable": health.as_ref().map(|h| h.ok),
-        "concurrency": 1,
+        "concurrency": e.settings().provider.parallel_replies.clamp(1, MAX_PARALLEL),
         "cache_hit_rate": Value::Null,
         "view_role": e.view_role(),
     }))
@@ -970,7 +1015,7 @@ fn open_folder(state: State<'_, AppState>, which: String) -> R<()> {
 pub fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         bootstrap, complete_first_run, save_settings, set_view_role,
-        provider_test, provider_set, cancel_inflight, managed_start, managed_stop, managed_status,
+        provider_test, provider_set, set_thinking, fit_window, cancel_inflight, managed_start, managed_stop, managed_status,
         list_runs, set_active_run, new_sandbox_run, list_scenarios, start_scenario, fork_run, manifest, runtime_status, run_control,
         list_rooms, create_room, update_room_settings, list_messages, post_message, attach_image, get_attachment,
         list_agents, agent_inspector, create_agent, update_agent, delete_agent, set_agent_status, wake_agent, lookup_archive, set_membership, agent_templates,

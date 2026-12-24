@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
-import type { RoomInfo } from "../lib/schemas";
+import type { RoomInfo, Thinking } from "../lib/schemas";
 import { mentionQuery } from "../lib/text";
 import { useRun } from "./ui";
 
@@ -11,7 +11,7 @@ const toB64 = (buf: ArrayBuffer) => {
   return btoa(s);
 };
 
-export default function MessageComposer({ runId, room, disabledReason }: { runId: string; room: RoomInfo; disabledReason: string | null }) {
+export default function MessageComposer({ runId, room, disabledReason, thinking, onThinking }: { runId: string; room: RoomInfo; disabledReason: string | null; thinking: Thinking | null; onThinking: () => void }) {
   const run = useRun();
   const [text, setText] = useState("");
   const [to, setTo] = useState<string>("");
@@ -98,6 +98,16 @@ export default function MessageComposer({ runId, room, disabledReason }: { runId
           <option value="">{room.kind === "STORY" ? "📍 Nearby" : "👥 Everyone"}</option>
           {others.map((m) => <option key={m.agent_id} value={m.agent_id}>🔒 Direct → {m.display_name}</option>)}
         </select>
+        {thinking && (
+          <button
+            className={`btn ${thinking === "ON" ? "cyan" : ""}`}
+            aria-pressed={thinking === "ON"}
+            title="Whether the model thinks before it replies. On is slower and more careful. Off is much faster. Applies to replies that haven't started yet."
+            onClick={() => run(async () => { await api.setThinking(thinking === "ON" ? "OFF" : "ON"); onThinking(); })}
+          >
+            🧠 Thinking {thinking === "ON" ? "on" : "off"}
+          </button>
+        )}
         <button className="btn primary" onClick={send} disabled={!!reason} title={reason ?? "Send (Enter). Shift+Enter for a new line."}>Send ➤</button>
       </div>
       {disabledReason && <div className="why">{disabledReason}</div>}

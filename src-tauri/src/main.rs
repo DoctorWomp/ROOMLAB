@@ -6,6 +6,8 @@ mod commands;
 use std::sync::Arc;
 use std::time::Duration;
 
+use roomlab_core::runner::MAX_PARALLEL;
+use roomlab_core::scheduler::Lane;
 use roomlab_core::settings::DataPaths;
 use roomlab_core::Engine;
 use tauri::{Emitter, Manager};
@@ -72,44 +74,11 @@ fn main() {
             let handle = app.handle().clone();
             let engine = engine.clone();
             let wake = wake.clone();
-            // Simulation runner: off the UI thread; one generation at a time (concurrency 1).
-            tauri::async_runtime::spawn(async move {
-                loop {
-                    let run = engine.settings().active_run_id.clone();
-                    let Some(run) = run else {
-                        let _ = tokio::time::timeout(Duration::from_millis(500), wake.notified()).await;
-                        continue;
-                    };
-                    let h2 = handle.clone();
-                    let e2 = engine.clone();
-                    let mut sink = move |d: roomlab_core::runner::DraftUpdate| {
-                        // Participant view must not glimpse private replies meant for someone else.
-                        let hidden = e2.view_role() == roomlab_core::ViewRole::Participant && d.private_with.as_deref().is_some_and(|w| w != roomlab_core::HUMAN_ID);
-                        if hidden && !d.done {
-                            return;
-                        }
-                        let _ = h2.emit("roomlab://draft", d);
-                    };
-                    match engine.process_next(&run, &mut sink).await {
-                        Ok(Some(report)) => {
-                            let _ = handle.emit("roomlab://changed", serde_json::json!({"run_id": run, "reason": "job", "report": report}));
-                            if report.model_id.is_none() {
-                                // Pace scripted turns so humans can follow the chat.
-                                let d = engine.settings().demo_turn_delay_ms.min(5000);
-                                tokio::time::sleep(Duration::from_millis(d)).await;
-                            }
-                        }
-                        Ok(None) => {
-                            let _ = tokio::time::timeout(Duration::from_millis(400), wake.notified()).await;
-                        }
-                        Err(e) => {
-                            roomlab_core::redact::log_line(&engine.paths.logs, &engine.secret_values(), &format!("runner error: {e}"));
-                            let _ = handle.emit("roomlab://error", e.to_string());
-                            tokio::time::sleep(Duration::from_millis(1000)).await;
-                        }
-                    }
-                }
-            });
+            // Off the UI thread. One worker for scripted agents, which are paced for reading, and one per
+            // reply the model may write at the same time. Workers beyond the setting stay idle.
+            for worker in 0..=MAX_PARALLEL {
+                tauri::async_runtime::spawn(work(handle.clone(), engine.clone(), wake.clone(), worker.checked_sub(1)));
+            }
             Ok(())
         })
         .invoke_handler(commands::handler())
@@ -135,4 +104,46 @@ fn main() {
             }
         }
     });
+}
+
+/// `model_worker` is None for the scripted worker.
+async fn work(handle: tauri::AppHandle, engine: Arc<Engine>, wake: Arc<tokio::sync::Notify>, model_worker: Option<u32>) {
+    loop {
+        let Some(run) = engine.settings().active_run_id.clone() else {
+            let _ = tokio::time::timeout(Duration::from_millis(500), wake.notified()).await;
+            continue;
+        };
+        let (h2, e2) = (handle.clone(), engine.clone());
+        let mut sink = move |d: roomlab_core::runner::DraftUpdate| {
+            // Participant view must not glimpse private replies meant for someone else.
+            let hidden = e2.view_role() == roomlab_core::ViewRole::Participant && d.private_with.as_deref().is_some_and(|w| w != roomlab_core::HUMAN_ID);
+            if hidden && !d.done {
+                return;
+            }
+            let _ = h2.emit("roomlab://draft", d);
+        };
+        let done = match model_worker {
+            None => engine.process(&run, Lane::Scripted, &mut sink).await,
+            Some(n) => engine.process_model(n, &run, &mut sink).await,
+        };
+        match done {
+            Ok(Some(report)) => {
+                let _ = handle.emit("roomlab://changed", serde_json::json!({"run_id": run, "reason": "job", "report": report}));
+                // This turn may have given the other workers something to do.
+                wake.notify_waiters();
+                if model_worker.is_none() {
+                    // Pace scripted turns so humans can follow the chat.
+                    tokio::time::sleep(Duration::from_millis(engine.settings().demo_turn_delay_ms.min(5000))).await;
+                }
+            }
+            Ok(None) => {
+                let _ = tokio::time::timeout(Duration::from_millis(400), wake.notified()).await;
+            }
+            Err(e) => {
+                roomlab_core::redact::log_line(&engine.paths.logs, &engine.secret_values(), &format!("runner error: {e}"));
+                let _ = handle.emit("roomlab://error", e.to_string());
+                tokio::time::sleep(Duration::from_millis(1000)).await;
+            }
+        }
+    }
 }

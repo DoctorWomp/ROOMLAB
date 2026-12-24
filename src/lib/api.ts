@@ -15,6 +15,8 @@ export const api = {
 
   providerTest: (base_url: string, api_key: string | null, remote_acknowledged: boolean) => call<S.ProviderHealth>("provider_test", { base_url, api_key, remote_acknowledged }),
   providerSet: (patch: S.ProviderConfig & { api_key?: string | null }) => call<S.Settings>("provider_set", { patch }),
+  setThinking: (mode: S.Thinking) => call<void>("set_thinking", { mode }),
+  fitWindow: (widen: number) => call<void>("fit_window", { widen }),
   cancelInflight: () => call<void>("cancel_inflight"),
   managedStart: (exe_path: string, model_path: string, ctx_size: number) => call<Record<string, unknown>>("managed_start", { exe_path, model_path, ctx_size }),
   managedStop: () => call<void>("managed_stop"),

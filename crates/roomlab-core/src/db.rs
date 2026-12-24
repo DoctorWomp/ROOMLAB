@@ -8,7 +8,13 @@ use crate::error::Result;
 use crate::ids::now_utc;
 
 /// Ordered, forward-only migrations. Never edit a shipped migration; append a new one.
-pub const MIGRATIONS: &[(i64, &str)] = &[(1, MIGRATION_1), (2, MIGRATION_2)];
+pub const MIGRATIONS: &[(i64, &str)] = &[(1, MIGRATION_1), (2, MIGRATION_2), (3, MIGRATION_3)];
+
+/// Messages a merged turn must also answer, and a quick way from a reply to how it was made.
+const MIGRATION_3: &str = r#"
+ALTER TABLE jobs ADD COLUMN merged_json TEXT NOT NULL DEFAULT '[]';
+CREATE INDEX idx_provider_requests_committed ON provider_requests(run_id, committed_event_id);
+"#;
 
 /// Private audiences: who a queued turn answers, and which private notes may be used in public.
 /// DM turns still queued by an older version keep their private audience.

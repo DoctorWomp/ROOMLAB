@@ -1,5 +1,41 @@
 # RoomLab test report
 
+## 0.1.0-beta.4 — 2026-12-24 (window fit, thinking switch, several agents at once, every question answered)
+
+| Suite | Result |
+|---|---|
+| Rust core + integration | **98 passed, 0 failed** (4 opt-in real tests not run) |
+| Frontend unit | **8 passed** |
+| GUI smoke on the built `RoomLab.exe` (demo) | **23/23 checks passed** |
+| GUI with Gemma 4 26B in LM Studio, `real_model.mjs` | **12/12 checks passed** |
+| New code broken on purpose in twelve ways | each caught by `p3_turns.rs` |
+
+### Thinking on and off, Gemma 4 26B (`compare_thinking.rs`)
+
+14 questions with checkable answers, each asked twice of a fresh agent.
+
+| | right: text | right: pictures | median time: text | median time: pictures |
+|---|---|---|---|---|
+| Thinking on | 20/20 | 7/8 | 25.5 s | 39.3 s |
+| Thinking off | 16/20 | 6/8 | 5.6 s | 15.6 s |
+
+With thinking off, the misses were counting letters, following turns, and counting circles. The one miss with thinking on
+was an empty reply: it used up its thinking allowance. The "on" half ran just before the retry message was improved. That
+change only affects refused actions. This is a small sample: read it as a tendency, not a score.
+
+Four agents answering one message (one run each, measured before picture replies were made to run alone):
+
+| At once | Thinking off | Thinking on |
+|---|---|---|
+| 1 | 12.9 s | 125 s |
+| 2 | 9.7 s | 100 s |
+| 3 | 8.4 s | 81 s |
+| 4 | 7.2 s | 68 s |
+
+A picture reply next to a text reply stalled LM Studio for minutes in 2 of 2 attempts, with 15.9 of 16.4 GB of graphics
+memory in use. After picture replies were made to run alone, the same step finished every time (18 s and 48 s in two runs). That memory was the cause is
+likely but not proven.
+
 ## 0.1.0-beta.3 — 2026-12-24 (pictures)
 
 | Suite | Result |

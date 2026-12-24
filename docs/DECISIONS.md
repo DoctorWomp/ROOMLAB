@@ -37,7 +37,7 @@ packet; an LLM narrator is FUTURE. The grounding validator (T43) is implemented 
 written to settings/DB/exports, and are redacted from logs/exports. Users re-enter keys per session.
 (OS credential storage is a later enhancement.)
 
-**ADR-010 Concurrency 1.** One runner task processes one job at a time (spec default). Identities
+**ADR-010 Concurrency 1 (replaced by ADR-018).** One runner task processes one job at a time (spec default). Identities
 are multiplexed on one route without per-identity model processes (T34).
 
 **ADR-011 Scheduler fairness.** Effective priority = `priority×20 − min(age_in_seq, 240) + min(usage,10)`.
@@ -74,3 +74,26 @@ at most four, re-encoded as PNG or JPEG, numbered to match the text. RoomLab ask
 see instead of guessing from its name. If a request with pictures is refused, the turn is retried once without them,
 the agent is told it can't see, and the operator gets a notice. Those pictures are not sent to that model again
 until RoomLab restarts.
+
+**ADR-017 Every question gets a turn.** A message the human addresses to an agent is never merged with another one
+until that agent owes eight replies in the room; from then on, further messages join the last turn, which lists all of
+them. Other offers of the same kind still merge (so agents can't flood each other), and the merged turn also lists every
+message. Before, merging kept only the newest message and the rest went unanswered. Questions wait up to 24 hours
+instead of 10 minutes, so pausing a run doesn't drop them.
+
+**A usable answer is never thrown away for a detail.** A malformed reaction lane is dropped and journaled, and the message
+is kept. An action refused as unusable gets one more try, with the reason and the advice to answer in words.
+
+**ADR-018 Several agents may use the model at once.** The default is 2, the setting goes up to 4. There is one worker
+for scripted agents and one per allowed reply; claiming a turn is a single database transaction. An agent never has two
+turns at once. Story and Crucible rooms still run one turn at a time, and so does everything in a controlled trial and
+when stepping, because order matters there. If the next turn due belongs to the other kind of worker, a worker leaves
+the room alone instead of overtaking. A reply that includes pictures runs alone: with Gemma 4 26B nearly filling a
+16 GB card, a picture reply next to a text reply stalled LM Studio for minutes, twice, while text replies together and
+picture replies alone were fine. Cancel stops every reply being written at that moment.
+
+**ADR-019 Thinking is a switch, and each reply says how it was made.** ON leaves the model alone. OFF sends
+`reasoning_effort: "none"`, plus llama-server's `enable_thinking: false` on this computer only, because cloud services
+reject fields they don't know. A server that refuses is asked again without the switch, the operator is told, and the
+reply is labelled as it was really made. An agent can override the setting, which allows side-by-side comparison. In a
+controlled trial, a change is journaled as an intervention.

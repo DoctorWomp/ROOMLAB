@@ -97,6 +97,20 @@ export default function SimpleAdvancedSettings({ boot, runId, room, onClose, onS
                 <option value="OFF">Never send</option>
               </select>
             </label>
+            <label className="field">Thinking before replying
+              <select value={prov.thinking ?? "ON"} onChange={(e) => setProv({ ...prov, thinking: e.target.value as ProviderConfig["thinking"] })}>
+                <option value="ON">On: slower, more careful</option>
+                <option value="OFF">Off: much faster</option>
+              </select>
+            </label>
+            <label className="field">Agents replying at once
+              <select value={prov.parallel_replies ?? 2} onChange={(e) => setProv({ ...prov, parallel_replies: Number(e.target.value) })}>
+                <option value={1}>1: one after another</option>
+                <option value={2}>2</option>
+                <option value={3}>3</option>
+                <option value={4}>4</option>
+              </select>
+            </label>
             {adv && <label className="field">Temperature<input type="number" step={0.1} min={0} max={2} value={prov.temperature} onChange={(e) => setProv({ ...prov, temperature: Number(e.target.value) })} /></label>}
             {adv && <label className="field">Timeout (s)<input type="number" min={5} max={900} value={prov.timeout_secs} onChange={(e) => setProv({ ...prov, timeout_secs: Number(e.target.value) })} /></label>}
           </div>

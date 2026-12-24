@@ -73,6 +73,9 @@ export default function AgentFoundry({ runId, rooms, agentId, onClose, onSaved }
           ) : (
             <label className="field">Model route<select value={p.model_route} onChange={(e) => set("model_route", e.target.value)}><option value="local/default">local/default (model chosen in Settings)</option></select></label>
           )}
+          {p.cognition !== "L0_SCRIPTED" && (
+            <label className="field">Thinking<select value={p.thinking ?? ""} onChange={(e) => set("thinking", (e.target.value || null) as AgentProfile["thinking"])}><option value="">Same as Settings</option><option value="ON">Always on</option><option value="OFF">Always off</option></select></label>
+          )}
           <label className="field">SOMA expression<select value={p.soma_mode} onChange={(e) => set("soma_mode", e.target.value as SomaMode)}>{["OFF", "LIGHT", "STANDARD", "EXPRESSIVE"].map((m) => <option key={m}>{m}</option>)}</select></label>
         </div>
         <div className="grid2">

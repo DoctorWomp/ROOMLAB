@@ -40,6 +40,7 @@ screaming_enum!(OriginKind { Human, Agent, Narrator, World, Tool, System });
 screaming_enum!(AudienceScope { RoomMembers, Direct, ParentOnly, Location, OperatorOnly, ActorOnly, Public });
 screaming_enum!(Modality { Text, Image, Mixed });
 screaming_enum!(PictureMode { Auto, On, Off });
+screaming_enum!(ThinkingMode { On, Off });
 screaming_enum!(RenderStatus { Draft, Final });
 screaming_enum!(ObsChannel { RoomChat, Direct, WorldLocal, Task, System, Reveal });
 screaming_enum!(ObsKind {
@@ -345,6 +346,9 @@ pub struct AgentProfile {
     /// Deterministic Demo policy id for L0 agents.
     #[serde(default)]
     pub demo_policy: Option<String>,
+    /// Overrides the thinking setting for this agent, so two agents can be compared side by side.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<ThinkingMode>,
 }
 
 // ───────────────────────────── World (§6.2) ─────────────────────────────
@@ -547,12 +551,24 @@ pub struct ProviderConfig {
     /// model can see. ON also covers remote servers and servers that don't say.
     #[serde(default = "picture_auto")]
     pub pictures: PictureMode,
+    /// ON leaves hidden thinking to the model. OFF asks the server to skip it: faster, less careful.
+    #[serde(default = "thinking_on")]
+    pub thinking: ThinkingMode,
+    /// How many agents may use the model at the same time (1 to 4).
+    #[serde(default = "two")]
+    pub parallel_replies: u32,
     /// Never serialized; supplied per session from memory only.
     #[serde(skip)]
     #[schemars(skip)]
     pub api_key: Option<String>,
 }
 
+fn thinking_on() -> ThinkingMode {
+    ThinkingMode::On
+}
+fn two() -> u32 {
+    2
+}
 fn picture_auto() -> PictureMode {
     PictureMode::Auto
 }
@@ -568,6 +584,8 @@ impl Default for ProviderConfig {
             temperature: 0.7,
             reasoning_allowance_tokens: 0,
             pictures: PictureMode::Auto,
+            thinking: ThinkingMode::On,
+            parallel_replies: 2,
             api_key: None,
         }
     }

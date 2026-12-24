@@ -147,8 +147,8 @@ pub fn apply_in_tx(conn: &Connection, run_id: &str, req: &ActionRequest, ctx: &A
         req.message_text = Some(o.text);
         req.reaction_lane = o.lane;
         soma_adjust = o.adjustments;
-    } else if let Some(l) = &req.reaction_lane {
-        soma::validate_lane(l)?;
+    } else {
+        req.reaction_lane = req.reaction_lane.filter(|l| soma::validate_lane(l).is_ok());
     }
 
     let mut ev_ids: Vec<String> = vec![];

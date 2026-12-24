@@ -21,7 +21,7 @@
 | Managed sidecar loopback-only + ephemeral key; kill only own child | `managed_llama.rs` | T57, T62 |
 | Rich text cannot execute or load remote content | `src/lib/text.tsx` (no innerHTML, no links); CSP blocks remote images/frames | T07 |
 | Budgets and loop caps | `scheduler.rs` chain depth, turn/token budgets checked at enqueue and claim | T17, T25 |
-| Resource limits | message 4000 chars, image 8 MB / 8192 px with magic sniffing, doc 200 KB, tool rate limit, one queued job per agent | T59 |
+| Resource limits | message 4000 chars, image 8 MB / 8192 px with magic sniffing, doc 200 KB, tool rate limit, at most 8 separate questions queued per agent and room, 4 model calls at once | T59 |
 
 ## Not provided in this beta
 - S2 OS sandbox and S3 VM workers (no executable tools exist to sandbox).

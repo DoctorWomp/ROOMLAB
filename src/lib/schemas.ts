@@ -27,6 +27,7 @@ export interface MessageView {
   source_event_id: string; render_status: "DRAFT" | "FINAL"; reaction_lane?: ReactionLane | null;
   confidence?: Confidence | null; is_demo: boolean; model_id?: string | null; seq: number;
   author_name: string; author_icon: string; recipient_names: string[]; private: boolean; chain_depth: number;
+  made?: { ms: number; thinking: Thinking; thinking_tokens?: number | null } | null;
 }
 
 export interface MemberInfo {
@@ -62,11 +63,15 @@ export interface AgentProfile {
   autonomy: { policy: string; may_propose_new_goals: boolean; may_choose_silence: boolean; allowed_actions: ActionKind[] };
   limits: { turn_output_tokens: number; max_queued_calls: number };
   demo_policy?: string | null;
+  thinking?: Thinking | null;
 }
+
+export type Thinking = "ON" | "OFF";
 
 export interface ProviderConfig {
   provider_kind: ProviderKind; base_url: string; model_id?: string | null; remote_acknowledged: boolean;
   timeout_secs: number; temperature: number; reasoning_allowance_tokens: number; pictures?: "AUTO" | "ON" | "OFF";
+  thinking?: Thinking; parallel_replies?: number;
 }
 
 export interface Settings {

@@ -36,7 +36,7 @@ pub mod tools;
 pub mod world;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, RwLock};
 
 use rusqlite::{params, Connection};
@@ -45,6 +45,7 @@ pub use error::{CoreError, Result};
 use settings::{DataPaths, Settings};
 
 pub const HUMAN_ID: &str = "human_01";
+pub(crate) const NO_THINKING: &str = "#no-thinking";
 pub const WORKSPACE_ID: &str = "ws_soma_lab";
 
 /// Backend-enforced session view role (§12.6). The frontend cannot pass a role label;
@@ -63,11 +64,14 @@ pub struct Engine {
     view_role: RwLock<ViewRole>,
     /// Provider secrets live in memory only (never in settings.json, DB, exports or prompts).
     secrets: Mutex<HashMap<String, String>>,
-    /// Set to request cancellation of the in-flight generation.
-    pub cancel_flag: AtomicBool,
+    /// Goes up by one to cancel every generation now in flight. Later ones are unaffected.
+    pub(crate) cancel_epoch: AtomicU64,
     /// Whether a model could see, and which pictures it accepted (true) or refused (false). Memory
     /// only: a restart asks again.
     pub(crate) sight: Mutex<HashMap<String, bool>>,
+    /// Text replies share the model; a reply with pictures has it to itself. Reading a picture next to
+    /// another reply overflowed a nearly full graphics card and stalled the server for minutes.
+    pub(crate) model_gate: tokio::sync::RwLock<()>,
     /// Owned llama-server sidecar (MANAGED_LOCAL), if started by this app.
     pub managed: tokio::sync::Mutex<Option<providers::managed_llama::ManagedLlama>>,
 }
@@ -82,8 +86,9 @@ impl Engine {
             settings: RwLock::new(settings),
             view_role: RwLock::new(ViewRole::Operator),
             secrets: Mutex::new(HashMap::new()),
-            cancel_flag: AtomicBool::new(false),
+            cancel_epoch: AtomicU64::new(0),
             sight: Mutex::new(HashMap::new()),
+            model_gate: tokio::sync::RwLock::new(()),
             managed: tokio::sync::Mutex::new(None),
         };
         e.bootstrap()?;
@@ -214,7 +219,14 @@ impl Engine {
     }
 
     pub fn request_cancel(&self) {
-        self.cancel_flag.store(true, Ordering::SeqCst);
+        self.cancel_epoch.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Quick switch for comparing replies. Also retries servers that refused the request before.
+    pub fn set_thinking(&self, mode: contracts::ThinkingMode) -> Result<()> {
+        self.sight.lock().unwrap_or_else(|e| e.into_inner()).retain(|k, _| !k.ends_with(NO_THINKING));
+        self.update_settings(|s| s.provider.thinking = mode)?;
+        Ok(())
     }
 
     pub fn active_run(&self) -> Result<String> {

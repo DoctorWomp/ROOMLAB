@@ -1,4 +1,4 @@
-# Known limitations (0.1.0-beta.3)
+# Known limitations (0.1.0-beta.4)
 
 ## Not validated
 - **Clean-machine test (T61/T63 manual):** the portable build was launched and GUI-tested on the
@@ -23,8 +23,10 @@
   button was not exercised by the automated GUI tests.
 - **Cloud endpoints:** opt-in with explicit acknowledgement, keys in memory only (re-enter each
   session). No cost estimation (shows raw tokens, "cost unknown"). Not tested against a real cloud API.
-- **Thinking models:** require the Reasoning allowance setting. Latency is dominated by hidden
-  reasoning (≈30–46 s first visible token for Gemma 4 26B on this machine).
+- **Thinking models:** require the Reasoning allowance setting. With thinking on, Gemma 4 26B takes about 25 s per text
+  reply on this machine; with it off, about 6 s, with more mistakes (see TEST_REPORT).
+- **Pictures slow down later replies too.** An agent keeps seeing a picture while it is among its recent messages, and
+  the model reads it again for each reply.
 - **Story:** one bundled world (Forgotten Keep). Combat/trade/probabilistic encounters are not
   implemented. Familiars are scripted (L0). Narration is deterministic; no LLM narrator.
 - **Guild org modes:** MANUAL editing works; ASSISTED/SELF_ORGANIZING are stored but agents cannot
@@ -34,8 +36,9 @@
 - **Playback** shows the recorded event/messages list up to a sequence number; it does not re-render
   the full chat view per frame.
 - **Only the active run advances.** Queued turns in other runs wait until you switch to that run.
-- **One generation at a time** (concurrency 1, by design). Several model-backed agents answer in
-  sequence; with a slow thinking model, three mentioned agents can take minutes.
+- **Agents replying at the same time don't see each other's reply.** Each one answers what was in the room when its turn
+  started. Set "Agents replying at once" to 1 if they should build on each other.
+- **If the model server fails, waiting questions are cancelled**, not kept for later. The notice says how many.
 
 - **A model may wrongly deny a private chat.** In a test with Gemma 4, asked publicly "did I tell you anything about Friday?", the agent said no. Nothing leaked, but the answer was false: the agent had been told and could not see it on a public turn. Asked "what did I DM you?", it answered properly.
 

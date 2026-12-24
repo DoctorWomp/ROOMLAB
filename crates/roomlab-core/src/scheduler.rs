@@ -1,6 +1,8 @@
 //! Event-driven turn scheduler (§8.3–8.4). Identity residency ≠ queued job ≠ active generation.
 //! - Cheap eligibility rules (mention / direct / human prompt / task) — no LLM call to decide.
-//! - Max one QUEUED job per agent (coalescing) and one RUNNING job per agent.
+//! - One RUNNING job per agent. A message the human addressed to an agent always gets its own turn;
+//!   other offers of the same kind are merged, and the merged turn is shown every message.
+//! - Several agents may use the model at once, except where turn order matters (see `claim`).
 //! - Priority with fairness aging; chain-depth cap stops agent↔agent ping-pong (T17).
 //! - Run budgets are checked before work is queued and charged after (T25).
 
@@ -22,6 +24,19 @@ pub const PRIO_GROUP: i64 = 2;
 pub const PRIO_AMBIENT: i64 = 3;
 /// Default job deadline: queued work older than this becomes STALE rather than running late.
 pub const JOB_DEADLINE_MS: i64 = 10 * 60 * 1000;
+/// Questions from the human wait much longer: a late answer beats a silently dropped question.
+pub const QUESTION_DEADLINE_MS: i64 = 24 * 60 * 60 * 1000;
+/// Separate turns one agent can owe the human in one room. Beyond this they share the last turn.
+pub const MAX_QUESTIONS: i64 = 8;
+
+/// Which queued turns a worker may take.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lane {
+    Any,
+    /// Demo agents, which need no model.
+    Scripted,
+    Model,
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Job {
@@ -40,6 +55,9 @@ pub struct Job {
     /// Set when this turn answers a private message: the reply goes only to this identity.
     #[serde(default)]
     pub private_with: Option<String>,
+    /// Earlier messages merged into this turn, oldest first.
+    #[serde(default)]
+    pub merged: Vec<String>,
     pub enqueued_seq: i64,
     pub enqueued_wall_ms: i64,
     pub deadline_wall_ms: i64,
@@ -159,20 +177,36 @@ pub fn enqueue(conn: &Connection, run_id: &str, s: EnqueueSpec) -> Result<Option
             return Ok(None);
         }
     }
-    // Coalesce: at most one QUEUED job per agent, room and audience. A DM and a public question
-    // are different turns with different prompts, so neither may replace the other.
-    let existing: Option<(String, i64)> = conn
-        .query_row(
-            "SELECT job_id, priority FROM jobs WHERE run_id=?1 AND agent_id=?2 AND status='QUEUED' AND room_id=?3 AND private_with IS ?4",
-            params![run_id, s.agent_id, s.room_id, s.private_with],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+    // Merge offers of the same kind, for the same room and audience. Casual offers (group turns and
+    // agents mentioning each other) count as one kind. A question from the human isn't merged until the agent owes MAX_QUESTIONS.
+    let question = s.priority == PRIO_HUMAN_DIRECT && s.trigger_message_id.is_some();
+    let owed: i64 = if question {
+        conn.query_row(
+            "SELECT COUNT(*) FROM jobs WHERE run_id=?1 AND agent_id=?2 AND status='QUEUED' AND room_id=?3 AND private_with IS ?4 AND priority=?5",
+            params![run_id, s.agent_id, s.room_id, s.private_with, PRIO_HUMAN_DIRECT],
+            |r| r.get(0),
+        )?
+    } else {
+        0
+    };
+    let existing: Option<(String, i64, Option<String>, String)> = if question && owed < MAX_QUESTIONS {
+        None
+    } else {
+        conn.query_row(
+            "SELECT job_id, priority, trigger_message_id, merged_json FROM jobs WHERE run_id=?1 AND agent_id=?2 AND status='QUEUED' AND room_id=?3 AND private_with IS ?4
+               AND (reason=?5 OR (priority>=?6 AND ?7>=?6)) ORDER BY enqueued_seq DESC LIMIT 1",
+            params![run_id, s.agent_id, s.room_id, s.private_with, s.reason, PRIO_GROUP, s.priority],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
-        .optional()?;
+        .optional()?
+    };
     let seq = events::current_seq(conn, run_id)?;
-    if let Some((jid, prio)) = existing {
+    if let Some((jid, prio, earlier, merged)) = existing {
+        let mut merged: Vec<String> = serde_json::from_str(&merged)?;
+        merged.extend(earlier.filter(|m| Some(m.as_str()) != s.trigger_message_id));
         conn.execute(
-            "UPDATE jobs SET trigger_event_id=?3, trigger_message_id=?4, observation_cursor=?5, priority=?6, chain_depth=?7, room_id=?8, reason=?9 WHERE run_id=?1 AND job_id=?2",
-            params![run_id, jid, s.trigger_event_id, s.trigger_message_id, seq, prio.min(s.priority), s.chain_depth, s.room_id, s.reason],
+            "UPDATE jobs SET trigger_event_id=?3, trigger_message_id=?4, observation_cursor=?5, priority=?6, chain_depth=?7, merged_json=?8, reason=?9 WHERE run_id=?1 AND job_id=?2",
+            params![run_id, jid, s.trigger_event_id, s.trigger_message_id, seq, prio.min(s.priority), s.chain_depth, serde_json::to_string(&merged)?, s.reason],
         )?;
         log_turn(conn, run_id, s.agent_id, room, trig, TurnOutcome::Coalesced, &format!("merged into {jid}"))?;
         return Ok(Some(jid));
@@ -190,7 +224,7 @@ pub fn enqueue(conn: &Connection, run_id: &str, s: EnqueueSpec) -> Result<Option
     conn.execute(
         "INSERT INTO jobs(run_id, job_id, agent_id, room_id, trigger_event_id, trigger_message_id, observation_cursor, revision, priority, token_ceiling, status, chain_depth, reason, enqueued_seq, enqueued_wall_ms, deadline_wall_ms, private_with)
          VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'QUEUED',?11,?12,?13,?14,?15,?16)",
-        params![run_id, job_id, s.agent_id, s.room_id, s.trigger_event_id, s.trigger_message_id, seq, revision, s.priority, token_ceiling, s.chain_depth, s.reason, seq, now, now + JOB_DEADLINE_MS, s.private_with],
+        params![run_id, job_id, s.agent_id, s.room_id, s.trigger_event_id, s.trigger_message_id, seq, revision, s.priority, token_ceiling, s.chain_depth, s.reason, seq, now, now + if question { QUESTION_DEADLINE_MS } else { JOB_DEADLINE_MS }, s.private_with],
     )?;
     events::append(
         conn,
@@ -283,14 +317,30 @@ fn row_job(r: &rusqlite::Row) -> rusqlite::Result<Job> {
         chain_depth: r.get("chain_depth")?,
         reason: r.get("reason")?,
         private_with: r.get("private_with")?,
+        merged: serde_json::from_str(&r.get::<_, String>("merged_json")?).unwrap_or_default(),
         enqueued_seq: r.get("enqueued_seq")?,
         enqueued_wall_ms: r.get("enqueued_wall_ms")?,
         deadline_wall_ms: r.get("deadline_wall_ms")?,
     })
 }
 
-/// Claim the next job, honouring pause/step. Expired jobs go STALE.
+/// Other questions already waiting for the same agent, room and audience. Each has its own turn.
+pub fn other_questions(conn: &Connection, run_id: &str, job: &Job) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM jobs WHERE run_id=?1 AND agent_id=?2 AND status='QUEUED' AND room_id=?3 AND private_with IS ?4 AND priority=?5 AND job_id<>?6",
+        params![run_id, job.agent_id, job.room_id, job.private_with, PRIO_HUMAN_DIRECT, job.job_id],
+        |r| r.get(0),
+    )?)
+}
+
 pub fn claim_next(conn: &Connection, run_id: &str) -> Result<Option<Job>> {
+    claim(conn, run_id, Lane::Any)
+}
+
+/// Claim the next job for a worker, honouring pause/step. Expired jobs go STALE.
+/// One agent never has two turns at once. Story and Crucible rooms run one turn at a time because
+/// each depends on the last, and controlled trials do so everywhere to stay repeatable.
+pub fn claim(conn: &Connection, run_id: &str, lane: Lane) -> Result<Option<Job>> {
     let (paused, step_tokens): (i64, i64) = conn.query_row(
         "SELECT paused, step_tokens FROM experiment_runs WHERE id=?1",
         params![run_id],
@@ -310,6 +360,11 @@ pub fn claim_next(conn: &Connection, run_id: &str) -> Result<Option<Job>> {
         cancel_queued(conn, run_id, "BUDGET_EXHAUSTED")?;
         return Ok(None);
     }
+    // Turns already under way will use the budget too.
+    let running: i64 = conn.query_row("SELECT COUNT(*) FROM jobs WHERE run_id=?1 AND status='RUNNING'", params![run_id], |r| r.get(0))?;
+    if b.turns_left() <= running {
+        return Ok(None);
+    }
     if b.tokens_left() == 0 {
         conn.execute(
             "UPDATE jobs SET status='CANCELLED', outcome='BUDGET_EXHAUSTED', finished_wall_ms=?2 WHERE run_id=?1 AND status='QUEUED'
@@ -318,17 +373,43 @@ pub fn claim_next(conn: &Connection, run_id: &str) -> Result<Option<Job>> {
         )?;
     }
     let cur = events::current_seq(conn, run_id)?;
-    let job = conn
-        .query_row(
-            "SELECT j.* FROM jobs j LEFT JOIN runtime_usage u ON u.run_id=j.run_id AND u.agent_id=j.agent_id
-             WHERE j.run_id=?1 AND j.status='QUEUED'
-               AND NOT EXISTS (SELECT 1 FROM jobs k WHERE k.run_id=j.run_id AND k.agent_id=j.agent_id AND k.status='RUNNING')
-             ORDER BY (j.priority * 20 - MIN(?2 - j.enqueued_seq, 240) + MIN(COALESCE(u.calls,0) + COALESCE(u.demo_turns,0), 10)) ASC, j.enqueued_seq ASC
-             LIMIT 1",
-            params![run_id, cur],
-            row_job,
-        )
-        .optional()?;
+    let trial: bool = conn.query_row("SELECT session_type='CONTROLLED_TRIAL' FROM experiment_runs WHERE id=?1", params![run_id], |r| r.get(0))?;
+    if trial && running > 0 {
+        return Ok(None);
+    }
+    // Everything that could run now, best first.
+    let mut st = conn.prepare(
+        "SELECT j.*, a.cognition='L0_SCRIPTED' AS scripted, r.kind IN ('STORY','CRUCIBLE') AS in_order
+         FROM jobs j JOIN agents a ON a.run_id=j.run_id AND a.id=j.agent_id
+         JOIN rooms r ON r.run_id=j.run_id AND r.id=j.room_id
+         LEFT JOIN runtime_usage u ON u.run_id=j.run_id AND u.agent_id=j.agent_id
+         WHERE j.run_id=?1 AND j.status='QUEUED'
+           AND NOT EXISTS (SELECT 1 FROM jobs k WHERE k.run_id=j.run_id AND k.status='RUNNING'
+                           AND (k.agent_id=j.agent_id OR (k.room_id=j.room_id AND r.kind IN ('STORY','CRUCIBLE'))))
+         ORDER BY (j.priority * 20 - MIN(?2 - j.enqueued_seq, 240) + MIN(COALESCE(u.calls,0) + COALESCE(u.demo_turns,0), 10)) ASC, j.enqueued_seq ASC",
+    )?;
+    let mut rows = st.query(params![run_id, cur])?;
+    let mut waiting_rooms: Vec<String> = vec![];
+    let mut job = None;
+    while let Some(r) = rows.next()? {
+        let (scripted, in_order): (bool, bool) = (r.get("scripted")?, r.get("in_order")?);
+        let j = row_job(r)?;
+        if waiting_rooms.contains(&j.room_id) {
+            continue;
+        }
+        if match lane { Lane::Any => true, Lane::Scripted => scripted, Lane::Model => !scripted } {
+            job = Some(j);
+            break;
+        }
+        // The next turn belongs to the other kind of worker. Don't overtake it where order matters.
+        if trial || paused != 0 {
+            break;
+        }
+        if in_order {
+            waiting_rooms.push(j.room_id);
+        }
+    }
+    drop(rows);
     if let Some(j) = &job {
         conn.execute(
             "UPDATE jobs SET status='RUNNING', started_wall_ms=?3 WHERE run_id=?1 AND job_id=?2",

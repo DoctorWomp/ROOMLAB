@@ -38,15 +38,26 @@ try {
   await page.getByRole("button", { name: "Connect and start" }).click();
   await page.getByText("Members").waitFor({ timeout: 20000 });
 
+  await sleep(1500);
+  const fit = await page.evaluate(async () => {
+    const wide = [...document.querySelectorAll(".topbar, .statusbar")].filter((e) => e.scrollWidth > e.clientWidth || new Set([...e.children].filter((c) => c.offsetHeight > 2).map((c) => Math.round(c.getBoundingClientRect().top + c.offsetHeight / 2))).size > 1).map((e) => e.className);
+    const d = document.documentElement;
+    return { ok: !wide.length && d.scrollWidth <= d.clientWidth && d.scrollHeight <= d.clientHeight, note: `${innerWidth}x${innerHeight}, bars that don't fit: ${wide.join(", ") || "none"}` };
+  });
+  record("Window opens large enough for the whole interface", fit.ok, fit.note);
+
   // Create a model-backed agent in the Foundry.
-  await page.getByRole("button", { name: "Create agent" }).click();
-  await page.getByText("Agent Foundry").waitFor();
-  await page.locator("label.field", { hasText: "Display name" }).locator("input").fill("Nova");
-  await page.locator("label.field", { hasText: "Icon" }).locator("input").fill("✨");
-  await page.locator("label.field", { hasText: "Persona" }).locator("textarea").fill("Warm, brief, curious. Answers in one or two sentences.");
-  await page.locator("label.check", { hasText: "commons" }).locator("input").check();
-  await page.getByRole("button", { name: "Create agent" }).last().click();
-  await page.locator(".nav-item", { hasText: "Nova" }).waitFor({ timeout: 10000 });
+  const createAgent = async (name, icon) => {
+    await page.getByRole("button", { name: "Create agent" }).click();
+    await page.getByText("Agent Foundry").waitFor();
+    await page.locator("label.field", { hasText: "Display name" }).locator("input").fill(name);
+    await page.locator("label.field", { hasText: "Icon" }).locator("input").fill(icon);
+    await page.locator("label.field", { hasText: "Persona" }).locator("textarea").fill("Warm, brief, curious. Answers in one or two sentences.");
+    await page.locator("label.check", { hasText: "commons" }).locator("input").check();
+    await page.getByRole("button", { name: "Create agent" }).last().click();
+    await page.locator(".nav-item", { hasText: name }).waitFor({ timeout: 10000 });
+  };
+  await createAgent("Nova", "✨");
   record("T13 agent created in Foundry (L1, local/default)", true);
 
   const box = page.getByRole("textbox", { name: "Message", exact: true });
@@ -88,6 +99,51 @@ try {
   await sleep(500);
   await page.screenshot({ path: path.join(shots, "14_real_model_sees_picture.png") });
   record("T51 real model describes the attached picture", seen.includes("triang") && seen.includes("green") && seen.includes("4817"), seen.replace(/\s+/g, " ").slice(0, 220));
+
+  // Thinking switch: the next reply is labelled with how it was made, and how long it took.
+  const replies = page.locator("article.msg:not(.draft)").filter({ hasText: model });
+  const labelled = async (n) => { await replies.nth(n).waitFor({ timeout: 300000 }); return (await replies.nth(n).innerText()).replace(/\s+/g, " "); };
+  const thinkingOn = await replies.nth(0).innerText();
+  let n = await replies.count();
+  await page.getByRole("button", { name: /Thinking on/ }).click();
+  await page.getByRole("button", { name: /Thinking off/ }).waitFor({ timeout: 5000 });
+  await box.fill("@Nova suggest a name for a goldfish.");
+  await box.press("Enter");
+  const off = await labelled(n);
+  record("P3 thinking switch changes the next reply, and replies are labelled", /thinking on/.test(thinkingOn) && /thinking off/.test(off), off.slice(0, 200));
+
+  // Quick questions while the agent is busy: every one gets its own answer.
+  n = await replies.count();
+  for (const q of ["what is the capital of Peru?", "what is the capital of Norway?", "what is the capital of Kenya?"]) {
+    await box.fill(`@Nova ${q}`);
+    await box.press("Enter");
+    await page.locator("article.msg").filter({ hasText: q }).first().waitFor({ timeout: 10000 });
+  }
+  const three = [await labelled(n), await labelled(n + 1), await labelled(n + 2)];
+  record("P3 three quick questions get three answers in order", ["Lima", "Oslo", "Nairobi"].every((c, i) => three[i].includes(c)), three.map((t) => t.slice(-60)).join(" | "));
+  await page.screenshot({ path: path.join(shots, "15_every_question_answered.png") });
+
+  // Nova still has the picture in view and Orion doesn't. Together they once stalled the model server.
+  await createAgent("Orion", "🔭");
+  n = await replies.count();
+  let t0 = Date.now();
+  await box.fill("@Nova @Orion name one good thing about rain.");
+  await box.press("Enter");
+  const mixed = [await labelled(n), await labelled(n + 1)];
+  record("P3 a picture reply and a text reply both finish", mixed.some((m) => m.includes("Nova")) && mixed.some((m) => m.includes("Orion")), `${((Date.now() - t0) / 1000).toFixed(1)} s`);
+
+  // Two agents who never saw the picture write at the same time.
+  await createAgent("Vega", "🎻");
+  n = await replies.count();
+  await box.fill("@Orion @Vega describe your ideal rainy afternoon in about eighty words.");
+  await box.press("Enter");
+  // Poll from here: the app's content policy blocks waitForFunction.
+  const drafting = page.locator(".msg.draft");
+  let both = false;
+  for (let i = 0; i < 1200 && !both; i++) { both = (await drafting.count()) >= 2; if (!both) await sleep(50); }
+  await page.screenshot({ path: path.join(shots, "16_two_agents_at_once.png") });
+  await labelled(n + 1);
+  record("P3 two agents write at the same time", both);
   // Metrics tab shows measured latency.
   await page.getByRole("button", { name: /Observatory/ }).click();
   await page.getByRole("tab", { name: "Metrics" }).click();

@@ -69,3 +69,11 @@ export function mentionQuery(text: string, caret: number): string | null {
   const m = before.match(/@([\p{L}\p{N}_-]{0,40})$/u);
   return m ? m[1] : null;
 }
+
+/** How a model reply was made, e.g. "0.8 s · thinking off". */
+export function madeLabel(m: { ms: number; thinking: "ON" | "OFF"; thinking_tokens?: number | null }): string {
+  const t = m.thinking_tokens ?? 0;
+  // Some servers accept the request to skip thinking and think anyway.
+  const how = m.thinking === "OFF" ? (t > 0 ? "asked not to think, but did" : "thinking off") : "thinking on";
+  return `${(m.ms / 1000).toFixed(1)} s · ${how}`;
+}

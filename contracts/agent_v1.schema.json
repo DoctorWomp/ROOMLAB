@@ -217,6 +217,13 @@
         "EXPRESSIVE"
       ],
       "type": "string"
+    },
+    "ThinkingMode": {
+      "enum": [
+        "ON",
+        "OFF"
+      ],
+      "type": "string"
     }
   },
   "properties": {
@@ -266,6 +273,17 @@
     },
     "soma_mode": {
       "$ref": "#/definitions/SomaMode"
+    },
+    "thinking": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/ThinkingMode"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Overrides the thinking setting for this agent, so two agents can be compared side by side."
     }
   },
   "required": [

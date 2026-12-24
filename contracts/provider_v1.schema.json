@@ -3,12 +3,27 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "additionalProperties": false,
   "definitions": {
+    "PictureMode": {
+      "enum": [
+        "AUTO",
+        "ON",
+        "OFF"
+      ],
+      "type": "string"
+    },
     "ProviderKind": {
       "enum": [
         "DEMO",
         "LOCAL_CONNECTED",
         "MANAGED_LOCAL",
         "CLOUD_OPT_IN"
+      ],
+      "type": "string"
+    },
+    "ThinkingMode": {
+      "enum": [
+        "ON",
+        "OFF"
       ],
       "type": "string"
     }
@@ -22,6 +37,22 @@
         "string",
         "null"
       ]
+    },
+    "parallel_replies": {
+      "default": 2,
+      "description": "How many agents may use the model at the same time (1 to 4).",
+      "format": "uint32",
+      "minimum": 0.0,
+      "type": "integer"
+    },
+    "pictures": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/PictureMode"
+        }
+      ],
+      "default": "AUTO",
+      "description": "Send chat pictures to the model. AUTO: only to a server on this computer that reports the model can see. ON also covers remote servers and servers that don't say."
     },
     "provider_kind": {
       "$ref": "#/definitions/ProviderKind"
@@ -39,6 +70,15 @@
     "temperature": {
       "format": "float",
       "type": "number"
+    },
+    "thinking": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/ThinkingMode"
+        }
+      ],
+      "default": "ON",
+      "description": "ON leaves hidden thinking to the model. OFF asks the server to skip it: faster, less careful."
     },
     "timeout_secs": {
       "format": "uint64",

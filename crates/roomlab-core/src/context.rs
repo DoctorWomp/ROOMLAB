@@ -18,7 +18,7 @@ use crate::scheduler::Job;
 use crate::soma;
 use crate::world;
 
-pub const TEMPLATE_VERSION: &str = "roomlab-context-v3";
+pub const TEMPLATE_VERSION: &str = "roomlab-context-v4";
 pub const RECENT_OBSERVATIONS: usize = 30;
 /// Pictures sent with one turn. Older ones are only mentioned.
 pub const MAX_PICTURES: usize = 4;
@@ -236,7 +236,8 @@ fn compile(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, job: 
     let mut lines: Vec<String> = vec![];
     let mut withheld = 0;
     let mut seen_pictures: Vec<(bool, String)> = vec![]; // newest first; true = belongs to the trigger
-    let trigger_id = job.and_then(|j| j.trigger_message_id.as_deref());
+    // Usually one message; a merged turn has several, oldest first.
+    let trigger_ids: Vec<&String> = job.map(|j| j.merged.iter().chain(&j.trigger_message_id).collect()).unwrap_or_default();
     for (kind, data, seq) in &rows {
         if lines.len() >= RECENT_OBSERVATIONS {
             break;
@@ -247,7 +248,7 @@ fn compile(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, job: 
                 Some(m) => {
                     let ok = gate.allows_message(&m.record)?;
                     if ok {
-                        let current = trigger_id == Some(m.record.message_id.as_str());
+                        let current = trigger_ids.contains(&&m.record.message_id);
                         for id in m.record.attachments.iter().rev() {
                             match seen_pictures.iter_mut().find(|p| &p.1 == id) {
                                 Some(p) => p.0 |= current,
@@ -279,13 +280,15 @@ fn compile(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, job: 
     segments.push(Segment { label: "RECENT (delivered to you)".into(), text: if lines.is_empty() { "(nothing yet)".into() } else { lines.join("\n") } });
 
     // 6. Relevant authorized retrieval.
-    let trigger_text = job
-        .and_then(|j| j.trigger_message_id.as_ref())
-        .and_then(|m| comms::get_message(conn, run_id, m).ok())
-        .map(|m| (m.author_name.clone(), m.record.text.clone(), picture_note(&m.record.attachments, shown)));
+    let waiting: Vec<(String, String)> = trigger_ids
+        .iter()
+        .filter_map(|m| comms::get_message(conn, run_id, m).ok())
+        .map(|m| (format!("{} said: {}{}", m.author_name, m.record.text, picture_note(&m.record.attachments, shown)), m.record.text))
+        .collect();
     let mut refs = vec![];
-    if let Some((_, t, _)) = &trigger_text {
-        let hits = knowledge::search_for(conn, run_id, &Principal::Identity(agent_id.into()), &gate, t, 3)?;
+    if !waiting.is_empty() {
+        let t = waiting.iter().map(|w| w.1.as_str()).collect::<Vec<_>>().join(" ");
+        let hits = knowledge::search_for(conn, run_id, &Principal::Identity(agent_id.into()), &gate, &t, 3)?;
         if !hits.is_empty() {
             let mut s = String::new();
             for h in hits {
@@ -296,11 +299,22 @@ fn compile(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, job: 
         }
     }
     // 7. Current trigger.
-    let trig = match (&trigger_text, job) {
-        (Some((who, t, note)), Some(j)) => format!("Trigger ({}): {} said: {}{}", j.reason, who, t, note),
-        (None, Some(j)) => format!("Trigger: {}. Decide your next action.", j.reason),
+    let mut trig = match (&waiting[..], job) {
+        ([(one, _)], Some(j)) => format!("Trigger ({}): {one}", j.reason),
+        ([], Some(j)) => format!("Trigger: {}. Decide your next action.", j.reason),
+        (many, Some(j)) => format!(
+            "Trigger ({}): {} messages are waiting for you, oldest first. Cover each of them in this one reply.\n{}",
+            j.reason,
+            many.len(),
+            many.iter().enumerate().map(|(i, w)| format!("{}. {}", i + 1, w.0)).collect::<Vec<_>>().join("\n")
+        ),
         _ => "Decide your next action.".into(),
     };
+    if let Some(j) = job.filter(|j| j.priority == crate::scheduler::PRIO_HUMAN_DIRECT) {
+        if crate::scheduler::other_questions(conn, run_id, j)? > 0 {
+            trig.push_str("\nOther messages to you will each get their own turn, so answer only this one now.");
+        }
+    }
     segments.push(Segment { label: "TRIGGER".into(), text: format!("{trig}\nRespond now with one JSON object.") });
 
     let system = segments[..4].iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join("\n\n");

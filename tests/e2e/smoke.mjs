@@ -219,6 +219,13 @@ async function main() {
     await page.locator(".nav-item", { hasText: "commons" }).click();
     await waitText(page, "shredding my favorite theory", 15000);
     await shot(page, "09_after_forced_restart");
+    // No viewport override since the relaunch, so this is the real window.
+    const fit = await page.evaluate(async () => {
+      const wide = [...document.querySelectorAll(".topbar, .statusbar")].filter((e) => e.scrollWidth > e.clientWidth || new Set([...e.children].filter((c) => c.offsetHeight > 2).map((c) => Math.round(c.getBoundingClientRect().top + c.offsetHeight / 2))).size > 1).map((e) => e.className);
+      const d = document.documentElement;
+      return { ok: !wide.length && d.scrollWidth <= d.clientWidth && d.scrollHeight <= d.clientHeight, note: `${innerWidth}x${innerHeight}, bars that don't fit: ${wide.join(", ") || "none"}` };
+    });
+    record("Window opens large enough for the whole interface", fit.ok, fit.note);
     record("T10/T61 relaunch after forced stop retains rooms + messages", true);
   } catch (e) { record("T10 relaunch persistence", false, String(e)); }
 

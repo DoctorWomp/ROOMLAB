@@ -1,7 +1,7 @@
 // T07 rich-text safety + T06 Unicode rendering (frontend half).
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { RichText, tokenize, mentionQuery } from "./text";
+import { RichText, madeLabel, tokenize, mentionQuery } from "./text";
 
 const render = (s: string) => renderToStaticMarkup(<RichText text={s} />);
 
@@ -51,5 +51,13 @@ describe("tokenize / mentions", () => {
   it("mention query at caret", () => {
     expect(mentionQuery("hello @Lu", 9)).toBe("Lu");
     expect(mentionQuery("hello Lu", 8)).toBeNull();
+  });
+});
+
+describe("madeLabel", () => {
+  it("says how a reply was made, even when the server ignored the setting", () => {
+    expect(madeLabel({ ms: 840, thinking: "OFF", thinking_tokens: 0 })).toBe("0.8 s · thinking off");
+    expect(madeLabel({ ms: 23100, thinking: "ON", thinking_tokens: 700 })).toBe("23.1 s · thinking on");
+    expect(madeLabel({ ms: 9000, thinking: "OFF", thinking_tokens: 300 })).toContain("but did");
   });
 });

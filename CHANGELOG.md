@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.0-beta.4 — 2026-12-24
+- **Fixed:** when you sent an agent several messages before it could reply, only the last one was answered. Now each gets its own reply, in order.
+- **Fixed:** questions waiting longer than 10 minutes, for example while paused, were dropped without a word.
+- **Fixed:** a correct answer was thrown away if the agent attached a malformed reaction, such as a single emoji. The reaction is dropped and the message stays.
+- **Fixed:** an action RoomLab couldn't carry out, such as a sum the calculator can't read, ended the turn in silence. The agent now gets one more try.
+- **Added:** thinking on/off button next to Send, a setting, and an override per agent. Each model reply shows how long it took and whether thinking was on.
+- **Added:** several agents can use the model at once (Settings → Inference, default 2, up to 4). A reply that includes pictures runs alone.
+- **Fixed:** the closed inspector panel gave the whole page a sideways scroll bar.
+- **Added:** the window opens wide enough to show the whole interface, up to the size of your screen. If it is made smaller, the bars wrap onto a second line instead of scrolling.
+- **Changed:** Cancel stops every reply being written, not just one.
+- Databases upgrade automatically on first start, after a backup (`roomlab.sqlite.bak-v2`).
+
 ## 0.1.0-beta.3 — 2026-12-24
 - **Added:** agents whose model can see now receive the pictures you attach, up to the four most recent. PNG, JPEG, WebP and GIF all work. Pictures follow the same privacy rule as text.
 - **Added:** Settings → Inference → Pictures (Auto, Always send, Never send).

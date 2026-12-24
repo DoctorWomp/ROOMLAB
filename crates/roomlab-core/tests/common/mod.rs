@@ -86,6 +86,8 @@ pub struct StubLog {
     pub vision: Arc<std::sync::atomic::AtomicBool>,
     /// How the server refuses a request that contains pictures.
     pub refuse_pictures: Arc<Mutex<Refusal>>,
+    /// Reject requests that ask to skip thinking.
+    pub refuse_no_thinking: Arc<std::sync::atomic::AtomicBool>,
     current: Arc<AtomicUsize>,
     calls: Arc<AtomicUsize>,
 }
@@ -172,6 +174,11 @@ pub async fn start_stub(replies: Vec<String>, chunk_delay_ms: u64) -> Stub {
                 }
                 if line.starts_with("GET") {
                     let _ = sock.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+                    return;
+                }
+                if log.refuse_no_thinking.load(Ordering::SeqCst) && body.contains("reasoning_effort") {
+                    let b = r#"{"error":{"message":"unknown field: reasoning_effort"}}"#;
+                    let _ = sock.write_all(format!("HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}", b.len()).as_bytes()).await;
                     return;
                 }
                 let refusal = *log.refuse_pictures.lock().unwrap();

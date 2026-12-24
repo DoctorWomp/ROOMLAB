@@ -247,6 +247,17 @@ pub struct MessageView {
     /// Not visible to every room member.
     pub private: bool,
     pub chain_depth: i64,
+    /// How a model reply was made, for comparing settings.
+    pub made: Option<Made>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Made {
+    /// From sending the request to the last word, without time spent queued.
+    pub ms: i64,
+    pub thinking: ThinkingMode,
+    /// As counted by the server; None if it doesn't say.
+    pub thinking_tokens: Option<i64>,
 }
 
 fn load_messages(conn: &Connection, run_id: &str, sql: &str, p: &[&dyn rusqlite::ToSql]) -> Result<Vec<MessageView>> {
@@ -261,11 +272,12 @@ fn load_messages(conn: &Connection, run_id: &str, sql: &str, p: &[&dyn rusqlite:
                 r.get::<_, Option<String>>("reaction_lane_json")?, r.get::<_, Option<String>>("confidence")?,
                 r.get::<_, i64>("is_demo")?, r.get::<_, Option<String>>("model_id")?, r.get::<_, i64>("seq")?,
                 r.get::<_, i64>("chain_depth")?, r.get::<_, Option<String>>("author_name")?, r.get::<_, Option<String>>("author_icon")?,
+                (r.get::<_, Option<i64>>("made_ms")?, r.get::<_, Option<String>>("made_thinking")?, r.get::<_, Option<i64>>("made_tokens")?),
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut out = vec![];
-    for (mid, room, ch, aid, ak, rj, vis, text, aj, modality, sev, rs, lane, conf, demo, model, seq, depth, an, ai) in rows {
+    for (mid, room, ch, aid, ak, rj, vis, text, aj, modality, sev, rs, lane, conf, demo, model, seq, depth, an, ai, made) in rows {
         let recipient_ids: Vec<String> = serde_json::from_str(&rj)?;
         let visibility: AudienceScope = parse_enum(&vis)?;
         let author_kind: OriginKind = parse_enum(&ak)?;
@@ -282,6 +294,10 @@ fn load_messages(conn: &Connection, run_id: &str, sql: &str, p: &[&dyn rusqlite:
             recipient_names: names,
             private: !matches!(visibility, AudienceScope::RoomMembers | AudienceScope::Public),
             chain_depth: depth,
+            made: match made {
+                (Some(ms), Some(t), thinking_tokens) => Some(Made { ms, thinking: parse_enum(&t)?, thinking_tokens }),
+                _ => None,
+            },
             record: MessageRecord {
                 message_id: mid,
                 room_id: room,
@@ -313,7 +329,8 @@ pub fn list_messages(conn: &Connection, run_id: &str, room_id: &str, viewer: Opt
         None => load_messages(
             conn,
             run_id,
-            "SELECT m.*, a.display_name AS author_name, a.icon AS author_icon FROM messages m
+            "SELECT m.*, a.display_name AS author_name, a.icon AS author_icon, p.wall_end_ms - p.wall_start_ms AS made_ms, json_extract(p.sampling_json,'$.thinking') AS made_thinking, json_extract(p.usage_json,'$.reasoning_tokens') AS made_tokens FROM messages m
+         LEFT JOIN provider_requests p ON p.run_id=m.run_id AND p.committed_event_id=m.source_event_id
              LEFT JOIN agents a ON a.run_id=m.run_id AND a.id=m.author_id
              WHERE m.run_id=?1 AND m.room_id=?2 ORDER BY m.seq DESC LIMIT ?3",
             &[&run_id, &room_id, &limit],
@@ -321,7 +338,8 @@ pub fn list_messages(conn: &Connection, run_id: &str, room_id: &str, viewer: Opt
         Some(viewer) => load_messages(
             conn,
             run_id,
-            "SELECT m.*, a.display_name AS author_name, a.icon AS author_icon FROM messages m
+            "SELECT m.*, a.display_name AS author_name, a.icon AS author_icon, p.wall_end_ms - p.wall_start_ms AS made_ms, json_extract(p.sampling_json,'$.thinking') AS made_thinking, json_extract(p.usage_json,'$.reasoning_tokens') AS made_tokens FROM messages m
+         LEFT JOIN provider_requests p ON p.run_id=m.run_id AND p.committed_event_id=m.source_event_id
              LEFT JOIN agents a ON a.run_id=m.run_id AND a.id=m.author_id
              WHERE m.run_id=?1 AND m.room_id=?2 AND EXISTS (
                SELECT 1 FROM observations o WHERE o.run_id=m.run_id AND o.observer_id=?3 AND o.kind='MESSAGE'
@@ -338,7 +356,8 @@ pub fn get_message(conn: &Connection, run_id: &str, message_id: &str) -> Result<
     load_messages(
         conn,
         run_id,
-        "SELECT m.*, a.display_name AS author_name, a.icon AS author_icon FROM messages m
+        "SELECT m.*, a.display_name AS author_name, a.icon AS author_icon, p.wall_end_ms - p.wall_start_ms AS made_ms, json_extract(p.sampling_json,'$.thinking') AS made_thinking, json_extract(p.usage_json,'$.reasoning_tokens') AS made_tokens FROM messages m
+         LEFT JOIN provider_requests p ON p.run_id=m.run_id AND p.committed_event_id=m.source_event_id
          LEFT JOIN agents a ON a.run_id=m.run_id AND a.id=m.author_id WHERE m.run_id=?1 AND m.message_id=?2",
         &[&run_id, &message_id],
     )?

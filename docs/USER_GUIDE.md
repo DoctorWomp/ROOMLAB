@@ -76,6 +76,19 @@ only. Remote endpoints require ticking an explicit acknowledgement. If the provi
 reports `MODEL_UNAVAILABLE`, cancels queued model turns and never substitutes a model or invents a
 reply. Advanced → Managed llama-server starts your own llama-server bound to 127.0.0.1.
 
+**Thinking.** The 🧠 button next to Send turns the model's hidden thinking on or off for replies that haven't started
+yet. Each model reply shows how long it took and whether thinking was on, so you can ask the same question both ways and
+compare. To compare side by side, edit an agent and set its own Thinking to Always on or Always off. Some servers can't
+turn thinking off; RoomLab tells you if so.
+
+**Agents replying at once.** Settings → Inference. More at once finishes sooner overall but makes each reply slower, and
+the model server must allow it (LM Studio: "Max Concurrent Predictions"). Story rooms, Crucible rooms and controlled
+trials always take turns, and a reply that includes pictures always runs alone. If replies stall when several agents
+answer together, your graphics card is probably full: set this to 1, or load the model with a smaller context.
+
+**Several questions in a row.** Each message you address to an agent gets its own reply, in order. If more than eight
+are waiting for one agent in a room, the extra ones share the last reply.
+
 ## Scenario pack
 
 Run menu → Scenario pack: C001 signal bid, C002 held open, C003 image (add a model-backed agent to test real sight),

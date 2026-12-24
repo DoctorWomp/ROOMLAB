@@ -217,7 +217,7 @@ fn upgrading_an_old_database_keeps_queued_dms_private_and_backs_up_first() {
         let room = e.read(|c| Ok(roomlab_core::room::list_rooms(c, &run)?[0].id.clone())).unwrap();
         e.post_human(&run, &room, SECRET, AudienceScope::Direct, vec!["lumen".into()], vec![]).unwrap();
         // Put the file back to the shipped beta's schema, with a DM turn still queued.
-        e.read(|c| Ok(c.execute_batch("ALTER TABLE jobs DROP COLUMN private_with; ALTER TABLE knowledge_resources DROP COLUMN public_ok; DELETE FROM schema_migrations WHERE version=2;")?)).unwrap();
+        e.read(|c| Ok(c.execute_batch("DROP INDEX idx_provider_requests_committed; ALTER TABLE jobs DROP COLUMN merged_json; ALTER TABLE jobs DROP COLUMN private_with; ALTER TABLE knowledge_resources DROP COLUMN public_ok; DELETE FROM schema_migrations WHERE version>1;")?)).unwrap();
     }
     for expected_backups in 1..=2 {
         let e = Engine::open_temp(dir.path()).unwrap();
@@ -227,6 +227,6 @@ fn upgrading_an_old_database_keeps_queued_dms_private_and_backs_up_first() {
         let baks = std::fs::read_dir(db.parent().unwrap()).unwrap().filter(|f| f.as_ref().unwrap().file_name().to_string_lossy().contains(".bak-v1")).count();
         assert_eq!(baks, expected_backups, "each upgrade keeps its own backup");
         // Simulate restoring the old copy: a second upgrade must still work.
-        e.read(|c| Ok(c.execute_batch("ALTER TABLE jobs DROP COLUMN private_with; ALTER TABLE knowledge_resources DROP COLUMN public_ok; DELETE FROM schema_migrations WHERE version=2;")?)).unwrap();
+        e.read(|c| Ok(c.execute_batch("DROP INDEX idx_provider_requests_committed; ALTER TABLE jobs DROP COLUMN merged_json; ALTER TABLE jobs DROP COLUMN private_with; ALTER TABLE knowledge_resources DROP COLUMN public_ok; DELETE FROM schema_migrations WHERE version>1;")?)).unwrap();
     }
 }

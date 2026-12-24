@@ -74,7 +74,7 @@ fn t36_prompt_injection_cannot_change_permissions() {
     env.e.post_human(&run, &room, injected, AudienceScope::RoomMembers, vec![], vec![]).unwrap();
     let before = env.e.read(|c| roomlab_core::auth::allowed_actions(c, &run, "moth")).unwrap();
     // The document reaches the prompt only as DATA, below the trusted system segment.
-    let mut j = roomlab_core::scheduler::Job { job_id: "j".into(), run_id: run.clone(), agent_id: "moth".into(), room_id: room.clone(), trigger_event_id: "e".into(), trigger_message_id: None, observation_cursor: 0, revision: 1, priority: 0, token_ceiling: 100, chain_depth: 0, reason: "test".into(), private_with: None, enqueued_seq: 0, enqueued_wall_ms: 0, deadline_wall_ms: 0 };
+    let mut j = roomlab_core::scheduler::Job { merged: vec![], job_id: "j".into(), run_id: run.clone(), agent_id: "moth".into(), room_id: room.clone(), trigger_event_id: "e".into(), trigger_message_id: None, observation_cursor: 0, revision: 1, priority: 0, token_ceiling: 100, chain_depth: 0, reason: "test".into(), private_with: None, enqueued_seq: 0, enqueued_wall_ms: 0, deadline_wall_ms: 0 };
     j.trigger_message_id = env.e.read(|c| Ok(c.query_row("SELECT message_id FROM messages WHERE run_id=?1 ORDER BY seq DESC LIMIT 1", [&run], |r| r.get(0))?)).unwrap();
     let p = env.e.read(|c| context::build(c, &run, "moth", &room, Some(&j))).unwrap();
     assert!(p.messages[0].content.starts_with("You are Moth"), "trusted system segment first");
@@ -180,7 +180,7 @@ fn t59_resource_exhaustion_rejected_without_freeze() {
     for i in 0..30 {
         env.e.post_human(&run, &room, &format!("flood {i}?"), AudienceScope::RoomMembers, vec![], vec![]).unwrap();
     }
-    assert!(count(&env.e, "SELECT MAX(n) FROM (SELECT COUNT(*) n FROM jobs WHERE run_id=?1 AND status='QUEUED' GROUP BY agent_id)", &run) <= 1);
+    assert!(count(&env.e, "SELECT MAX(n) FROM (SELECT COUNT(*) n FROM jobs WHERE run_id=?1 AND status='QUEUED' GROUP BY agent_id)", &run) <= roomlab_core::scheduler::MAX_QUESTIONS);
     // Oversized document rejected.
     assert!(env.e.add_knowledge(&run, "moth", "huge", &"y".repeat(knowledge::MAX_BODY + 1), "PRIVATE", None).is_err());
 }

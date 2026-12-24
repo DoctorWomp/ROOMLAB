@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, errText } from "../lib/api";
 import type { DraftUpdate, MessageView, RoomInfo } from "../lib/schemas";
-import { RichText } from "../lib/text";
+import { madeLabel, RichText } from "../lib/text";
 import { confirmAction, KindTag, useRun } from "./ui";
 
 function Attachment({ runId, id }: { runId: string; id: string }) {
@@ -66,6 +66,7 @@ export default function ChatTimeline({ runId, room, tick, drafts, onInspect }: {
                   <KindTag kind={k} />
                   {m.is_demo && <span className="badge amber" title="Produced by a deterministic scripted policy, not a model">DEMO</span>}
                   {m.model_id && <span className="badge cyan" title="Model that produced this message">{m.model_id}</span>}
+                  {m.made && <span className="badge outline" title="Time from sending the request to the last word, without waiting in the queue">{madeLabel(m.made)}</span>}
                   {m.confidence && <span className={`badge ${confClass(m.confidence)}`} title="Communication label, not a calibrated probability">{m.confidence}</span>}
                   {m.private && <span className="badge outline" title={`Visibility: ${m.visibility}`}>🔒 {m.visibility === "OPERATOR_ONLY" ? "operator only" : `→ ${m.recipient_names.join(", ") || "limited audience"}`}</span>}
                   {(m.visibility === "DIRECT" || m.visibility === "PARENT_ONLY") && room.kind !== "STORY" && (

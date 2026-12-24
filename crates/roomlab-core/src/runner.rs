@@ -4,6 +4,9 @@
 
 use std::sync::atomic::Ordering;
 
+/// Most agents that can use the model at once, whatever the setting says.
+pub const MAX_PARALLEL: u32 = 4;
+
 use rusqlite::params;
 use serde::Serialize;
 use serde_json::json;
@@ -20,7 +23,7 @@ use crate::events::{self, NewEvent};
 use crate::ids::{estimate_tokens, new_id, now_ms};
 use crate::providers::{self, openai_compat};
 use crate::room;
-use crate::scheduler::{self, Job};
+use crate::scheduler::{self, Job, Lane};
 use crate::spawn;
 use crate::Engine;
 
@@ -35,6 +38,11 @@ pub struct DraftUpdate {
     pub done: bool,
     /// Set while drafting a private reply, so a view that may not see it can skip it.
     pub private_with: Option<String>,
+}
+
+fn mentions_thinking(e: &CoreError) -> bool {
+    let m = e.to_string().to_lowercase();
+    ["reasoning", "thinking", "chat_template"].iter().any(|w| m.contains(w))
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -176,26 +184,61 @@ impl Engine {
 
     /// Claim and execute the next job. Returns None when idle, paused, or in playback.
     pub async fn process_next(&self, run_id: &str, on_draft: &mut (dyn FnMut(DraftUpdate) + Send)) -> Result<Option<JobReport>> {
+        self.process(run_id, Lane::Any, on_draft).await
+    }
+
+    /// One of several model workers, numbered from 0. Workers beyond the setting stay idle.
+    pub async fn process_model(&self, worker: u32, run_id: &str, on_draft: &mut (dyn FnMut(DraftUpdate) + Send)) -> Result<Option<JobReport>> {
+        if worker >= self.settings().provider.parallel_replies.clamp(1, MAX_PARALLEL) {
+            return Ok(None);
+        }
+        self.process(run_id, Lane::Model, on_draft).await
+    }
+
+    pub async fn process(&self, run_id: &str, lane: Lane, on_draft: &mut (dyn FnMut(DraftUpdate) + Send)) -> Result<Option<JobReport>> {
         self.tx(|c| spawn::enforce_limits(c, run_id).map(|_| ()))?;
         let mode: String = self.read(|c| Ok(c.query_row("SELECT mode FROM experiment_runs WHERE id=?1", [run_id], |r| r.get(0))?))?;
         if mode == "PLAYBACK" {
             return Ok(None);
         }
-        let Some(job) = self.tx(|c| scheduler::claim_next(c, run_id))? else { return Ok(None) };
+        let Some(job) = self.tx(|c| scheduler::claim(c, run_id, lane))? else { return Ok(None) };
+        let done = self.run_claimed(run_id, &job, on_draft).await;
+        if let Err(e) = &done {
+            // Never leave a turn marked as running: it would hold up its agent, and its whole room in Story.
+            let _ = self.tx(|c| scheduler::finish(c, run_id, &job.job_id, "FAILED", &format!("INTERNAL_ERROR: {e}")));
+            on_draft(DraftUpdate { run_id: run_id.into(), job_id: job.job_id.clone(), agent_id: job.agent_id.clone(), agent_name: String::new(), room_id: job.room_id.clone(), text: String::new(), done: true, private_with: job.private_with.clone() });
+        }
+        done.map(Some)
+    }
+
+    async fn run_claimed(&self, run_id: &str, job: &Job, on_draft: &mut (dyn FnMut(DraftUpdate) + Send)) -> Result<JobReport> {
         let agent = self.read(|c| auth::require_agent(c, run_id, &job.agent_id))?;
         if agent.status != AgentStatus::Active {
             let before = self.read(|c| events::current_seq(c, run_id))?;
-            self.close_job(run_id, &job, TurnOutcome::SuppressedByPolicy, "CANCELLED", "identity not active", before)?;
-            return Ok(Some(JobReport { job_id: job.job_id, agent_id: job.agent_id, room_id: job.room_id, outcome: "CANCELLED".into(), model_id: None, accepted: vec![], detail: "identity not active".into() }));
+            self.close_job(run_id, job, TurnOutcome::SuppressedByPolicy, "CANCELLED", "identity not active", before)?;
+            return Ok(JobReport { job_id: job.job_id.clone(), agent_id: job.agent_id.clone(), room_id: job.room_id.clone(), outcome: "CANCELLED".into(), model_id: None, accepted: vec![], detail: "identity not active".into() });
         }
         if !agent.cognition.uses_model() {
-            return self.execute_demo_job(run_id, &job).map(Some);
+            return self.execute_demo_job(run_id, job);
         }
-        self.run_model_job(run_id, &job, &agent, on_draft).await.map(Some)
+        self.run_model_job(run_id, job, &agent, on_draft).await
+    }
+
+    /// Ask once more after a reply that couldn't be used. None if the server didn't answer.
+    async fn ask_again(&self, target: &providers::Target, first: &openai_compat::GenRequest, job: &Job, res: &mut openai_compat::GenResult, problem: &str, plain_ok: bool) -> Option<ParseOutcome> {
+        let mut again = first.clone();
+        again.max_tokens = job.token_ceiling.min(300) + target.reasoning_allowance;
+        again.messages.push(ChatMsg { role: "assistant".into(), content: res.text.chars().take(2000).collect() });
+        again.messages.push(ChatMsg { role: "user".into(), content: format!("That reply {problem}. Reply again with ONLY one JSON object of the required shape.") });
+        let r2 = openai_compat::chat_once(&target.endpoint, &again).await.ok()?;
+        res.usage.completion_tokens = Some(res.usage.completion_tokens.unwrap_or(0) + r2.usage.completion_tokens.unwrap_or_else(|| estimate_tokens(&r2.text)));
+        res.text = format!("{}\n--- repair ---\n{}", res.text, r2.text);
+        Some(actions::parse_model_output(&r2.text, plain_ok))
     }
 
     async fn run_model_job(&self, run_id: &str, job: &Job, agent: &auth::AgentRow, on_draft: &mut (dyn FnMut(DraftUpdate) + Send)) -> Result<JobReport> {
-        self.cancel_flag.store(false, Ordering::SeqCst);
+        let epoch = self.cancel_epoch.load(Ordering::SeqCst);
+        let cancelled = || self.cancel_epoch.load(Ordering::SeqCst) != epoch;
         let s = self.settings();
         let (managed_base, managed_key) = {
             let mut g = self.managed.lock().await;
@@ -230,12 +273,16 @@ impl Engine {
             picture_status = if pictures.is_empty() { "UNREADABLE" } else { "SENT" };
         }
         let plain_ok = self.read(|c| room::room_settings(c, run_id, &job.room_id))?.plain_text_as_speak;
+        let (_alone, _shared) = if pictures.is_empty() { (None, Some(self.model_gate.read().await)) } else { (Some(self.model_gate.write().await), None) };
         let preq_id = new_id("preq");
         let started = now_ms();
         let enqueued_at = job.enqueued_wall_ms.max(0);
         let host = url::Url::parse(&target.endpoint.base_url).ok().and_then(|u| u.host_str().map(|h| format!("{h}:{}", u.port_or_known_default().unwrap_or(0))));
         let max_tokens = job.token_ceiling + target.reasoning_allowance;
-        let sampling = json!({"temperature": target.temperature, "max_tokens": max_tokens, "visible_ceiling": job.token_ceiling, "reasoning_allowance": target.reasoning_allowance});
+        let thinking = self.read(|c| crate::agent::get_profile(c, run_id, &agent.id))?.thinking.unwrap_or(s.provider.thinking);
+        let no_thinking_key = format!("{}{}", target.model_id, crate::NO_THINKING);
+        let no_thinking = thinking == ThinkingMode::Off && self.sight(&no_thinking_key) != Some(false);
+        let mut sampling = json!({"thinking": if no_thinking { ThinkingMode::Off } else { ThinkingMode::On }, "thinking_setting": thinking, "temperature": target.temperature, "max_tokens": max_tokens, "visible_ceiling": job.token_ceiling, "reasoning_allowance": target.reasoning_allowance});
         self.tx(|c| {
             c.execute(
                 "INSERT INTO provider_requests(run_id, id, job_id, agent_id, provider_kind, endpoint_host, requested_model, prompt_hash, context_refs_json, sampling_json, prompt_tokens_est, wall_start_ms, queue_wait_ms, status)
@@ -244,16 +291,22 @@ impl Engine {
             )?;
             Ok(())
         })?;
-        let mut gen = openai_compat::GenRequest { model: target.model_id.clone(), messages: prompt.messages.clone(), pictures, max_tokens, temperature: target.temperature };
+        let mut gen = openai_compat::GenRequest { model: target.model_id.clone(), messages: prompt.messages.clone(), pictures, no_thinking, max_tokens, temperature: target.temperature };
         let base = DraftUpdate { run_id: run_id.into(), job_id: job.job_id.clone(), agent_id: agent.id.clone(), agent_name: agent.display_name.clone(), room_id: job.room_id.clone(), text: String::new(), done: false, private_with: job.private_with.clone() };
         let mut refused: Option<String> = None;
+        let mut thinking_refused: Option<String> = None;
         let res = loop {
             let mut acc = String::new();
             let mut cb = |d: &str| {
                 acc.push_str(d);
                 on_draft(DraftUpdate { text: acc.clone(), ..base.clone() });
             };
-            match openai_compat::chat_stream(&target.endpoint, &gen, &self.cancel_flag, &mut cb).await {
+            match openai_compat::chat_stream(&target.endpoint, &gen, &cancelled, &mut cb).await {
+                // Not every server knows how to skip thinking.
+                Err(e) if gen.no_thinking && openai_compat::is_refusal(&e) && (gen.pictures.is_empty() || mentions_thinking(&e)) => {
+                    thinking_refused = Some(e.to_string());
+                    gen.no_thinking = false;
+                }
                 // The server may dislike only the picture. Ask once more without it, telling the agent
                 // it can't see, instead of failing the turn and everyone queued behind it.
                 Err(e) if !gen.pictures.is_empty() && openai_compat::is_refusal(&e) => {
@@ -291,6 +344,22 @@ impl Engine {
             if refused.is_none() || self.sight(&key) != Some(true) {
                 self.note_sight(key, refused.is_none());
             }
+        }
+        if let Some(why) = &thinking_refused {
+            self.note_sight(no_thinking_key, false);
+            sampling["thinking"] = json!(ThinkingMode::On);
+            self.tx(|c| {
+                comms::post(c, run_id, PostSpec {
+                    room_id: job.room_id.clone(),
+                    author_id: "gateway".into(),
+                    text: format!("⚠ {}: this model server can't turn thinking off, so the reply was made the normal way. {why}", agent.display_name),
+                    visibility: Some(AudienceScope::OperatorOnly),
+                    system_origin: Some(OriginKind::System),
+                    chain_depth: 99,
+                    ..Default::default()
+                })?;
+                Ok(())
+            })?;
         }
         if let Some(why) = &refused {
             picture_status = "REFUSED";
@@ -333,19 +402,14 @@ impl Engine {
         if let ParseOutcome::Invalid(why) = &parsed {
             // Exactly one bounded repair request (§13.5).
             repaired = true;
-            let mut msgs = prompt.messages.clone();
-            msgs.push(ChatMsg { role: "assistant".into(), content: res.text.chars().take(2000).collect() });
-            msgs.push(ChatMsg { role: "user".into(), content: format!("That reply was not a valid RoomLab action ({why}). Reply again with ONLY one JSON object of the required shape.") });
-            if let Ok(r2) = openai_compat::chat_once(&target.endpoint, &openai_compat::GenRequest { model: target.model_id.clone(), messages: msgs, pictures: gen.pictures.clone(), max_tokens: job.token_ceiling.min(300) + target.reasoning_allowance, temperature: target.temperature }).await {
-                parsed = actions::parse_model_output(&r2.text, plain_ok);
-                res.usage.completion_tokens = Some(res.usage.completion_tokens.unwrap_or(0) + r2.usage.completion_tokens.unwrap_or_else(|| estimate_tokens(&r2.text)));
-                res.text = format!("{}\n--- repair ---\n{}", res.text, r2.text);
+            if let Some(p) = self.ask_again(&target, &gen, job, &mut res, &format!("was not a valid RoomLab action ({why})"), plain_ok).await {
+                parsed = p;
             }
         }
         let resolved_model = res.model.clone().unwrap_or_else(|| target.model_id.clone());
         let ctx = ActionContext { room_id: job.room_id.clone(), chain_depth: job.chain_depth, is_demo: false, model_id: Some(resolved_model.clone()), trigger_event_id: Some(job.trigger_event_id.clone()), private_with: job.private_with.clone() };
         let before = self.read(|c| events::current_seq(c, run_id))?;
-        let (result, parse_status) = match parsed {
+        let execute = |parsed: ParseOutcome, raw: &str| -> Result<(Option<ActionResult>, &'static str)> { Ok(match parsed {
             ParseOutcome::Action(a) => (Some(self.submit_action(run_id, &actions::to_request(run_id, &agent.id, job.observation_cursor, a), &ctx)?), "ACTION"),
             ParseOutcome::PlainSpeech(t) => {
                 let mut r = actions::new_request(run_id, &agent.id, job.observation_cursor, ActionKind::Speak);
@@ -356,11 +420,21 @@ impl Engine {
             ParseOutcome::Invalid(why) => {
                 // Fail closed: journal INVALID_SCHEMA, execute nothing (NO_OP).
                 let mut r = actions::new_request(run_id, &agent.id, job.observation_cursor, ActionKind::NoOp);
-                r.args.insert("raw_excerpt".into(), json!(res.text.chars().take(300).collect::<String>()));
+                r.args.insert("raw_excerpt".into(), json!(raw.chars().take(300).collect::<String>()));
                 let rr = self.tx(|c| actions::record_rejection(c, run_id, &r, &ctx, ReasonCode::InvalidSchema, &format!("unparseable model output after repair: {why}")))?;
                 (Some(rr), "INVALID_NOOP")
             }
-        };
+        }) };
+        let (mut result, mut parse_status) = execute(parsed, &res.text)?;
+        // A well-formed action can still be unusable, e.g. a sum the calculator can't read. Say why and
+        // let the agent try once more, or the question would go unanswered.
+        let unusable = result.as_ref().filter(|r| !r.accepted && r.reason_code == ReasonCode::InvalidSchema).map(|r| r.detail.clone().unwrap_or_default());
+        if let Some(why) = unusable.filter(|_| !repaired) {
+            repaired = true;
+            if let Some(p) = self.ask_again(&target, &gen, job, &mut res, &format!("could not be carried out ({why}). Don't try the same action again: work it out yourself and answer in words with SPEAK"), plain_ok).await {
+                (result, parse_status) = execute(p, &res.text)?;
+            }
+        }
         let prompt_tokens = res.usage.prompt_tokens.unwrap_or(prompt.token_estimate);
         let out_tokens = res.usage.completion_tokens.unwrap_or_else(|| estimate_tokens(&res.text));
         let usage_measured = res.usage.completion_tokens.is_some();
@@ -368,8 +442,8 @@ impl Engine {
             scheduler::charge(c, run_id, &agent.id, prompt_tokens, out_tokens, false)?;
             let committed = result.as_ref().and_then(|r| r.result_event_ids.first().cloned());
             c.execute(
-                "UPDATE provider_requests SET resolved_model=?3, usage_json=?4, wall_end_ms=?5, first_token_ms=?6, status=?7, committed_event_id=?8, repair_attempted=?9 WHERE run_id=?1 AND id=?2",
-                params![run_id, preq_id, resolved_model, json!({"prompt_tokens": res.usage.prompt_tokens, "completion_tokens": res.usage.completion_tokens, "reasoning_tokens": res.usage.reasoning_tokens, "finish_reason": res.finish_reason, "estimated": !usage_measured}).to_string(), now_ms(), res.first_token_ms, parse_status, committed, repaired as i64],
+                "UPDATE provider_requests SET resolved_model=?3, usage_json=?4, wall_end_ms=?5, first_token_ms=?6, status=?7, committed_event_id=?8, repair_attempted=?9, sampling_json=?10 WHERE run_id=?1 AND id=?2",
+                params![run_id, preq_id, resolved_model, json!({"prompt_tokens": res.usage.prompt_tokens, "completion_tokens": res.usage.completion_tokens, "reasoning_tokens": res.usage.reasoning_tokens, "finish_reason": res.finish_reason, "estimated": !usage_measured}).to_string(), now_ms(), res.first_token_ms, parse_status, committed, repaired as i64, sampling.to_string()],
             )?;
             events::append(c, run_id, NewEvent::new(EventType::InferenceCompleted, OriginKind::System, "gateway", AudienceScope::OperatorOnly, json!({
                 "provider_request_id": preq_id, "agent_id": agent.id, "provider_kind": target.kind, "endpoint_host": host,

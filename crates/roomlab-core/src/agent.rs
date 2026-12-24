@@ -68,6 +68,7 @@ pub fn profile_from_seed(s: &ProfileSeed) -> AgentProfile {
         },
         limits: LimitsSpec { turn_output_tokens: 200, max_queued_calls: 1 },
         demo_policy: s.demo_policy.map(|d| d.to_string()),
+        thinking: None,
     }
 }
 

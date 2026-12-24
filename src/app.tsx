@@ -96,6 +96,24 @@ export default function App() {
   }, [runId, notify]);
   useEffect(() => { reload(); }, [reload, tick]);
 
+  // Once per start, when the bars have their real contents: make the window wide enough for them.
+  const fitted = useRef(false);
+  const ready = !!status && !!boot?.settings.first_run_complete;
+  useEffect(() => {
+    const bars = [...document.querySelectorAll<HTMLElement>(".topbar, .statusbar")];
+    if (!ready || fitted.current || !bars.length) return;
+    fitted.current = true;
+    const need = Math.max(...bars.map((el) => {
+      const old = el.style.cssText;
+      el.style.cssText = "width: max-content; flex-wrap: nowrap";
+      const w = el.offsetWidth;
+      el.style.cssText = old;
+      return w;
+    }));
+    // A little spare room, because the counters in the status bar grow.
+    api.fitWindow((need + 40) / window.innerWidth).catch(() => {});
+  }, [ready]);
+
   const switchRun = useCallback(async (id: string) => {
     await api.setActiveRun(id);
     setRunId(id);
@@ -157,7 +175,7 @@ export default function App() {
             <button className="btn" onClick={() => control("pause")} disabled={isPlayback} aria-label="Pause simulation">❚❚ Pause</button>
           )}
           <button className="btn" onClick={() => control("step")} disabled={isPlayback} title="Process exactly one queued turn, then stay paused">▷ Step</button>
-          <button className="btn ghost" onClick={() => api.cancelInflight().then(() => notify("Cancel requested for the in-flight generation"))} title="Cancel the generation currently streaming (nothing is committed)">⨯ Cancel gen</button>
+          <button className="btn ghost" onClick={() => api.cancelInflight().then(() => notify("Cancelling the replies being written now"))} title="Cancel every reply being written now (nothing is posted). Queued turns still run.">⨯ Cancel gen</button>
           <button className="btn" onClick={async () => { const n = window.prompt("Name for the fork:", "Fork"); if (n !== null) { try { const f = await api.forkRun(runId, n); await switchRun(f); notify("Forked: new run id " + f); } catch (e) { notify(errText(e), true); } } }}>⤴ Fork</button>
           <span className="sep" />
           <button className={`btn ${view === "observatory" ? "active" : ""}`} onClick={() => setView(view === "observatory" ? "room" : "observatory")}>🔭 Observatory</button>
@@ -201,7 +219,7 @@ export default function App() {
               <div className="split">
                 <div className="left">
                   <ChatTimeline runId={runId} room={room} tick={tick} drafts={Object.values(drafts).filter((d) => d.room_id === room.id)} onInspect={setInspect} />
-                  <MessageComposer runId={runId} room={room} disabledReason={isPlayback ? "Playback runs are read-only" : room.settings.read_only ? "Room is read-only" : null} />
+                  <MessageComposer runId={runId} room={room} disabledReason={isPlayback ? "Playback runs are read-only" : room.settings.read_only ? "Room is read-only" : null} thinking={provider.provider_kind === "DEMO" ? null : provider.thinking ?? "ON"} onThinking={loadBoot} />
                 </div>
                 {room.kind !== "COMMONS" && roomTab === "panel" && (
                   <div className="right">

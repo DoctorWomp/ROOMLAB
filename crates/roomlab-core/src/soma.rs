@@ -79,7 +79,8 @@ pub fn validate_lane(lane: &ReactionLane) -> Result<()> {
 }
 
 /// Apply the agent's expression mode to proposed output. Emoji beyond the mode budget are
-/// removed (recorded as an adjustment); lanes are dropped when SOMA is OFF.
+/// removed (recorded as an adjustment); lanes are dropped when SOMA is OFF or when malformed,
+/// because a decoration must never cost the message it came with.
 pub fn apply_policy(mode: SomaMode, text: &str, lane: Option<ReactionLane>) -> Result<PolicyOutcome> {
     let mut adjustments = vec![];
     let budget = max_emoji(mode);
@@ -105,8 +106,10 @@ pub fn apply_policy(mode: SomaMode, text: &str, lane: Option<ReactionLane>) -> R
     let lane = match lane {
         None => None,
         Some(l) => {
-            validate_lane(&l)?;
-            if mode == SomaMode::Off {
+            if let Err(e) = validate_lane(&l) {
+                adjustments.push(format!("reaction lane dropped ({e})"));
+                None
+            } else if mode == SomaMode::Off {
                 adjustments.push("reaction lane dropped (SOMA OFF)".into());
                 None
             } else if l.steps.len() > max_lane_steps(mode) {

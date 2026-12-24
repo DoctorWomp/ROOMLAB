@@ -1,7 +1,6 @@
 //! Stateless OpenAI-compatible adapter (§14.1, §14.3): `GET /models`, streaming
 //! `POST /chat/completions`. RoomLab owns all context; no provider-side chat sessions.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
@@ -176,6 +175,8 @@ pub struct GenRequest {
     pub messages: Vec<ChatMsg>,
     /// Sent with the first user message, before its text.
     pub pictures: Vec<Picture>,
+    /// Ask the server to skip hidden thinking.
+    pub no_thinking: bool,
     pub max_tokens: i64,
     pub temperature: f32,
 }
@@ -192,6 +193,28 @@ pub struct GenResult {
 }
 
 impl GenRequest {
+    fn body(&self, ep: &Endpoint, stream: bool) -> Value {
+        let mut b = json!({
+            "model": self.model,
+            "messages": self.messages_json(),
+            "max_tokens": self.max_tokens,
+            "temperature": self.temperature,
+            "stream": stream
+        });
+        if stream {
+            b["stream_options"] = json!({"include_usage": true});
+        }
+        if self.no_thinking {
+            // LM Studio, Ollama and cloud services.
+            b["reasoning_effort"] = json!("none");
+            if is_loopback(&ep.base_url) {
+                // llama-server. Cloud services reject fields they don't know.
+                b["chat_template_kwargs"] = json!({"enable_thinking": false});
+            }
+        }
+        b
+    }
+
     fn messages_json(&self) -> Value {
         let mut pictures = &self.pictures[..];
         self.messages
@@ -219,16 +242,9 @@ pub fn is_refusal(e: &CoreError) -> bool {
 const STREAM_ERROR: &str = "The model server reported an error: ";
 
 /// Streaming chat completion. `on_delta` receives each content fragment as it arrives.
-pub async fn chat_stream(ep: &Endpoint, req: &GenRequest, cancel: &AtomicBool, on_delta: &mut (dyn FnMut(&str) + Send)) -> Result<GenResult> {
+pub async fn chat_stream(ep: &Endpoint, req: &GenRequest, cancelled: &(dyn Fn() -> bool + Send + Sync), on_delta: &mut (dyn FnMut(&str) + Send)) -> Result<GenResult> {
     let c = ep.client(Duration::from_secs(ep.timeout_secs.max(5)))?;
-    let body = json!({
-        "model": req.model,
-        "messages": req.messages_json(),
-        "max_tokens": req.max_tokens,
-        "temperature": req.temperature,
-        "stream": true,
-        "stream_options": {"include_usage": true}
-    });
+    let body = req.body(ep, true);
     let t0 = Instant::now();
     let resp = ep.auth(c.post(ep.url("chat/completions")).json(&body)).send().await.map_err(|e| CoreError::Provider(diagnose(&ep.base_url, &e)))?;
     if !resp.status().is_success() {
@@ -240,7 +256,7 @@ pub async fn chat_stream(ep: &Endpoint, req: &GenRequest, cancel: &AtomicBool, o
     let mut buf: Vec<u8> = vec![];
     let mut stream = resp.bytes_stream();
     'outer: while let Some(chunk) = stream.next().await {
-        if cancel.load(Ordering::SeqCst) {
+        if cancelled() {
             out.cancelled = true;
             break;
         }
@@ -292,7 +308,7 @@ pub async fn chat_stream(ep: &Endpoint, req: &GenRequest, cancel: &AtomicBool, o
 /// Non-streaming completion (used for the single bounded repair request).
 pub async fn chat_once(ep: &Endpoint, req: &GenRequest) -> Result<GenResult> {
     let c = ep.client(Duration::from_secs(ep.timeout_secs.max(5)))?;
-    let body = json!({"model": req.model, "messages": req.messages_json(), "max_tokens": req.max_tokens, "temperature": req.temperature, "stream": false});
+    let body = req.body(ep, false);
     let t0 = Instant::now();
     let resp = ep.auth(c.post(ep.url("chat/completions")).json(&body)).send().await.map_err(|e| CoreError::Provider(diagnose(&ep.base_url, &e)))?;
     let resp = resp.error_for_status().map_err(|e| CoreError::Provider(diagnose(&ep.base_url, &e)))?;

@@ -7,6 +7,8 @@ export const FEATURES: { area: string; feature: string; state: FeatureState; not
   { area: "Agents", feature: "Create / edit / delete / dormant / wake, stable IDs", state: "TESTED", note: "T13, T26" },
   { area: "Inference", feature: "OpenAI-compatible provider (LM Studio / Ollama) with streaming", state: "TESTED", note: "Stub-backed T19–T24; real LM Studio call verified (T21)" },
   { area: "Inference", feature: "Reasoning allowance for thinking models", state: "TESTED", note: "Real Gemma 4 run: empty reply without it is reported, never invented" },
+  { area: "Inference", feature: "Thinking on/off, per reply timing", state: "TESTED", note: "P3 tests; real check with Gemma 4 in LM Studio" },
+  { area: "Scheduler", feature: "Several agents replying at once (up to 4); every question answered", state: "TESTED", note: "P3 tests; real check with Gemma 4 in LM Studio" },
   { area: "Inference", feature: "Managed llama-server sidecar", state: "PARTIAL", note: "Supervisor implemented; no llama-server binary is bundled — select your own" },
   { area: "Inference", feature: "Cloud endpoints", state: "PARTIAL", note: "Opt-in with explicit acknowledgement; keys held in memory only" },
   { area: "Knowledge", feature: "Agent-private notes, room docs, ACL-filtered FTS5 search", state: "TESTED", note: "T28, T36–T38" },

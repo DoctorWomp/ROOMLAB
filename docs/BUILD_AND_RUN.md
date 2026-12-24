@@ -70,6 +70,9 @@ cargo test -p roomlab-core --test g3_provider_gateway t57_t62 -- --ignored --noc
 
 ```powershell
 cargo build --release -p roomlab-core --bin roomlab-bench
+# Compare thinking on and off (about 25 minutes with Gemma 4 26B): set the two variables above, then
+cargo test -p roomlab-core --test compare_thinking -- --ignored --nocapture --test-threads 1
+
 target\release\roomlab-bench --base-url http://127.0.0.1:1234/v1 --model <id> --agents 1,3,5 --repeats 3 --reasoning-allowance 1200 --out docs\BENCHMARK.md
 ```
 
