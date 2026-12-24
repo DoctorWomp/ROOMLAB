@@ -39,7 +39,7 @@ export interface RoomSettings {
   max_active_children: number; max_children_per_parent: number; child_max_turns: number; child_ttl_seconds: number;
   child_max_output_tokens: number; plain_text_as_speak: boolean; narrative_resolution: "MINIMAL" | "BALANCED" | "CINEMATIC";
   unavailable_policy: string; org_mode: "MANUAL" | "ASSISTED" | "SELF_ORGANIZING"; default_model_route: string;
-  soma_enabled: boolean; read_only: boolean;
+  soma_enabled: boolean; read_only: boolean; private_info_policy: "BLOCK" | "TRUSTED_DISCRETION";
 }
 
 export interface RoomInfo { id: string; kind: RoomKind; name: string; settings: RoomSettings; rule_revision: number; members: MemberInfo[] }
@@ -121,4 +121,4 @@ export interface TaskCluster {
 
 export interface IntentCard { intended_stance: string; intended_lane: string; load_bearing_cue: string; predicted_misread: string; what_counts_as_hit: string }
 
-export interface CompiledPrompt { agent_id: string; segments: { label: string; text: string }[]; resource_refs: string[]; observation_count: number; token_estimate: number; template_hash: string; rule_revision: number }
+export interface CompiledPrompt { agent_id: string; segments: { label: string; text: string }[]; resource_refs: string[]; observation_count: number; token_estimate: number; template_hash: string; rule_revision: number; audience: string; withheld: number }

@@ -207,12 +207,16 @@ pub fn decide(conn: &Connection, inp: &DemoInput) -> Result<Vec<ActionRequest>> 
             let Some(m) = trig else { return Ok(o.v) };
             let from_child = m.record.visibility == AudienceScope::ParentOnly;
             let cid = open_task(conn, inp.run_id, room)?;
-            if from_child {
-                let cid = cid.unwrap_or_else(|| "the task".into());
-                o.speak(&format!("📌 Independent check is back: one counterexample changes the recommendation. Marking {cid} ready for human review."), None, Some(Confidence::Lean));
-                if cid.starts_with("CASE-") {
-                    o.act(ActionKind::UpdateTask, json!({"cluster_id": cid, "status": "READY_FOR_REVIEW", "note": "Child report received; awaiting human verification."}), None);
+            if inp.job.reason == crate::ops::SHARED_REASON {
+                o.speak("📌 The independent check is now shared: one counterexample changes the recommendation. The task is ready for human review.", None, Some(Confidence::Lean));
+            } else if from_child {
+                // Private turn: this reaches only the human, who decides whether to release the report.
+                o.speak("📌 The scout's report is in, and one counterexample changes the recommendation. It's private until you share it with the room.", None, Some(Confidence::Lean));
+                if let Some(cid) = cid {
+                    o.act(ActionKind::UpdateTask, json!({"cluster_id": cid, "status": "READY_FOR_REVIEW"}), None);
                 }
+            } else if m.record.visibility == AudienceScope::Direct {
+                o.speak("🧭 Happy to talk here. To assign work, post it in the room so the team can see it.", None, None);
             } else if m.record.author_kind == OriginKind::Human && cid.is_none() {
                 o.act(ActionKind::AssignTask, json!({"goal": snippet(&m.record.text, 300), "assignees": ["moth", "sable"]}), None);
             } else if author_is_agent(m) && cid.is_some() {
@@ -239,10 +243,12 @@ pub fn decide(conn: &Connection, inp: &DemoInput) -> Result<Vec<ActionRequest>> 
         ("moth", RoomKind::Guild) => {
             let Some(m) = trig else { return Ok(o.v) };
             if m.record.visibility == AudienceScope::Direct {
+                o.speak("I'll keep this between us. Post it in the room if you want it worked on.", None, None);
+            } else if inp.job.reason == "task assigned" {
                 let cid = open_task(conn, inp.run_id, room)?.unwrap_or_default();
                 let mine = knowledge::visible_resources(conn, inp.run_id, &Principal::Identity(me.into()), 20)?
                     .into_iter()
-                    .find(|r| r.owner_id == me);
+                    .find(|r| r.owner_id == me && r.public_ok);
                 let cite = mine.map(|r| format!(" Source: “{}” ({}).", r.title, r.id)).unwrap_or_default();
                 o.speak(&format!("🔎 {cid} findings: hypothesis A has direct support; B has only circumstantial support.{cite} @Wren for synthesis."), None, Some(Confidence::Lean));
             }
@@ -250,6 +256,8 @@ pub fn decide(conn: &Connection, inp: &DemoInput) -> Result<Vec<ActionRequest>> 
         ("sable", RoomKind::Guild) => {
             let Some(m) = trig else { return Ok(o.v) };
             if m.record.visibility == AudienceScope::Direct {
+                o.speak("I'll keep this between us. Post it in the room if you want it worked on.", None, None);
+            } else if inp.job.reason == "task assigned" {
                 let cid = open_task(conn, inp.run_id, room)?.unwrap_or_default();
                 o.speak(&format!("⚠️ {cid} counterpoint: the evidence for A also fits B if the timing is off. Keep both open. @Wren"), Some((&["🤨", "🧐"], LaneOwner::SomaExpression, None)), Some(Confidence::HeldOpen));
             }

@@ -6,6 +6,7 @@ use rusqlite::Connection;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
+use crate::audience::{self, Audience};
 use crate::auth::{self, AgentRow};
 use crate::comms::{self, PostSpec, Posted};
 use crate::contracts::*;
@@ -28,6 +29,8 @@ pub struct ActionContext {
     pub is_demo: bool,
     pub model_id: Option<String>,
     pub trigger_event_id: Option<String>,
+    /// Set when the turn answers a private message.
+    pub private_with: Option<String>,
 }
 
 pub fn new_request(run_id: &str, agent_id: &str, based_on: i64, action: ActionKind) -> ActionRequest {
@@ -74,6 +77,36 @@ fn resolve_member(conn: &Connection, run_id: &str, room_id: &str, who: &str) -> 
     reject(ReasonCode::TargetUnknown, format!("no member '{who}' in this room"))
 }
 
+/// A private turn may only answer the person it is with. Anything that would publish to others is
+/// refused, because its text was written with private material in view.
+fn keep_private(conn: &Connection, run_id: &str, room_id: &str, req: &mut ActionRequest, with: &str, kind: RoomKind, trusted: bool) -> Result<()> {
+    if kind == RoomKind::Story && matches!(req.action, ActionKind::Speak | ActionKind::Ask) {
+        req.action = ActionKind::Whisper;
+        req.args.insert("to".into(), json!(with));
+        return Ok(());
+    }
+    if trusted {
+        return Ok(());
+    }
+    match req.action {
+        ActionKind::Whisper => {
+            let to = req.args.get("to").and_then(|t| t.as_str()).unwrap_or("");
+            let id = resolve_member(conn, run_id, room_id, to)?;
+            if id != with && id != crate::HUMAN_ID {
+                return reject(ReasonCode::AclDenied, "a private conversation can't be passed on to someone else");
+            }
+        }
+        ActionKind::AssignTask | ActionKind::RequestSpawn => {
+            return reject(ReasonCode::AclDenied, format!("{} can't be done from a private conversation; ask in the room instead", req.action.as_str()));
+        }
+        ActionKind::UpdateTask if text_of(req).is_some() || req.args.contains_key("note") => {
+            return reject(ReasonCode::AclDenied, "a task note is visible to the room, so it can't be written from a private conversation");
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 fn text_of(req: &ActionRequest) -> Option<String> {
     req.message_text.clone().or_else(|| req.args.get("text").and_then(|t| t.as_str()).map(String::from)).filter(|t| !t.trim().is_empty())
 }
@@ -97,10 +130,15 @@ pub fn apply_in_tx(conn: &Connection, run_id: &str, req: &ActionRequest, ctx: &A
     }
     auth::require_capability(conn, run_id, &actor.id, req.action)?;
     let kind = room::room_kind(conn, run_id, &ctx.room_id)?;
+    let audience = if actor.kind == AgentKind::Human { Audience::Room } else { audience::resolve(conn, run_id, &ctx.room_id, &actor.id, ctx.private_with.as_deref())? };
     let is_demo = ctx.is_demo || (actor.cognition == Cognition::L0Scripted && actor.kind != AgentKind::Human);
 
     // SOMA expression policy shapes permitted output for every author (T45).
     let mut req = req.clone();
+    let trusted = room::room_settings(conn, run_id, &ctx.room_id)?.private_info_policy == PrivateInfoPolicy::TrustedDiscretion;
+    if let Audience::Private(with) = &audience {
+        keep_private(conn, run_id, &ctx.room_id, &mut req, with, kind, trusted)?;
+    }
     let mut soma_adjust = vec![];
     if let Some(t) = text_of(&req) {
         let mode = if room::room_settings(conn, run_id, &ctx.room_id)?.soma_enabled { actor.soma_mode } else { SomaMode::Off };
@@ -134,11 +172,16 @@ pub fn apply_in_tx(conn: &Connection, run_id: &str, req: &ActionRequest, ctx: &A
         }
         ActionKind::Speak | ActionKind::Ask => {
             let text = text_of(&req).ok_or_else(|| CoreError::Rejected { code: ReasonCode::InvalidSchema, message: "SPEAK requires message_text".into() })?;
+            let (vis, recipients) = match &audience {
+                Audience::Room => (AudienceScope::RoomMembers, vec![]),
+                Audience::Private(with) => (AudienceScope::Direct, vec![with.clone()]),
+            };
             let p = comms::post(conn, run_id, PostSpec {
                 room_id: ctx.room_id.clone(),
                 author_id: actor.id.clone(),
                 text,
-                visibility: Some(AudienceScope::RoomMembers),
+                visibility: Some(vis),
+                recipients,
                 reaction_lane: req.reaction_lane.clone(),
                 confidence: req.confidence,
                 is_demo,
@@ -181,7 +224,7 @@ pub fn apply_in_tx(conn: &Connection, run_id: &str, req: &ActionRequest, ctx: &A
             detail = format!("spawn {} → {}", d.request_id, d.state.as_str());
         }
         ActionKind::Tool => {
-            let out = tools::invoke(conn, run_id, &actor.id, &req.args)?;
+            let out = tools::invoke(conn, run_id, &ctx.room_id, &actor.id, &audience, &req.args)?;
             let p = comms::post(conn, run_id, PostSpec {
                 room_id: ctx.room_id.clone(),
                 author_id: "tool_broker".into(),
@@ -194,7 +237,7 @@ pub fn apply_in_tx(conn: &Connection, run_id: &str, req: &ActionRequest, ctx: &A
             })?;
             ev_ids.push(p.event_id.clone());
             let sim = events::sim_time(conn, run_id)?;
-            comms::record_observation(conn, run_id, &actor.id, Some(&ctx.room_id), &p.event_id, ObsChannel::System, ObsKind::ActionResult, json!({"tool": out.tool, "result": out.result}), ObsStatus::Observed, "tool_broker_v1", sim, None, p.seq)?;
+            comms::record_observation(conn, run_id, &actor.id, Some(&ctx.room_id), &p.event_id, ObsChannel::System, ObsKind::ActionResult, json!({"tool": out.tool, "result": out.result, "turn": audience.tag()}), ObsStatus::Observed, "tool_broker_v1", sim, None, p.seq)?;
             if actor.kind != AgentKind::Human {
                 // Give the agent a turn to use the result (bounded by chain depth and budgets).
                 scheduler::enqueue(conn, run_id, EnqueueSpec {
@@ -205,6 +248,7 @@ pub fn apply_in_tx(conn: &Connection, run_id: &str, req: &ActionRequest, ctx: &A
                     priority: scheduler::PRIO_TASK,
                     chain_depth: ctx.chain_depth + 1,
                     reason: "tool result",
+                    private_with: ctx.private_with.as_deref(),
                 })?;
             }
             detail = out.summary;
@@ -270,30 +314,31 @@ pub fn apply_in_tx(conn: &Connection, run_id: &str, req: &ActionRequest, ctx: &A
                 notes: vec![],
             }, &actor.id)?;
             let names: Vec<String> = assignees.iter().map(|a| crate::agent::display_name(conn, run_id, a)).collect();
+            // The goal is posted once, in the room. Assignees take their turn from that message, so
+            // their findings are public work and not the answer to a private brief.
+            let intro = req.message_text.clone().map(|t| format!("{t}\n")).unwrap_or_default();
             let p = comms::post(conn, run_id, PostSpec {
                 room_id: ctx.room_id.clone(),
                 author_id: actor.id.clone(),
-                text: req.message_text.clone().unwrap_or_else(|| format!("📋 {cid}: {} — assigned to {}.", goal.chars().take(160).collect::<String>(), names.join(", "))),
+                text: format!("{intro}📋 {cid}: {} — assigned to {}.", goal.chars().take(1000).collect::<String>(), names.join(", ")),
                 visibility: Some(AudienceScope::RoomMembers),
                 is_demo,
                 model_id: ctx.model_id.clone(),
-                chain_depth: 99, // the announcement itself doesn't trigger; the briefs below do
+                chain_depth: ctx.chain_depth,
                 ..Default::default()
             })?;
             ev_ids.push(p.event_id.clone());
-            for (a, n) in assignees.iter().zip(&names) {
-                let brief = comms::post(conn, run_id, PostSpec {
-                    room_id: ctx.room_id.clone(),
-                    author_id: actor.id.clone(),
-                    text: format!("{cid} brief for @{n}: {goal}"),
-                    visibility: Some(AudienceScope::Direct),
-                    recipients: vec![a.clone()],
-                    is_demo,
-                    model_id: ctx.model_id.clone(),
-                    chain_depth: ctx.chain_depth,
-                    ..Default::default()
+            for a in &assignees {
+                scheduler::enqueue(conn, run_id, EnqueueSpec {
+                    agent_id: a,
+                    room_id: &ctx.room_id,
+                    trigger_event_id: &p.event_id,
+                    trigger_message_id: Some(&p.message.message_id),
+                    priority: scheduler::PRIO_TASK,
+                    chain_depth: ctx.chain_depth + 1,
+                    reason: "task assigned",
+                    private_with: None,
                 })?;
-                after_post(conn, run_id, &brief, &mut ev_ids)?;
             }
             detail = format!("created {cid}");
         }
@@ -365,8 +410,9 @@ pub fn record_rejection(conn: &Connection, run_id: &str, req: &ActionRequest, ct
         if let Some(a) = &actor_known {
             // The actor learns *why* (local explanatory reason); others learn nothing.
             let sim = events::sim_time(conn, run_id)?;
+            let audience = audience::resolve(conn, run_id, &ctx.room_id, &a.id, ctx.private_with.as_deref())?;
             comms::record_observation(conn, run_id, &a.id, Some(&ctx.room_id), &ev.event_id, ObsChannel::System, ObsKind::ActionResult,
-                json!({"rejected": req.action, "reason_code": code, "reason": message}), ObsStatus::Observed, "action_gate_v1", sim, None, ev.seq)?;
+                json!({"rejected": req.action, "reason_code": code, "reason": message, "turn": audience.tag()}), ObsStatus::Observed, "action_gate_v1", sim, None, ev.seq)?;
             let audience = if a.kind == AgentKind::Human { vec![a.id.clone()] } else { vec![] };
             comms::post(conn, run_id, PostSpec {
                 room_id: ctx.room_id.clone(),

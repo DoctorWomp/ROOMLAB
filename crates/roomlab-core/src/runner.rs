@@ -33,6 +33,8 @@ pub struct DraftUpdate {
     pub room_id: String,
     pub text: String,
     pub done: bool,
+    /// Set while drafting a private reply, so a view that may not see it can skip it.
+    pub private_with: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -85,7 +87,7 @@ impl Engine {
             };
             demo::decide(c, &DemoInput { run_id, job, agent: &agent, room_kind: kind, trigger, seq: before })
         })?;
-        let ctx = ActionContext { room_id: job.room_id.clone(), chain_depth: job.chain_depth, is_demo: true, model_id: None, trigger_event_id: Some(job.trigger_event_id.clone()) };
+        let ctx = ActionContext { room_id: job.room_id.clone(), chain_depth: job.chain_depth, is_demo: true, model_id: None, trigger_event_id: Some(job.trigger_event_id.clone()), private_with: job.private_with.clone() };
         let mut accepted = vec![];
         let mut details = vec![];
         for d in &decisions {
@@ -200,7 +202,7 @@ impl Engine {
         })?;
         let gen = openai_compat::GenRequest { model: target.model_id.clone(), messages: prompt.messages.clone(), max_tokens, temperature: target.temperature };
         let mut acc = String::new();
-        let base = DraftUpdate { run_id: run_id.into(), job_id: job.job_id.clone(), agent_id: agent.id.clone(), agent_name: agent.display_name.clone(), room_id: job.room_id.clone(), text: String::new(), done: false };
+        let base = DraftUpdate { run_id: run_id.into(), job_id: job.job_id.clone(), agent_id: agent.id.clone(), agent_name: agent.display_name.clone(), room_id: job.room_id.clone(), text: String::new(), done: false, private_with: job.private_with.clone() };
         let res = {
             let mut cb = |d: &str| {
                 acc.push_str(d);
@@ -264,7 +266,7 @@ impl Engine {
             }
         }
         let resolved_model = res.model.clone().unwrap_or_else(|| target.model_id.clone());
-        let ctx = ActionContext { room_id: job.room_id.clone(), chain_depth: job.chain_depth, is_demo: false, model_id: Some(resolved_model.clone()), trigger_event_id: Some(job.trigger_event_id.clone()) };
+        let ctx = ActionContext { room_id: job.room_id.clone(), chain_depth: job.chain_depth, is_demo: false, model_id: Some(resolved_model.clone()), trigger_event_id: Some(job.trigger_event_id.clone()), private_with: job.private_with.clone() };
         let before = self.read(|c| events::current_seq(c, run_id))?;
         let (result, parse_status) = match parsed {
             ParseOutcome::Action(a) => (Some(self.submit_action(run_id, &actions::to_request(run_id, &agent.id, job.observation_cursor, a), &ctx)?), "ACTION"),

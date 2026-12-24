@@ -81,7 +81,13 @@ fn main() {
                         continue;
                     };
                     let h2 = handle.clone();
+                    let e2 = engine.clone();
                     let mut sink = move |d: roomlab_core::runner::DraftUpdate| {
+                        // Participant view must not glimpse private replies meant for someone else.
+                        let hidden = e2.view_role() == roomlab_core::ViewRole::Participant && d.private_with.as_deref().is_some_and(|w| w != roomlab_core::HUMAN_ID);
+                        if hidden && !d.done {
+                            return;
+                        }
                         let _ = h2.emit("roomlab://draft", d);
                     };
                     match engine.process_next(&run, &mut sink).await {

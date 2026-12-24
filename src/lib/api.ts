@@ -81,6 +81,8 @@ export const api = {
   directorEdit: (run_id: string, change: Record<string, unknown>, description: string, preauthorized: boolean) => call<boolean>("director_edit", { run_id, change, description, preauthorized }),
   compiledPrompt: (run_id: string, agent_id: string, room_id: string) => call<S.CompiledPrompt>("compiled_prompt", { run_id, agent_id, room_id }),
 
+  shareMessage: (run_id: string, message_id: string) => call<S.MessageView>("share_message", { run_id, message_id }),
+  setNotePublic: (run_id: string, resource_id: string, on: boolean) => call<void>("set_note_public", { run_id, resource_id, on }),
   knowledgeAdd: (run_id: string, owner_id: string, title: string, body: string, scope: "PRIVATE" | "ROOM" | "PUBLIC", room_id: string | null) =>
     call<string>("knowledge_add", { run_id, owner_id, title, body, scope, room_id }),
   knowledgeList: (run_id: string) => call<Record<string, any>[]>("knowledge_list", { run_id }),

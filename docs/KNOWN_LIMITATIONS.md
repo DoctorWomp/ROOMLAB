@@ -29,6 +29,8 @@
 - **One generation at a time** (concurrency 1, by design). Several model-backed agents answer in
   sequence; with a slow thinking model, three mentioned agents can take minutes.
 
+- **A model may wrongly deny a private chat.** In a test with Gemma 4, asked publicly "did I tell you anything about Friday?", the agent said no. Nothing leaked, but the answer was false: the agent had been told and could not see it on a public turn. Asked "what did I DM you?", it answered properly.
+
 ## Blocked
 - **T51 vision relay:** no verified vision-capable route was configured/tested. Images are shown to
   the human; text-only agents get only `image_attachment_present` (T50 passes). No vision claims are made.

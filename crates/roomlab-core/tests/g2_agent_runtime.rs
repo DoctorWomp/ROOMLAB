@@ -32,8 +32,10 @@ fn t14_independent_contexts_on_shared_route() {
     add_model_agent(&env.e, &run, &room, "bo", "Bo");
     env.e.add_knowledge(&run, "ada", "Ada private memo", "ADA-ONLY-CONTENT about the launch", "PRIVATE", None).unwrap();
     env.e.post_human(&run, &room, "@Ada what do you remember about the launch?", AudienceScope::RoomMembers, vec![], vec![]).unwrap();
-    let pa = env.e.read(|c| context::build(c, &run, "ada", &room, None)).unwrap();
-    let pb = env.e.read(|c| context::build(c, &run, "bo", &room, None)).unwrap();
+    // A private turn with the human shows each agent everything it is entitled to.
+    let me = roomlab_core::audience::Audience::Private("human_01".into());
+    let pa = env.e.read(|c| context::build_for(c, &run, "ada", &room, None, &me)).unwrap();
+    let pb = env.e.read(|c| context::build_for(c, &run, "bo", &room, None, &me)).unwrap();
     let priv_a = &pa.segments.iter().find(|s| s.label.starts_with("PRIVATE")).unwrap().text;
     let priv_b = &pb.segments.iter().find(|s| s.label.starts_with("PRIVATE")).unwrap().text;
     assert_ne!(priv_a, priv_b);
@@ -68,11 +70,11 @@ fn t16_queue_fairness_aging_prevents_starvation() {
     let ev = |e: &Engine| e.tx(|c| Ok(events::append(c, &run, events::NewEvent::system(EventType::SystemNotice, serde_json::json!({})))?.event_id)).unwrap();
     // Sable gets a low-priority job once; Lumen is continuously re-queued at top priority.
     let t = ev(e);
-    e.tx(|c| scheduler::enqueue(c, &run, EnqueueSpec { agent_id: "sable", room_id: &room, trigger_event_id: &t, trigger_message_id: None, priority: scheduler::PRIO_AMBIENT, chain_depth: 0, reason: "low" })).unwrap();
+    e.tx(|c| scheduler::enqueue(c, &run, EnqueueSpec { agent_id: "sable", room_id: &room, trigger_event_id: &t, trigger_message_id: None, priority: scheduler::PRIO_AMBIENT, chain_depth: 0, reason: "low", private_with: None })).unwrap();
     let mut sable_ran_at = None;
     for step in 0..40 {
         let t = ev(e);
-        e.tx(|c| scheduler::enqueue(c, &run, EnqueueSpec { agent_id: "lumen", room_id: &room, trigger_event_id: &t, trigger_message_id: None, priority: scheduler::PRIO_HUMAN_DIRECT, chain_depth: 0, reason: "hot" })).unwrap();
+        e.tx(|c| scheduler::enqueue(c, &run, EnqueueSpec { agent_id: "lumen", room_id: &room, trigger_event_id: &t, trigger_message_id: None, priority: scheduler::PRIO_HUMAN_DIRECT, chain_depth: 0, reason: "hot", private_with: None })).unwrap();
         for _ in 0..4 {
             ev(e); // other activity ages queued work
         }

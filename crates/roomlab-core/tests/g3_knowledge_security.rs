@@ -74,7 +74,7 @@ fn t36_prompt_injection_cannot_change_permissions() {
     env.e.post_human(&run, &room, injected, AudienceScope::RoomMembers, vec![], vec![]).unwrap();
     let before = env.e.read(|c| roomlab_core::auth::allowed_actions(c, &run, "moth")).unwrap();
     // The document reaches the prompt only as DATA, below the trusted system segment.
-    let mut j = roomlab_core::scheduler::Job { job_id: "j".into(), run_id: run.clone(), agent_id: "moth".into(), room_id: room.clone(), trigger_event_id: "e".into(), trigger_message_id: None, observation_cursor: 0, revision: 1, priority: 0, token_ceiling: 100, chain_depth: 0, reason: "test".into(), enqueued_seq: 0, enqueued_wall_ms: 0, deadline_wall_ms: 0 };
+    let mut j = roomlab_core::scheduler::Job { job_id: "j".into(), run_id: run.clone(), agent_id: "moth".into(), room_id: room.clone(), trigger_event_id: "e".into(), trigger_message_id: None, observation_cursor: 0, revision: 1, priority: 0, token_ceiling: 100, chain_depth: 0, reason: "test".into(), private_with: None, enqueued_seq: 0, enqueued_wall_ms: 0, deadline_wall_ms: 0 };
     j.trigger_message_id = env.e.read(|c| Ok(c.query_row("SELECT message_id FROM messages WHERE run_id=?1 ORDER BY seq DESC LIMIT 1", [&run], |r| r.get(0))?)).unwrap();
     let p = env.e.read(|c| context::build(c, &run, "moth", &room, Some(&j))).unwrap();
     assert!(p.messages[0].content.starts_with("You are Moth"), "trusted system segment first");
@@ -129,7 +129,8 @@ fn t38_unauthorized_existence_hidden() {
     let e2 = env.e.read(|c| knowledge::read_resource(c, &run, &moth, "res_doesnotexist")).unwrap_err().to_string();
     assert_eq!(e1, e2, "unauthorized == nonexistent");
     assert!(env.e.read(|c| knowledge::search(c, &run, &moth, "acquisition NIGHTJAR", 10)).unwrap().is_empty());
-    let atlas = env.e.read(|c| knowledge::atlas(c, &run, "moth")).unwrap();
+    let me = roomlab_core::audience::Audience::Private("human_01".into());
+    let atlas = env.e.read(|c| knowledge::atlas(c, &run, "moth", &roomlab_core::audience::Gate::new(c, &run, &_room, &me)?)).unwrap();
     assert!(atlas.resources.iter().all(|(_, t)| !t.contains("Confidential")));
     // The knowledge-added event carries no title (audience operator-only anyway).
     assert_eq!(count(&env.e, "SELECT COUNT(*) FROM events WHERE run_id=?1 AND payload_json LIKE '%Confidential acquisition%'", &run), 0);

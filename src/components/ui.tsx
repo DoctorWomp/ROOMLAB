@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { errText } from "../lib/api";
 
 export function Modal({ title, onClose, children, wide }: { title: ReactNode; onClose: () => void; children: ReactNode; wide?: boolean }) {
@@ -39,6 +39,31 @@ export function useRun() {
       return undefined;
     }
   };
+}
+
+// In the desktop app window.confirm/alert are replaced by an async, permission-blocked version whose
+// result is always truthy, so they must not be used. Ask with this instead.
+let openConfirm: ((q: { text: string; yes: string; done: (ok: boolean) => void }) => void) | null = null;
+export const confirmAction = (text: string, yes: string): Promise<boolean> =>
+  new Promise((done) => (openConfirm ? openConfirm({ text, yes, done }) : done(false)));
+
+export function ConfirmHost() {
+  const [q, setQ] = useState<{ text: string; yes: string; done: (ok: boolean) => void } | null>(null);
+  useEffect(() => {
+    openConfirm = (n) => setQ((old) => { old?.done(false); return n; });
+    return () => { openConfirm = null; };
+  }, []);
+  if (!q) return null;
+  const close = (ok: boolean) => { q.done(ok); setQ(null); };
+  return (
+    <Modal title="Are you sure?" onClose={() => close(false)}>
+      <p style={{ whiteSpace: "pre-line" }}>{q.text}</p>
+      <div className="row" style={{ justifyContent: "flex-end" }}>
+        <button className="btn" onClick={() => close(false)}>Cancel</button>
+        <button className="btn danger" onClick={() => close(true)}>{q.yes}</button>
+      </div>
+    </Modal>
+  );
 }
 
 export function KindTag({ kind }: { kind: string }) {

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, errText } from "../lib/api";
 import type { DraftUpdate, MessageView, RoomInfo } from "../lib/schemas";
 import { RichText } from "../lib/text";
-import { KindTag } from "./ui";
+import { confirmAction, KindTag, useRun } from "./ui";
 
 function Attachment({ runId, id }: { runId: string; id: string }) {
   const [src, setSrc] = useState<string | null>(null);
@@ -19,6 +19,7 @@ const confClass = (c?: string | null) => (c === "HELD_OPEN" ? "amber" : c === "C
 export default function ChatTimeline({ runId, room, tick, drafts, onInspect }: { runId: string; room: RoomInfo; tick: number; drafts: DraftUpdate[]; onInspect: (id: string) => void }) {
   const [msgs, setMsgs] = useState<MessageView[]>([]);
   const [err, setErr] = useState<string | null>(null);
+  const run = useRun();
   const [filter, setFilter] = useState("");
   const [kind, setKind] = useState("ALL");
   const ref = useRef<HTMLDivElement>(null);
@@ -67,6 +68,15 @@ export default function ChatTimeline({ runId, room, tick, drafts, onInspect }: {
                   {m.model_id && <span className="badge cyan" title="Model that produced this message">{m.model_id}</span>}
                   {m.confidence && <span className={`badge ${confClass(m.confidence)}`} title="Communication label, not a calibrated probability">{m.confidence}</span>}
                   {m.private && <span className="badge outline" title={`Visibility: ${m.visibility}`}>🔒 {m.visibility === "OPERATOR_ONLY" ? "operator only" : `→ ${m.recipient_names.join(", ") || "limited audience"}`}</span>}
+                  {(m.visibility === "DIRECT" || m.visibility === "PARENT_ONLY") && room.kind !== "STORY" && (
+                    <button
+                      className="btn ghost sm"
+                      title="Post a copy to everyone in this room. The original stays private."
+                      onClick={async () => (await confirmAction(`Share this private message from ${m.author_name} with everyone in ${room.name}? Agents will be able to use it, and that can't be undone.`, "Share")) && run(() => api.shareMessage(runId, m.message_id), "Shared with the room")}
+                    >
+                      Share with room
+                    </button>
+                  )}
                   <span className="faint small">#{m.seq}</span>
                 </div>
                 <div className="body"><RichText text={m.text} /></div>

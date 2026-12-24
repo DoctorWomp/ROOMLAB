@@ -5,6 +5,7 @@
 | Model output is untrusted data | `actions.rs` parse → `apply_in_tx` (schema, actor ACTIVE, membership, capability, state) | T23, T36, T56 |
 | Only delivered observations reach a prompt | `comms.rs` delivery → `observations`; `context.rs` joins reader's observations only | T04, T14, T28 |
 | Knowledge ACL deny-by-default, filtered inside SQL | `knowledge.rs` `AUTH_SQL` | T28, T29, T38 |
+| DM replies stay private; public prompts carry no private material | `audience.rs` (Gate), `scheduler.rs` `private_with`, `actions.rs` `keep_private` | `p1_private_audience.rs` |
 | Unauthorized == nonexistent | `knowledge::read_resource` | T38 |
 | World truth / sealed keys never to agents | `KnowledgeKind::WorldTruth`, `HiddenTestKey` + `Sealed/OperatorOnly` excluded from `AUTH_SQL` | T29, T42, T49 |
 | Narrator cannot add facts | `narrative::validate_grounding`; deterministic renderer receives observable facts only | T43 |
@@ -27,3 +28,8 @@
 - Signed binaries / installer; clean-machine validation (see KNOWN_LIMITATIONS).
 - Formal red-team of prompt-injection against real models: the tests prove injected text cannot change
   permissions or reach trusted segments; they do not measure how often a model *follows* injected prose.
+
+## Limits of the private-information rule
+- An agent's persona, directive and starting beliefs are always in its prompt. Don't put secrets there.
+- Sharing can't be undone: agents that already saw a shared message may repeat it.
+- Whispers sent in Story rooms before this change were stored as nearby speech and are not reclassified.

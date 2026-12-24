@@ -37,6 +37,9 @@ pub struct Job {
     pub token_ceiling: i64,
     pub chain_depth: i64,
     pub reason: String,
+    /// Set when this turn answers a private message: the reply goes only to this identity.
+    #[serde(default)]
+    pub private_with: Option<String>,
     pub enqueued_seq: i64,
     pub enqueued_wall_ms: i64,
     pub deadline_wall_ms: i64,
@@ -119,6 +122,7 @@ pub struct EnqueueSpec<'a> {
     pub priority: i64,
     pub chain_depth: i64,
     pub reason: &'a str,
+    pub private_with: Option<&'a str>,
 }
 
 pub fn enqueue(conn: &Connection, run_id: &str, s: EnqueueSpec) -> Result<Option<String>> {
@@ -155,11 +159,12 @@ pub fn enqueue(conn: &Connection, run_id: &str, s: EnqueueSpec) -> Result<Option
             return Ok(None);
         }
     }
-    // Coalesce: at most one QUEUED job per agent.
+    // Coalesce: at most one QUEUED job per agent, room and audience. A DM and a public question
+    // are different turns with different prompts, so neither may replace the other.
     let existing: Option<(String, i64)> = conn
         .query_row(
-            "SELECT job_id, priority FROM jobs WHERE run_id=?1 AND agent_id=?2 AND status='QUEUED'",
-            params![run_id, s.agent_id],
+            "SELECT job_id, priority FROM jobs WHERE run_id=?1 AND agent_id=?2 AND status='QUEUED' AND room_id=?3 AND private_with IS ?4",
+            params![run_id, s.agent_id, s.room_id, s.private_with],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
@@ -183,15 +188,15 @@ pub fn enqueue(conn: &Connection, run_id: &str, s: EnqueueSpec) -> Result<Option
     let job_id = new_id("job");
     let now = now_ms();
     conn.execute(
-        "INSERT INTO jobs(run_id, job_id, agent_id, room_id, trigger_event_id, trigger_message_id, observation_cursor, revision, priority, token_ceiling, status, chain_depth, reason, enqueued_seq, enqueued_wall_ms, deadline_wall_ms)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'QUEUED',?11,?12,?13,?14,?15)",
-        params![run_id, job_id, s.agent_id, s.room_id, s.trigger_event_id, s.trigger_message_id, seq, revision, s.priority, token_ceiling, s.chain_depth, s.reason, seq, now, now + JOB_DEADLINE_MS],
+        "INSERT INTO jobs(run_id, job_id, agent_id, room_id, trigger_event_id, trigger_message_id, observation_cursor, revision, priority, token_ceiling, status, chain_depth, reason, enqueued_seq, enqueued_wall_ms, deadline_wall_ms, private_with)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'QUEUED',?11,?12,?13,?14,?15,?16)",
+        params![run_id, job_id, s.agent_id, s.room_id, s.trigger_event_id, s.trigger_message_id, seq, revision, s.priority, token_ceiling, s.chain_depth, s.reason, seq, now, now + JOB_DEADLINE_MS, s.private_with],
     )?;
     events::append(
         conn,
         run_id,
         NewEvent::new(EventType::JobQueued, OriginKind::System, "scheduler", AudienceScope::OperatorOnly, json!({
-            "job_id": job_id, "agent_id": s.agent_id, "priority": s.priority, "reason": s.reason, "chain_depth": s.chain_depth
+            "job_id": job_id, "agent_id": s.agent_id, "priority": s.priority, "reason": s.reason, "chain_depth": s.chain_depth, "private": s.private_with.is_some()
         }))
         .room(s.room_id)
         .parents(vec![s.trigger_event_id.to_string()]),
@@ -212,6 +217,9 @@ pub fn on_message(conn: &Connection, run_id: &str, posted: &Posted) -> Result<Ve
         params![run_id, m.message_id],
         |r| r.get(0),
     )?;
+    // A private message gets a private answer. In Story, a familiar's report is part of the fiction.
+    let direct = matches!(m.visibility, AudienceScope::Direct | AudienceScope::ParentOnly);
+    let private_with = (direct && !(kind == RoomKind::Story && m.visibility == AudienceScope::ParentOnly)).then_some(m.author_id.as_str());
     let mut jobs = vec![];
     for rid in &posted.delivered_to {
         if rid == &m.author_id {
@@ -222,7 +230,6 @@ pub fn on_message(conn: &Connection, run_id: &str, posted: &Posted) -> Result<Ve
             continue;
         }
         let mentioned = mentions.contains(rid) || everyone;
-        let direct = matches!(m.visibility, AudienceScope::Direct | AudienceScope::ParentOnly);
         let is_child = a.parent_agent_id.is_some();
         let from_parent = a.parent_agent_id.as_deref() == Some(m.author_id.as_str());
         let (eligible, prio, why) = if is_child {
@@ -253,6 +260,7 @@ pub fn on_message(conn: &Connection, run_id: &str, posted: &Posted) -> Result<Ve
             priority: prio,
             chain_depth: next_depth,
             reason: why,
+            private_with,
         })? {
             jobs.push(j);
         }
@@ -274,6 +282,7 @@ fn row_job(r: &rusqlite::Row) -> rusqlite::Result<Job> {
         token_ceiling: r.get("token_ceiling")?,
         chain_depth: r.get("chain_depth")?,
         reason: r.get("reason")?,
+        private_with: r.get("private_with")?,
         enqueued_seq: r.get("enqueued_seq")?,
         enqueued_wall_ms: r.get("enqueued_wall_ms")?,
         deadline_wall_ms: r.get("deadline_wall_ms")?,

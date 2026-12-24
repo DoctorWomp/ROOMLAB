@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, errText } from "../lib/api";
 import type { AgentSummary, EventEnvelope, RoomInfo, ViewRole } from "../lib/schemas";
-import { useRun } from "./ui";
+import { useNotify, useRun } from "./ui";
 
 type Tab = "events" | "knowledge" | "manifest" | "playback" | "metrics" | "export" | "director";
 
@@ -13,6 +13,7 @@ function pct(v: number[], p: number) {
 
 export default function Observatory({ runId, rooms, agents, viewRole, tick }: { runId: string; rooms: RoomInfo[]; agents: AgentSummary[]; viewRole: ViewRole; tick: number }) {
   const run = useRun();
+  const notify = useNotify();
   const [tab, setTab] = useState<Tab>("events");
   const [events, setEvents] = useState<EventEnvelope[]>([]);
   const [types, setTypes] = useState<string>("");
@@ -120,8 +121,8 @@ export default function Observatory({ runId, rooms, agents, viewRole, tick }: { 
               <b>Export this run</b>
               <div className="small muted">Exports never contain provider keys. Public exports omit private messages, operator-only events, private knowledge and sealed answer keys. A JSONL event file is written alongside.</div>
               <div className="row">
-                <button className="btn" onClick={() => run(async () => `Saved: ${await api.exportRun(runId, "PUBLIC")}`).then((m) => m && alert(m))}>Export public</button>
-                <button className="btn" disabled={!op} onClick={() => run(async () => `Saved: ${await api.exportRun(runId, "OPERATOR")}`).then((m) => m && alert(m))}>Export operator (truth)</button>
+                <button className="btn" onClick={() => run(async () => notify(`Saved: ${await api.exportRun(runId, "PUBLIC")}`))}>Export public</button>
+                <button className="btn" disabled={!op} onClick={() => run(async () => notify(`Saved: ${await api.exportRun(runId, "OPERATOR")}`))}>Export operator (truth)</button>
                 <button className="btn ghost" onClick={() => api.openFolder("exports")}>Open exports folder</button>
               </div>
             </div>

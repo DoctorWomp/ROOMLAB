@@ -100,6 +100,18 @@ async function main() {
   record("T06 Unicode/ZWJ/RTL rendered", hasZwj);
   record("T07 script/link injection inert in chat", !pwned);
 
+  // P1: a DM is answered privately. (Demo agents follow the same audience rule as models.)
+  await page.getByRole("combobox", { name: "Visibility" }).selectOption({ label: "🔒 Direct → Lumen" });
+  await box.fill("Just between us, how is the group doing?");
+  await box.press("Enter");
+  const dmReply = page.locator("article.msg.private").filter({ hasText: "Lumen" }).filter({ hasText: "→ Human" }).first();
+  try {
+    await dmReply.waitFor({ timeout: 20000 });
+    await shot(page, "02b_private_dm_reply");
+    record("P1 DM answered privately (GUI)", true);
+  } catch (e) { record("P1 DM answered privately (GUI)", false, String(e)); }
+  await page.getByRole("combobox", { name: "Visibility" }).selectOption("");
+
   // T03 create the other three room types from the UI.
   for (const [kind, name] of [["GUILD", "guild"], ["STORY", "keep"], ["CRUCIBLE", "crucible"]]) {
     await page.getByRole("button", { name: "New room" }).click();
@@ -137,6 +149,20 @@ async function main() {
     await sleep(1000);
     await shot(page, "05_guild_org_tasks_after_child");
     record("T31/T33 approve child, child reports, task ready for review (GUI)", true);
+    // P1: the report is private until released; then the coordinator discusses it in the room.
+    const report = page.locator("article.msg").filter({ hasText: "[FINAL REPORT]" }).first();
+    const before = await page.locator("article.msg").filter({ hasText: "Shared from a private message" }).count();
+    // Cancelling must share nothing; only the explicit yes does.
+    await report.getByRole("button", { name: "Share with room" }).click();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await sleep(700);
+    const cancelled = await page.locator("article.msg").filter({ hasText: "Shared from a private message" }).count();
+    await report.getByRole("button", { name: "Share with room" }).click();
+    await page.getByRole("button", { name: "Share", exact: true }).click();
+    await page.locator("article.msg").filter({ hasText: "Shared from a private message" }).first().waitFor({ timeout: 10000 });
+    await page.locator("article.msg:not(.private)").filter({ hasText: "independent check is now shared" }).first().waitFor({ timeout: 20000 });
+    await shot(page, "05b_guild_report_shared");
+    record("P1 worker report shared by button, then discussed (GUI)", before === 0 && cancelled === 0);
   } catch (e) { record("T31/T33 Guild spawn lifecycle (GUI)", false, String(e)); }
 
   // Crucible.

@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { api, errText } from "../lib/api";
 import type { IntentCard, RoomInfo, ViewRole } from "../lib/schemas";
-import { useRun } from "./ui";
+import { useNotify, useRun } from "./ui";
 
 const emptyCard: IntentCard = { intended_stance: "", intended_lane: "", load_bearing_cue: "", predicted_misread: "", what_counts_as_hit: "" };
 
 export default function CruciblePanel({ runId, room, tick, viewRole }: { runId: string; room: RoomInfo; tick: number; viewRole: ViewRole }) {
   const run = useRun();
+  const notify = useNotify();
   const [data, setData] = useState<{ cases: Record<string, any>[]; envelopes: Record<string, any>[] } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [caseText, setCaseText] = useState("");
@@ -36,7 +37,7 @@ export default function CruciblePanel({ runId, room, tick, viewRole }: { runId: 
       {data.cases.map((c) => (
         <div key={c.case_id} className="card small">
           <div className="row"><b className="grow">{c.case_text}</b><span className="badge">{c.rounds} round(s)</span>
-            <button className="btn sm" onClick={() => run(async () => `Exported to ${await api.crucibleExport(runId, c.case_id)}`).then((m) => m && alert(m))}>Export record</button></div>
+            <button className="btn sm" onClick={() => run(async () => notify(`Exported to ${await api.crucibleExport(runId, c.case_id)}`))}>Export record</button></div>
         </div>
       ))}
       <h3>Sealed intent envelope (blind interpretation test)</h3>

@@ -146,6 +146,8 @@ export default function SimpleAdvancedSettings({ boot, runId, room, onClose, onS
               <label className="check"><input type="checkbox" checked={rs.soma_enabled} onChange={(e) => setRs({ ...rs, soma_enabled: e.target.checked })} /> SOMA expression enabled</label>
               <label className="check"><input type="checkbox" checked={rs.plain_text_as_speak} onChange={(e) => setRs({ ...rs, plain_text_as_speak: e.target.checked })} /> Accept plain prose as SPEAK</label>
               <label className="check"><input type="checkbox" checked={rs.read_only} onChange={(e) => setRs({ ...rs, read_only: e.target.checked })} /> Read-only for agents</label>
+              <label className="field">Private information in public<select value={rs.private_info_policy} onChange={(e) => setRs({ ...rs, private_info_policy: e.target.value as RoomSettings["private_info_policy"] })}><option value="BLOCK">Block (recommended)</option><option value="TRUSTED_DISCRETION">Trusted discretion (experiments)</option></select></label>
+              {rs.private_info_policy === "TRUSTED_DISCRETION" && <div className="warn small">Agents here can see your DMs and private notes while speaking to everyone. Expect leaks; use it only to study discretion.</div>}
             </div>
             <div className="row" style={{ justifyContent: "flex-end" }}><button className="btn" onClick={() => run(() => api.updateRoomSettings(runId, room.id, rs), "Room settings saved (intervention journaled)")}>Save room settings</button></div>
           </>

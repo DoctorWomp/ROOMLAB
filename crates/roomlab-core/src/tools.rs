@@ -5,6 +5,7 @@
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 
+use crate::audience::{Audience, Gate};
 use crate::auth::Principal;
 use crate::contracts::*;
 use crate::error::{reject, CoreError, Result};
@@ -22,7 +23,7 @@ pub struct ToolOutput {
     pub summary: String,
 }
 
-pub fn invoke(conn: &Connection, run_id: &str, agent_id: &str, args: &serde_json::Map<String, Value>) -> Result<ToolOutput> {
+pub fn invoke(conn: &Connection, run_id: &str, room_id: &str, agent_id: &str, audience: &Audience, args: &serde_json::Map<String, Value>) -> Result<ToolOutput> {
     let tool = args.get("tool").and_then(|t| t.as_str()).unwrap_or("").trim().to_uppercase();
     if !ALLOWED_TOOLS.contains(&tool.as_str()) {
         // Unknown == unsafe: fail closed. Covers shell/exec/eval/fetch/sql/file attempts.
@@ -39,19 +40,24 @@ pub fn invoke(conn: &Connection, run_id: &str, agent_id: &str, args: &serde_json
     }
     let s = |k: &str| args.get(k).and_then(|v| v.as_str()).map(|s| s.to_string());
     let me = Principal::Identity(agent_id.to_string());
+    let gate = Gate::new(conn, run_id, room_id, audience)?;
     let (result, summary) = match tool.as_str() {
         "SEARCH_KNOWLEDGE" | "LOOKUP_ARCHIVE" => {
             let q = s("query").ok_or_else(|| CoreError::Rejected { code: ReasonCode::InvalidSchema, message: "query required".into() })?;
             if q.len() > 300 {
                 return reject(ReasonCode::InvalidSchema, "query too long");
             }
-            let hits = knowledge::search(conn, run_id, &me, &q, 5)?;
+            let hits = knowledge::search_for(conn, run_id, &me, &gate, &q, 5)?;
             let n = hits.len();
             (json!({"label": if tool == "LOOKUP_ARCHIVE" { "archived material" } else { "search results" }, "hits": hits}), format!("{n} authorized result(s) for “{q}”"))
         }
         "READ_RESOURCE" => {
             let id = s("id").ok_or_else(|| CoreError::Rejected { code: ReasonCode::InvalidSchema, message: "id required".into() })?;
             let r = knowledge::read_resource(conn, run_id, &me, &id)?;
+            if !gate.allows_resource(&r)? {
+                // Same answer as for an unknown id: a public turn learns nothing about private notes.
+                return reject(ReasonCode::TargetUnknown, "no such resource");
+            }
             let body: String = r.body.chars().take(4000).collect();
             (json!({"id": r.id, "title": r.title, "namespace": r.namespace, "version": r.version, "body": body}), format!("read {} “{}”", r.id, r.title))
         }
@@ -64,6 +70,10 @@ pub fn invoke(conn: &Connection, run_id: &str, agent_id: &str, args: &serde_json
             let title = s("title").unwrap_or_else(|| "note".into());
             let body = s("body").ok_or_else(|| CoreError::Rejected { code: ReasonCode::InvalidSchema, message: "body required".into() })?;
             let id = knowledge::write_own_note(conn, run_id, agent_id, &title, &body)?;
+            if *audience == Audience::Room && crate::room::room_kind(conn, run_id, room_id)? == RoomKind::Story {
+                // Written in character from in-world material, so the character can act on it later.
+                knowledge::set_public_ok(conn, run_id, &id, true, agent_id)?;
+            }
             (json!({"written": id, "namespace": knowledge::private_ns(agent_id)}), format!("saved private note {id}"))
         }
         _ => unreachable!(),

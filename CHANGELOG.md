@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+- **Fixed (privacy):** an agent answering a direct message posted its reply to the whole room. Replies now go only to the person who asked.
+- **Fixed:** confirmations (deleting an agent, opening operator truth in a trial) went ahead without asking, and export messages never appeared.
+- **Added:** private messages, notes and worker reports are kept out of public turns. Release them with "Share with room" or "OK to use in public".
+- **Added:** optional "Trusted discretion" room setting for experiments, with a visible warning label.
+- **Changed:** a DM and a public question waiting for the same agent are both answered. Turns in different rooms no longer replace each other.
+- **Changed:** Guild assignments are posted in the room; a worker's report is private until you share it.
+- **Changed:** in Story, whispering to a character gets a whispered reply.
+- Databases upgrade automatically on first start, after a backup (`roomlab.sqlite.bak-v1`). The older app has not been tested with an upgraded database; restore the backup to go back.
+
 ## 0.1.0-beta.1 — 2026-11-02
 First functional beta built from the ROOMLAB Master Build Blueprint v1.0 (gates G0–G8).
 - Rust trusted core with SQLite event log, rooms, agents, observation-mediated contexts, scheduler,

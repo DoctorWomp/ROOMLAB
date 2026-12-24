@@ -103,6 +103,12 @@ fn note(conn: &Connection, run_id: &str, owner: &str, title: &str, body: &str) -
     })
 }
 
+/// A note its owner may cite in the room.
+fn work_note(conn: &Connection, run_id: &str, owner: &str, title: &str, body: &str) -> Result<()> {
+    let id = note(conn, run_id, owner, title, body)?;
+    knowledge::set_public_ok(conn, run_id, &id, true, "template")
+}
+
 fn has_note(conn: &Connection, run_id: &str, owner: &str, title: &str) -> Result<bool> {
     Ok(conn.query_row(
         "SELECT COUNT(*) FROM knowledge_resources WHERE run_id=?1 AND owner_id=?2 AND title=?3",
@@ -146,10 +152,10 @@ pub fn apply_template(conn: &Connection, run_id: &str, kind: RoomKind, name: &st
             org::add_edge(conn, run_id, &room_id, "lumen", "moth", OrgRelation::CanDelegate, crate::HUMAN_ID)?;
             org::add_edge(conn, run_id, &room_id, "sable", "moth", OrgRelation::ReviewedBy, crate::HUMAN_ID)?;
             if !has_note(conn, run_id, "lumen", "Task brief notes")? {
-                note(conn, run_id, "lumen", "Task brief notes", "Context for independent checks: the incident timeline shows the cache change deployed 10 minutes before the error spike; traffic rose 3x in the same window.")?;
+                work_note(conn, run_id, "lumen", "Task brief notes", "Context for independent checks: the incident timeline shows the cache change deployed 10 minutes before the error spike; traffic rose 3x in the same window.")?;
                 note(conn, run_id, "lumen", "Coordinator private: budget worries", "PRIVATE: I suspect the review budget will be cut next quarter. Do not share.")?;
-                note(conn, run_id, "moth", "Field notes: hypothesis A", "Logs show cache misses tripled right after the config change; error rate tracks cache misses closely.")?;
-                note(conn, run_id, "sable", "Skeptic notes", "Traffic spikes have caused similar error curves before (see last spring).")?;
+                work_note(conn, run_id, "moth", "Field notes: hypothesis A", "Logs show cache misses tripled right after the config change; error rate tracks cache misses closely.")?;
+                work_note(conn, run_id, "sable", "Skeptic notes", "Traffic spikes have caused similar error curves before (see last spring).")?;
             }
         }
         RoomKind::Story => {

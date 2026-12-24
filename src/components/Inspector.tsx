@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, errText } from "../lib/api";
 import type { AgentProfile, CompiledPrompt, RoomInfo, ViewRole } from "../lib/schemas";
-import { CognitionBadge, StatusDot, useRun } from "./ui";
+import { CognitionBadge, confirmAction, StatusDot, useRun } from "./ui";
 
 type Insp = Record<string, any> & { profile: AgentProfile; prompt_preview?: CompiledPrompt | null };
 
@@ -49,7 +49,7 @@ export default function Inspector(p: { runId: string; agentId: string; rooms: Ro
           {s.status === "ACTIVE" && <button className="btn sm" onClick={() => run(() => api.setAgentStatus(p.runId, prof.agent_id, "DORMANT"), "Now dormant (no compute; still observes)")}>Suspend</button>}
           {s.status === "DORMANT" && <button className="btn sm cyan" onClick={() => { const qq = window.prompt("Wake with a question (optional):", ""); if (qq !== null && p.roomId) run(() => api.wakeAgent(p.runId, prof.agent_id, p.roomId!, qq), "Woken"); }}>Wake</button>}
           {s.parent_agent_id && s.status === "ACTIVE" && <button className="btn sm danger" onClick={() => run(() => api.stopChild(p.runId, prof.agent_id), "Child stopped and archived")}>Stop child</button>}
-          {s.status !== "ARCHIVED" && <button className="btn sm danger" onClick={() => window.confirm(`Delete (archive) ${prof.display_name}? History is kept.`) && run(() => api.deleteAgent(p.runId, prof.agent_id), "Archived")}>Delete</button>}
+          {s.status !== "ARCHIVED" && <button className="btn sm danger" onClick={async () => (await confirmAction(`Delete (archive) ${prof.display_name}? History is kept.`, "Delete")) && run(() => api.deleteAgent(p.runId, prof.agent_id), "Archived")}>Delete</button>}
         </div>
       )}
       <div className="tabs" role="tablist">
@@ -77,7 +77,11 @@ export default function Inspector(p: { runId: string; agentId: string; rooms: Ro
           <div className="col small">
             <div className="badge amber">OPERATOR TRUTH — resources this identity is authorized to read</div>
             {(d.resources as any[]).length === 0 && <div className="faint">No readable resources.</div>}
-            {(d.resources as any[]).map((r) => <div key={r.id} className="card"><b>{r.title}</b> <span className="faint mono">{r.id}</span><div className="faint">{r.namespace} · {r.kind} · v{r.version}</div></div>)}
+            {(d.resources as any[]).map((r) => <div key={r.id} className="card"><b>{r.title}</b> <span className="faint mono">{r.id}</span><div className="faint">{r.namespace} · {r.kind} · v{r.version}</div>
+              {r.visibility === "PRIVATE" && (
+                <label className="check small"><input type="checkbox" checked={r.public_ok} onChange={(e) => run(() => api.setNotePublic(p.runId, r.id, e.target.checked), e.target.checked ? "Can now be used in public" : "Kept private again")} /> OK to use in public</label>
+              )}
+            </div>)}
             <h3>Search as this agent (ACL test)</h3>
             <div className="row"><input className="grow" value={q} onChange={(e) => setQ(e.target.value)} placeholder="query" /><button className="btn sm" onClick={async () => setHits((await run(() => api.knowledgeSearchAs(p.runId, prof.agent_id, q))) ?? null)}>Search</button></div>
             {hits && (hits.length ? hits.map((h) => <div key={h.id} className="card"><b>{h.title}</b> <span className="faint">{h.namespace}</span><div className="muted">{h.snippet}</div></div>) : <div className="faint">No authorized hits (unauthorized titles are not revealed).</div>)}
@@ -104,8 +108,8 @@ export default function Inspector(p: { runId: string; agentId: string; rooms: Ro
       {tab === "prompt" && (
         op && d.prompt_preview ? (
           <div className="col small">
-            <div className="badge amber">OPERATOR TRUTH — the exact context RoomLab would assemble for this identity</div>
-            <div className="faint">~{d.prompt_preview.token_estimate} tokens (estimate) · {d.prompt_preview.observation_count} delivered observations · template {d.prompt_preview.template_hash}</div>
+            <div className="badge amber">OPERATOR TRUTH — what this identity sees when {d.prompt_preview.audience === "ROOM" ? "speaking to the room" : "replying privately"}</div>
+            <div className="faint">~{d.prompt_preview.token_estimate} tokens (estimate) · {d.prompt_preview.observation_count} items shown · {d.prompt_preview.withheld} private items held back · template {d.prompt_preview.template_hash}</div>
             {d.prompt_preview.segments.map((sg, i) => <details key={i} open={i >= 3}><summary><b>{sg.label}</b></summary><pre className="json">{sg.text}</pre></details>)}
           </div>
         ) : <div className="faint small">{op ? "No prompt preview (not in a room)." : "Prompt inspection requires Operator view."}</div>

@@ -62,6 +62,7 @@ fn queue_role(conn: &Connection, run_id: &str, room_id: &str, case_id: &str, rou
             priority: scheduler::PRIO_TASK,
             chain_depth: 0,
             reason: &reason,
+            private_with: None,
         })?;
     }
     Ok(())
@@ -212,6 +213,7 @@ pub fn seal_intent(conn: &Connection, run_id: &str, room_id: &str, author_id: &s
                 priority: scheduler::PRIO_TASK,
                 chain_depth: 0,
                 reason: &format!("intent:{env_id}:RECEIVER"),
+                private_with: None,
             })?;
         }
     }
@@ -252,6 +254,7 @@ pub fn reveal_intent(conn: &Connection, run_id: &str, env_id: &str) -> Result<()
                 priority: scheduler::PRIO_TASK,
                 chain_depth: 0,
                 reason: &format!("intent:{env_id}:RECONCILE"),
+                private_with: None,
             })?;
         }
     }

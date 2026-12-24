@@ -30,6 +30,9 @@ pub const TINY_PNG: &[u8] = &[
     0x1F, 0x00, 0x05, 0x00, 0x01, 0xFF, 0x89, 0x99, 0x3D, 0x1D, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
 ];
 
+/// Job reason when a worker's report has been released and its parent may now discuss it.
+pub const SHARED_REASON: &str = "report shared with room";
+
 #[derive(Serialize, Clone, Debug)]
 pub struct AgentInspector {
     pub summary: Option<agent::AgentSummary>,
@@ -141,6 +144,78 @@ impl Engine {
         self.read(|c| comms::get_message(c, run_id, &mid))
     }
 
+    /// Release one private message: the human reposts it to the room, linked to the original, which
+    /// stays private. Nobody is asked to reply, except the agent whose worker's report was released.
+    pub fn share_message(&self, run_id: &str, message_id: &str) -> Result<comms::MessageView> {
+        let participant = self.view_role() == ViewRole::Participant;
+        let mid = self.tx(|c| {
+            let mode: String = c.query_row("SELECT mode FROM experiment_runs WHERE id=?1", [run_id], |r| r.get(0))?;
+            if mode == "PLAYBACK" {
+                return Err(CoreError::Invalid("playback runs are read-only".into()));
+            }
+            let m = comms::get_message(c, run_id, message_id)?;
+            let r = &m.record;
+            if participant && !comms::observed(c, run_id, HUMAN_ID, message_id)? {
+                return Err(CoreError::NotFound("message".into()));
+            }
+            if !matches!(r.visibility, AudienceScope::Direct | AudienceScope::ParentOnly) {
+                return Err(CoreError::Invalid("only private messages need sharing".into()));
+            }
+            if room::room_kind(c, run_id, &r.room_id)? == RoomKind::Story {
+                return Err(CoreError::Invalid("in a Story room, say it in-world instead".into()));
+            }
+            let parents = serde_json::to_string(&[&r.source_event_id])?;
+            let already: i64 = c.query_row(
+                "SELECT COUNT(*) FROM events WHERE run_id=?1 AND event_type='MESSAGE_DELIVERED' AND origin_id=?2 AND audience_scope='ROOM_MEMBERS' AND parent_event_ids_json=?3",
+                params![run_id, HUMAN_ID, parents],
+                |x| x.get(0),
+            )?;
+            if already > 0 {
+                return Err(CoreError::Invalid("already shared with the room".into()));
+            }
+            let head = format!("↪ Shared from a private message by {}:\n", m.author_name);
+            let room_left = comms::MAX_TEXT_CHARS - head.chars().count();
+            let body = if r.text.chars().count() > room_left { format!("{} […shortened]", r.text.chars().take(room_left - 14).collect::<String>()) } else { r.text.clone() };
+            let p = comms::post(c, run_id, PostSpec {
+                room_id: r.room_id.clone(),
+                author_id: HUMAN_ID.into(),
+                text: format!("{head}{body}"),
+                visibility: Some(AudienceScope::RoomMembers),
+                attachments: r.attachments.clone(),
+                parents: vec![r.source_event_id.clone()],
+                ..Default::default()
+            })?;
+            if r.visibility == AudienceScope::ParentOnly {
+                for parent in &r.recipient_ids {
+                    scheduler::enqueue(c, run_id, EnqueueSpec {
+                        agent_id: parent,
+                        room_id: &r.room_id,
+                        trigger_event_id: &p.event_id,
+                        trigger_message_id: Some(&p.message.message_id),
+                        priority: scheduler::PRIO_TASK,
+                        chain_depth: 1,
+                        reason: SHARED_REASON,
+                        private_with: None,
+                    })?;
+                }
+            }
+            Ok(p.message.message_id)
+        })?;
+        self.read(|c| comms::get_message(c, run_id, &mid))
+    }
+
+    /// Operator switch: may this private note be used when its owner speaks to the whole room?
+    pub fn set_note_public(&self, run_id: &str, resource_id: &str, on: bool) -> Result<()> {
+        self.require_operator()?;
+        self.tx(|c| {
+            knowledge::set_public_ok(c, run_id, resource_id, on, HUMAN_ID)?;
+            if experiments::session_type(c, run_id)? == SessionType::ControlledTrial {
+                experiments::record_intervention(c, run_id, HUMAN_ID, "private note switch changed", &json!({"resource_id": resource_id, "public_ok": !on}), &json!({"resource_id": resource_id, "public_ok": on}), false)?;
+            }
+            Ok(())
+        })
+    }
+
     pub fn human_action(&self, run_id: &str, room_id: &str, action: ActionKind, args: serde_json::Map<String, Value>, text: Option<String>) -> Result<ActionResult> {
         let based_on = self.read(|c| events::current_seq(c, run_id))?;
         let mut req = actions::new_request(run_id, HUMAN_ID, based_on, action);
@@ -163,7 +238,7 @@ impl Engine {
                 if world::char_location(c, run_id, &w.world_id, &m.agent_id)?.is_none() {
                     continue;
                 }
-                if let Some(j) = scheduler::enqueue(c, run_id, EnqueueSpec { agent_id: &m.agent_id, room_id, trigger_event_id: &ev.event_id, trigger_message_id: None, priority: scheduler::PRIO_GROUP, chain_depth: 0, reason: "world tick" })? {
+                if let Some(j) = scheduler::enqueue(c, run_id, EnqueueSpec { agent_id: &m.agent_id, room_id, trigger_event_id: &ev.event_id, trigger_message_id: None, priority: scheduler::PRIO_GROUP, chain_depth: 0, reason: "world tick", private_with: None })? {
                     jobs.push(j);
                 }
             }
@@ -226,7 +301,7 @@ impl Engine {
             let resources = if op {
                 knowledge::visible_resources(c, run_id, &Principal::Identity(agent_id.into()), 50)?
                     .into_iter()
-                    .map(|r| json!({"id": r.id, "title": r.title, "namespace": r.namespace, "kind": r.kind, "version": r.version}))
+                    .map(|r| json!({"id": r.id, "title": r.title, "namespace": r.namespace, "kind": r.kind, "version": r.version, "visibility": r.visibility, "public_ok": r.public_ok}))
                     .collect()
             } else {
                 vec![]

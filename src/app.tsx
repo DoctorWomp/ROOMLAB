@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errText, onChanged, onDraft, onRunnerError } from "./lib/api";
 import type { AgentSummary, Boot, DraftUpdate, RoomInfo, RuntimeStatus as RS, SpawnRow } from "./lib/schemas";
-import { NotifyCtx, roomIcon } from "./components/ui";
+import { ConfirmHost, confirmAction, NotifyCtx, roomIcon } from "./components/ui";
 import FirstRun from "./components/FirstRun";
 import RoomNavigator from "./components/RoomNavigator";
 import ChatTimeline from "./components/ChatTimeline";
@@ -130,7 +130,7 @@ export default function App() {
       await api.setViewRole(to, false);
     } catch (e) {
       const m = errText(e);
-      if (m.includes("Acknowledge") && window.confirm(`${m}\n\nOpen operator truth anyway and mark this trial contaminated?`)) {
+      if (m.includes("Acknowledge") && (await confirmAction(`${m}\n\nOpen operator truth anyway and mark this trial contaminated?`, "Open and mark contaminated"))) {
         await api.setViewRole(to, true).catch((x) => notify(errText(x), true));
       } else notify(m, true);
     }
@@ -195,6 +195,7 @@ export default function App() {
                   </div>
                 )}
                 <span style={{ flex: 1 }} />
+                {room.settings.private_info_policy === "TRUSTED_DISCRETION" && <span className="badge red" title="Agents can see private messages while speaking publicly in this room">DMs MAY LEAK · experiment</span>}
                 {viewRole === "OPERATOR" ? <span className="badge amber" title="You see private messages and operator-only notices">OPERATOR TRUTH</span> : <span className="badge cyan">Participant: only what “You” observed</span>}
               </div>
               <div className="split">
@@ -223,6 +224,7 @@ export default function App() {
         <RuntimeStatus status={status} pendingSpawns={pending} drafts={Object.keys(drafts).length} />
       </div>
 
+      <ConfirmHost />
       {dialog === "runs" && <RunsModal current={runId} onClose={() => setDialog(null)} onSwitch={async (id) => { await switchRun(id); setDialog(null); }} />}
       {dialog === "settings" && <SimpleAdvancedSettings boot={boot} runId={runId} room={room} onClose={() => setDialog(null)} onSaved={loadBoot} />}
       {dialog === "diagnostics" && <Diagnostics onClose={() => setDialog(null)} />}

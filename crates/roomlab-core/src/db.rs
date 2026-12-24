@@ -8,7 +8,20 @@ use crate::error::Result;
 use crate::ids::now_utc;
 
 /// Ordered, forward-only migrations. Never edit a shipped migration; append a new one.
-pub const MIGRATIONS: &[(i64, &str)] = &[(1, MIGRATION_1)];
+pub const MIGRATIONS: &[(i64, &str)] = &[(1, MIGRATION_1), (2, MIGRATION_2)];
+
+/// Private audiences: who a queued turn answers, and which private notes may be used in public.
+/// DM turns still queued by an older version keep their private audience.
+const MIGRATION_2: &str = r#"
+ALTER TABLE jobs ADD COLUMN private_with TEXT;
+ALTER TABLE knowledge_resources ADD COLUMN public_ok INTEGER NOT NULL DEFAULT 0;
+UPDATE jobs SET private_with = (
+  SELECT m.author_id FROM messages m WHERE m.run_id = jobs.run_id AND m.message_id = jobs.trigger_message_id AND m.visibility IN ('DIRECT','PARENT_ONLY')
+) WHERE status = 'QUEUED';
+UPDATE knowledge_resources SET public_ok = 1
+  WHERE (source_id LIKE 'world:%' AND kind = 'BELIEF')
+     OR (source_id IN ('template:lumen','template:moth','template:sable') AND title IN ('Task brief notes','Field notes: hypothesis A','Skeptic notes'));
+"#;
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE workspaces (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL);
@@ -343,7 +356,11 @@ pub fn open(path: &Path) -> Result<Connection> {
         let latest = MIGRATIONS.last().map(|m| m.0).unwrap_or(0);
         if current > 0 && current < latest {
             // Back up before any upgrade (forward-only migrations).
-            let bak = path.with_extension(format!("sqlite.bak-v{current}"));
+            let mut bak = path.with_extension(format!("sqlite.bak-v{current}"));
+            if bak.exists() {
+                // Never overwrite an earlier backup (e.g. after restoring an old copy).
+                bak = path.with_extension(format!("sqlite.bak-v{current}-{}", crate::ids::now_ms()));
+            }
             conn.execute("VACUUM INTO ?1", params![bak.to_string_lossy()])?;
         }
     }

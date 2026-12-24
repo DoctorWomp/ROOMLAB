@@ -27,6 +27,9 @@ pub struct RoomSettings {
     pub default_model_route: String,
     pub soma_enabled: bool,
     pub read_only: bool,
+    /// BLOCK (default): public turns are built without private material.
+    /// TRUSTED_DISCRETION: experiment rooms only; agents may see it and are expected to be discreet.
+    pub private_info_policy: PrivateInfoPolicy,
 }
 
 impl Default for RoomSettings {
@@ -45,6 +48,7 @@ impl Default for RoomSettings {
             default_model_route: "demo".into(),
             soma_enabled: true,
             read_only: false,
+            private_info_policy: PrivateInfoPolicy::Block,
         }
     }
 }

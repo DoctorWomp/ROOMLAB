@@ -204,6 +204,15 @@ pub fn record_observation(
     Ok(id)
 }
 
+pub fn observed(conn: &Connection, run_id: &str, observer: &str, message_id: &str) -> Result<bool> {
+    let n: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM observations WHERE run_id=?1 AND observer_id=?2 AND kind='MESSAGE' AND json_extract(data_json,'$.message_id')=?3",
+        params![run_id, observer, message_id],
+        |r| r.get(0),
+    )?;
+    Ok(n > 0)
+}
+
 /// Resolve `@Name` / `@id` mentions against room members (display names may contain spaces only via id).
 pub fn parse_mentions(conn: &Connection, run_id: &str, room_id: &str, text: &str) -> Result<Vec<String>> {
     let members = room::members(conn, run_id, room_id)?;

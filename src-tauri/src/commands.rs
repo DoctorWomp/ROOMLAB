@@ -856,6 +856,24 @@ fn compiled_prompt(state: State<'_, AppState>, run_id: String, agent_id: String,
 // ───────────────────────────── Knowledge ─────────────────────────────
 
 #[tauri::command(rename_all = "snake_case")]
+fn share_message(app: AppHandle, state: State<'_, AppState>, run_id: String, message_id: String) -> R<roomlab_core::comms::MessageView> {
+    ident(&run_id)?;
+    ident(&message_id)?;
+    let m = eng(&state).share_message(&run_id, &message_id).map_err(e2s)?;
+    changed(&app, &state, &run_id, "share");
+    Ok(m)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn set_note_public(app: AppHandle, state: State<'_, AppState>, run_id: String, resource_id: String, on: bool) -> R<()> {
+    ident(&run_id)?;
+    ident(&resource_id)?;
+    eng(&state).set_note_public(&run_id, &resource_id, on).map_err(e2s)?;
+    changed(&app, &state, &run_id, "knowledge");
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
 fn knowledge_add(app: AppHandle, state: State<'_, AppState>, run_id: String, owner_id: String, title: String, body: String, scope: String, room_id: Option<String>) -> R<String> {
     ident(&run_id)?;
     ident(&owner_id)?;
@@ -956,7 +974,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Syn
         story_view, story_tick,
         crucible_start, crucible_cases, crucible_export, intent_seal, intent_reveal,
         list_events, knowledge_matrix, world_truth, export_run, import_run, playback, director_edit, compiled_prompt,
-        knowledge_add, knowledge_list, knowledge_search_as, acl_grant,
+        share_message, set_note_public, knowledge_add, knowledge_list, knowledge_search_as, acl_grant,
         diagnostics, open_folder
     ]
 }

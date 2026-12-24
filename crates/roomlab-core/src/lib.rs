@@ -7,6 +7,7 @@
 pub mod actions;
 pub mod agent;
 pub mod attachments;
+pub mod audience;
 pub mod auth;
 pub mod comms;
 pub mod context;

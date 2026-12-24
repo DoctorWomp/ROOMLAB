@@ -61,6 +61,7 @@ screaming_enum!(SpawnState {
 });
 screaming_enum!(SpawnPolicy { Disabled, ApprovalRequired, UniversalCapped, Delegated, WorldGated });
 screaming_enum!(SpawnVisibility { ParentOnly, Room });
+screaming_enum!(PrivateInfoPolicy { Block, TrustedDiscretion });
 screaming_enum!(RoomKind { Commons, Guild, Story, Crucible });
 screaming_enum!(AgentKind { Human, Agent, Narrator, WorldEntity });
 screaming_enum!(AgentStatus { Active, Dormant, Archived });

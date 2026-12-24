@@ -8,6 +8,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::audience::Gate;
 use crate::auth::Principal;
 use crate::contracts::*;
 use crate::error::{reject, CoreError, Result};
@@ -28,6 +29,9 @@ pub struct Resource {
     pub version: i64,
     pub content_hash: String,
     pub source_id: String,
+    /// The owner may use this private note when speaking to the whole room.
+    #[serde(default)]
+    pub public_ok: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -114,6 +118,19 @@ pub fn set_visibility(conn: &Connection, run_id: &str, id: &str, vis: ResourceVi
     Ok(())
 }
 
+/// Mark a private note as usable (or not) when its owner speaks to the whole room.
+pub fn set_public_ok(conn: &Connection, run_id: &str, id: &str, on: bool, by: &str) -> Result<()> {
+    let n = conn.execute(
+        "UPDATE knowledge_resources SET public_ok=?3 WHERE run_id=?1 AND id=?2 AND visibility NOT IN ('SEALED','OPERATOR_ONLY') AND kind NOT IN ('WORLD_TRUTH','HIDDEN_TEST_KEY')",
+        params![run_id, id, on as i64],
+    )?;
+    if n == 0 {
+        return reject(ReasonCode::TargetUnknown, "no such note");
+    }
+    events::append(conn, run_id, NewEvent::new(EventType::AclChanged, OriginKind::System, by, AudienceScope::OperatorOnly, json!({"resource_id": id, "public_ok": on})))?;
+    Ok(())
+}
+
 /// SQL authorization predicate over alias `r` for principal parameter `?P`.
 /// Deny-by-default; WORLD_TRUTH and sealed/operator-only rows are never readable by identities.
 const AUTH_SQL: &str = "r.visibility NOT IN ('SEALED','OPERATOR_ONLY') AND r.kind NOT IN ('WORLD_TRUTH','HIDDEN_TEST_KEY') AND (
@@ -124,14 +141,14 @@ const AUTH_SQL: &str = "r.visibility NOT IN ('SEALED','OPERATOR_ONLY') AND r.kin
   OR EXISTS (SELECT 1 FROM acl_entries a WHERE a.run_id = r.run_id AND a.principal_id = :p AND a.permission IN ('READ','WRITE')
              AND (a.namespace = r.namespace OR a.resource_id = r.id)))";
 
-fn row_resource(r: &rusqlite::Row) -> rusqlite::Result<(String, String, String, String, String, String, String, i64, String, String)> {
+fn row_resource(r: &rusqlite::Row) -> rusqlite::Result<(String, String, String, String, String, String, String, i64, String, String, i64)> {
     Ok((
         r.get("id")?, r.get("namespace")?, r.get("owner_id")?, r.get("title")?, r.get("body")?, r.get("kind")?,
-        r.get("visibility")?, r.get("version")?, r.get("content_hash")?, r.get("source_id")?,
+        r.get("visibility")?, r.get("version")?, r.get("content_hash")?, r.get("source_id")?, r.get("public_ok")?,
     ))
 }
 
-fn to_resource(t: (String, String, String, String, String, String, String, i64, String, String)) -> Result<Resource> {
+fn to_resource(t: (String, String, String, String, String, String, String, i64, String, String, i64)) -> Result<Resource> {
     Ok(Resource {
         id: t.0,
         namespace: t.1,
@@ -143,6 +160,7 @@ fn to_resource(t: (String, String, String, String, String, String, String, i64, 
         version: t.7,
         content_hash: t.8,
         source_id: t.9,
+        public_ok: t.10 != 0,
     })
 }
 
@@ -219,6 +237,17 @@ pub fn search(conn: &Connection, run_id: &str, principal: &Principal, query: &st
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
+}
+
+/// `search`, limited to what this turn's audience may be shown.
+pub fn search_for(conn: &Connection, run_id: &str, principal: &Principal, gate: &Gate, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
+    let mut out = vec![];
+    for h in search(conn, run_id, principal, query, 50)? {
+        if out.len() < limit && gate.allows_resource(&read_resource(conn, run_id, principal, &h.id)?)? {
+            out.push(h);
+        }
+    }
+    Ok(out)
 }
 
 /// Authorized title list for the Context Atlas and autocomplete (T28/T38).
@@ -359,15 +388,17 @@ pub struct AtlasMap {
 }
 
 /// Width-before-depth orientation map (§9.2): names and ids only, all authorized.
-pub fn atlas(conn: &Connection, run_id: &str, agent_id: &str) -> Result<AtlasMap> {
+pub fn atlas(conn: &Connection, run_id: &str, agent_id: &str, gate: &Gate) -> Result<AtlasMap> {
     let mut st = conn.prepare(
         "SELECT r.name || ' (' || r.kind || ')' FROM memberships m JOIN rooms r ON r.run_id=m.run_id AND r.id=m.room_id WHERE m.run_id=?1 AND m.agent_id=?2",
     )?;
     let rooms = st.query_map(params![run_id, agent_id], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
-    let resources = visible_resources(conn, run_id, &Principal::Identity(agent_id.into()), 12)?
-        .into_iter()
-        .map(|r| (r.id, r.title))
-        .collect();
+    let mut resources = vec![];
+    for r in visible_resources(conn, run_id, &Principal::Identity(agent_id.into()), 500)? {
+        if resources.len() < 12 && gate.allows_resource(&r)? {
+            resources.push((r.id, r.title));
+        }
+    }
     let mut st = conn.prepare(
         "SELECT DISTINCT a.display_name FROM memberships m1 JOIN memberships m2 ON m2.run_id=m1.run_id AND m2.room_id=m1.room_id
          JOIN agents a ON a.run_id=m2.run_id AND a.id=m2.agent_id

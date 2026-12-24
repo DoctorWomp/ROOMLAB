@@ -220,7 +220,8 @@ pub fn load_world(conn: &Connection, run_id: &str, room_id: &str, spec: &WorldSp
             source_id: &format!("world:{}", f.id),
         })?;
         if let Some(agent) = f.owner_scope.strip_prefix("agent/").and_then(|r| r.strip_suffix("/private")) {
-            knowledge::add_resource(conn, run_id, NewResource {
+            // A character's own fictional secret stays in mind when it speaks.
+            let id = knowledge::add_resource(conn, run_id, NewResource {
                 namespace: &knowledge::private_ns(agent),
                 owner_id: agent,
                 title: "Private knowledge",
@@ -229,6 +230,7 @@ pub fn load_world(conn: &Connection, run_id: &str, room_id: &str, spec: &WorldSp
                 visibility: ResourceVisibility::Private,
                 source_id: &format!("world:{}", f.id),
             })?;
+            knowledge::set_public_ok(conn, run_id, &id, true, "world")?;
         }
     }
     events::append(
@@ -641,7 +643,7 @@ pub fn apply(conn: &Connection, run_id: &str, actor: &AgentRow, req: &ActionRequ
             let (vis, audience, recips) = if req.action == ActionKind::Whisper {
                 let to = arg(req, "to").ok_or_else(|| CoreError::Rejected { code: ReasonCode::InvalidSchema, message: "WHISPER requires args.to".into() })?;
                 let tid = resolve_present(conn, run_id, wid, &here, to)?;
-                (AudienceScope::Location, vec![actor.id.clone(), tid.clone()], vec![tid])
+                (AudienceScope::Direct, vec![actor.id.clone(), tid.clone()], vec![tid])
             } else {
                 (AudienceScope::Location, here.clone(), vec![])
             };

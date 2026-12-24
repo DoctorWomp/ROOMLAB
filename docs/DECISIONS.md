@@ -52,3 +52,18 @@ DevTools port with `playwright-core` (no bundled browser). This tests the shippe
 
 **ADR-014 Human identity.** The operator participates as `human_01` ("Human"), a member of every room
 and a character in Story worlds, subject to the same world rules.
+
+**ADR-015 The audience is fixed before the prompt is built.** Owner decision, 2026-12-24: private
+information is blocked from public speech by default. Each queued turn stores who it answers
+(`jobs.private_with`). A private turn may use private material but can only answer that person;
+anything that would publish (ASSIGN_TASK, REQUEST_SPAWN, task notes, whispers to others) is refused.
+A public turn is built by `audience::Gate` without DMs, private notes, other rooms' documents or tool
+results from private turns, so the model has nothing to paraphrase. Consequences:
+- Queued turns merge only within the same room and audience, so a DM and a public question are both answered.
+- Material is released deliberately: "Share with room" on a message, or "OK to use in public" on a note.
+- Guild assignments are posted once in the room instead of as private briefs, because the findings are public work.
+  A worker's report stays with its parent and the operator until shared.
+- Story characters keep fictional secrets, in-world whispers and reports in mind. The user's own whispers stay private.
+- TRUSTED_DISCRETION is a per-room experiment setting that lifts the filter. DM replies stay private even there.
+- The prompt never tells an agent that something was held back, since that would reveal a private message exists.
+Fixes a beta defect: a reply to a DM was posted to the whole room.

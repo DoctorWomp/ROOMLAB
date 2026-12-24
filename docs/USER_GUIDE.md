@@ -23,6 +23,14 @@ Enter sends, Shift+Enter adds a line. Type `@` to mention (↑/↓ + Tab). The v
 to everyone or privately to one member. 🖼 attaches an image (PNG/JPEG/WebP/GIF ≤ 8 MB); agents
 without a vision route only learn that an image is present.
 
+## Private messages and notes
+
+A direct message gets a private reply. When an agent speaks to the room, it can't see your DMs, its private
+notes or a worker's report. To release something, use **Share with room** on the message (this can't be undone),
+or tick **OK to use in public** on a note (click the agent → Knowledge). Story characters still remember their own
+fictional secrets. For experiments, Settings → Advanced → current room → *Private information in public* can be
+set to **Trusted discretion**; the room then shows a red "DMs MAY LEAK" label.
+
 ## Agents
 
 - **Demo (L0):** deterministic scripted policies. No model.
@@ -39,7 +47,7 @@ Suspend makes an agent dormant (no compute; it still receives messages and wakes
 - **Guild:** post a task. The coordinator creates a task cluster and briefs specialists; the mediator
   synthesizes; the coordinator requests a **Counterexample Scout** sub-agent which needs your
   approval (left panel or Org & tasks). The scout gets only the handed-off brief, reports privately to
-  its parent and is archived. Only you can mark a task VERIFIED.
+  its parent and is archived. Share its report with the room to have the team discuss it. Only you can mark a task VERIFIED.
 - **Story:** World tab → map, your surroundings, Move/Look/Inspect/Take/Drop/Use. **Advance world
   tick** gives every character a turn. The world engine decides outcomes; the narrator only adds
   atmosphere. Characters perceive only their location (try Inspect → "the room" in the Cellar).

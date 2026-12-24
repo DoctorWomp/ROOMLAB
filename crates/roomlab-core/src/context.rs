@@ -6,6 +6,7 @@ use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 
 use crate::agent;
+use crate::audience::{self, Audience, Gate};
 use crate::auth::{self, Principal};
 use crate::comms;
 use crate::contracts::*;
@@ -17,8 +18,8 @@ use crate::scheduler::Job;
 use crate::soma;
 use crate::world;
 
-pub const TEMPLATE_VERSION: &str = "roomlab-context-v1";
-pub const RECENT_OBSERVATIONS: i64 = 30;
+pub const TEMPLATE_VERSION: &str = "roomlab-context-v2";
+pub const RECENT_OBSERVATIONS: usize = 30;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ChatMsg {
@@ -42,6 +43,10 @@ pub struct CompiledPrompt {
     pub token_estimate: i64,
     pub template_hash: String,
     pub rule_revision: i64,
+    /// ROOM, or PRIVATE:<identity>. Decides what may be included.
+    pub audience: String,
+    /// Recent items held back because this audience may not see them.
+    pub withheld: i64,
 }
 
 const SYSTEM_TEMPLATE: &str = "You are {NAME}, a participant in RoomLab, a simulated multi-agent workspace.
@@ -93,7 +98,14 @@ fn render_observation(conn: &Connection, run_id: &str, kind: &str, data: &serde_
     }
 }
 
+/// Build the prompt for a job, or a preview of a public turn when there is no job.
 pub fn build(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, job: Option<&Job>) -> Result<CompiledPrompt> {
+    let audience = audience::resolve(conn, run_id, room_id, agent_id, job.and_then(|j| j.private_with.as_deref()))?;
+    build_for(conn, run_id, agent_id, room_id, job, &audience)
+}
+
+pub fn build_for(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, job: Option<&Job>, audience: &Audience) -> Result<CompiledPrompt> {
+    let gate = Gate::new(conn, run_id, room_id, audience)?;
     let a = auth::require_agent(conn, run_id, agent_id)?;
     let p = agent::get_profile(conn, run_id, agent_id)?;
     let room_info = room::get_room(conn, run_id, room_id)?;
@@ -140,6 +152,14 @@ pub fn build(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, job
     if a.parent_agent_id.is_some() {
         rules.push_str(" You are a task worker: your messages go only to your parent. Finish with REPORT_FINAL.");
     }
+    // This line never says whether anything was held back; that alone would reveal a private message.
+    match audience {
+        Audience::Private(with) => rules.push_str(&format!("\nThis is a private conversation: your reply goes only to {}.", agent::display_name(conn, run_id, with))),
+        Audience::Room if room_info.settings.private_info_policy == PrivateInfoPolicy::TrustedDiscretion => {
+            rules.push_str("\nEveryone in the room sees this reply. Lines marked (private to you) were told to you in confidence; use your judgment about them.")
+        }
+        Audience::Room => rules.push_str("\nEveryone in the room sees this reply, so only room-visible material is shown to you here. Private conversations are never shown on public turns, whether or not any took place. If asked about one, don't confirm or deny it: say you don't discuss private messages in the room and offer to answer privately."),
+    }
     segments.push(Segment { label: "ROOM RULES".into(), text: rules });
 
     // 4. Agent-private role, objectives, beliefs and authorized knowledge map.
@@ -149,7 +169,7 @@ pub fn build(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, job
     for (c, s, src) in beliefs {
         private.push_str(&format!("\nYour belief ({s}, from {src}): {c}"));
     }
-    let atlas = knowledge::atlas(conn, run_id, agent_id)?;
+    let atlas = knowledge::atlas(conn, run_id, agent_id, &gate)?;
     private.push_str(&format!(
         "\nOrientation map — rooms: {}; others you can address: {}; documents you may request with READ_RESOURCE: {}",
         atlas.rooms.join(", "),
@@ -162,17 +182,35 @@ pub fn build(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, job
     let mut st = conn.prepare(
         "SELECT kind, data_json, seq FROM observations WHERE run_id=?1 AND observer_id=?2 AND (room_id=?3 OR room_id IS NULL)
          AND (expires_at_sim_ms IS NULL OR expires_at_sim_ms > (SELECT sim_time_ms FROM experiment_runs WHERE id=?1))
-         ORDER BY seq DESC LIMIT ?4",
+         ORDER BY seq DESC LIMIT 400",
     )?;
-    let mut rows = st
-        .query_map(params![run_id, agent_id, room_id, RECENT_OBSERVATIONS], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))?
+    let rows = st
+        .query_map(params![run_id, agent_id, room_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    rows.reverse();
-    let obs_count = rows.len() as i64;
-    let lines: Vec<String> = rows
-        .iter()
-        .filter_map(|(k, d, s)| render_observation(conn, run_id, k, &serde_json::from_str(d).unwrap_or_default(), *s))
-        .collect();
+    // Filter first, then keep the most recent, so private chatter can't push out public history.
+    let mut lines: Vec<String> = vec![];
+    let mut withheld = 0;
+    for (kind, data, seq) in &rows {
+        if lines.len() >= RECENT_OBSERVATIONS {
+            break;
+        }
+        let data: serde_json::Value = serde_json::from_str(data).unwrap_or_default();
+        let allowed = match kind.as_str() {
+            "MESSAGE" => match data.get("message_id").and_then(|m| m.as_str()).and_then(|m| comms::get_message(conn, run_id, m).ok()) {
+                Some(m) => gate.allows_message(&m.record)?,
+                None => false,
+            },
+            "ACTION_RESULT" => gate.allows_action_result(&data),
+            _ => true,
+        };
+        if !allowed {
+            withheld += 1;
+        } else if let Some(line) = render_observation(conn, run_id, kind, &data, *seq) {
+            lines.push(line);
+        }
+    }
+    lines.reverse();
+    let obs_count = lines.len() as i64;
     segments.push(Segment { label: "RECENT (delivered to you)".into(), text: if lines.is_empty() { "(nothing yet)".into() } else { lines.join("\n") } });
 
     // 6. Relevant authorized retrieval.
@@ -182,7 +220,7 @@ pub fn build(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, job
         .map(|m| (m.author_name.clone(), m.record.text.clone()));
     let mut refs = vec![];
     if let Some((_, t)) = &trigger_text {
-        let hits = knowledge::search(conn, run_id, &Principal::Identity(agent_id.into()), t, 3)?;
+        let hits = knowledge::search_for(conn, run_id, &Principal::Identity(agent_id.into()), &gate, t, 3)?;
         if !hits.is_empty() {
             let mut s = String::new();
             for h in hits {
@@ -212,5 +250,7 @@ pub fn build(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, job
         token_estimate,
         template_hash: sha256_hex(format!("{TEMPLATE_VERSION}\n{SYSTEM_TEMPLATE}").as_bytes())[..16].to_string(),
         rule_revision: room_info.rule_revision,
+        audience: audience.tag(),
+        withheld,
     })
 }
