@@ -1,4 +1,16 @@
-# RoomLab 0.1.0-beta.4.1 — release notes
+# RoomLab 0.1.0-beta.5 — release notes
+
+- With a model connected, the default agents in new sandboxes think, see pictures and read files. Before, they stayed scripted (`DEMO`).
+  In existing chats, a button above the chat switches them to your model.
+- New **open chat** room with Agent-X, Agent-Y and Agent-Z, who also talk with each other and may bring something up themselves.
+- Add .md and .txt files with the new ＋ button, or drop them on the window.
+- The chat says when an agent read your message and chose not to reply.
+- The window also widens when something in the bars gets longer.
+
+The full list is in the changelog. Update the same way as described for beta.2 below. The database is upgraded on first start,
+after a backup. To go back, restore the copy you made; don't open upgraded chats with an older version.
+
+# 0.1.0-beta.4.1
 
 **Update recommended:** beta.4 had several ways for private messages or pictures to reach the wrong people.
 

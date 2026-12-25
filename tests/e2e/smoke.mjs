@@ -23,9 +23,12 @@ const results = [];
 const record = (id, ok, note = "") => { results.push({ id, ok, note }); console.log(`${ok ? "PASS" : "FAIL"} ${id}${note ? " — " + note : ""}`); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Its own browser profile, so the test also runs while someone is using RoomLab and never touches theirs.
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), "roomlab-webview-"));
+
 function launch() {
   const child = spawn(exe, [], {
-    env: { ...process.env, ...(portable ? {} : { ROOMLAB_DATA_DIR: dataDir }), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` },
+    env: { ...process.env, ...(portable ? {} : { ROOMLAB_DATA_DIR: dataDir }), WEBVIEW2_USER_DATA_FOLDER: profile, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` },
     stdio: "ignore",
     detached: false,
   });
@@ -111,6 +114,43 @@ async function main() {
     record("P1 DM answered privately (GUI)", true);
   } catch (e) { record("P1 DM answered privately (GUI)", false, String(e)); }
   await page.getByRole("combobox", { name: "Visibility" }).selectOption("");
+
+  // What DEMO means, and why one agent stays silent, are said in the chat itself.
+  try {
+    await page.getByRole("combobox", { name: "Visibility" }).selectOption("");
+    await box.fill("What do you all make of the new plan for the garden?");
+    await box.press("Enter");
+    await page.locator(".quiet", { hasText: "Sable read your message and chose not to reply" }).waitFor({ timeout: 20000 });
+    await page.locator(".banner.demo", { hasText: "Lumen, Moth and Sable play fixed lines" }).waitFor({ timeout: 5000 });
+    await shot(page, "02d_demo_explained");
+    await page.getByRole("button", { name: "Connect a model" }).click();
+    await page.getByRole("dialog", { name: "Settings" }).waitFor({ timeout: 5000 });
+    await page.getByRole("button", { name: "Close dialog" }).click();
+    record("DEMO and silence are explained in the chat", true);
+  } catch (e) { record("DEMO and silence are explained in the chat", false, String(e)); }
+
+  // Agent-X, Agent-Y and Agent-Z, with a text file dropped onto the window like from Explorer.
+  try {
+    await page.locator(".nav-item", { hasText: "open-chat" }).click();
+    await page.locator(".room-head .title", { hasText: "open-chat" }).waitFor();
+    const file = path.join(dataDir, "drop me.md");
+    fs.writeFileSync(file, "# Shopping\n\n- heron feathers\n");
+    const cdp = await page.context().newCDPSession(page);
+    const data = { items: [], files: [file], dragOperationsMask: 1 };
+    for (const type of ["dragEnter", "dragOver"]) await cdp.send("Input.dispatchDragEvent", { type, x: 500, y: 300, data });
+    const hint = await page.locator(".drop-hint").innerText({ timeout: 3000 });
+    await cdp.send("Input.dispatchDragEvent", { type: "drop", x: 500, y: 300, data });
+    await page.locator(".composer .badge", { hasText: "drop me.md" }).waitFor({ timeout: 10000 });
+    await page.locator(".composer input[type=file]").setInputFiles({ name: "second.txt", mimeType: "text/plain", buffer: Buffer.from("two") });
+    await page.locator(".composer .badge", { hasText: "second.txt" }).waitFor({ timeout: 10000 });
+    await box.fill("What do you make of this list?");
+    await box.press("Enter");
+    for (const n of ["Agent-X", "Agent-Y", "Agent-Z"]) await page.locator("article.msg").filter({ hasText: `I'm ${n}` }).filter({ hasText: "can't read your file" }).first().waitFor({ timeout: 20000 });
+    await page.getByRole("button", { name: /drop me\.md/ }).click();
+    const text = await page.locator(".file-text").first().innerText();
+    await shot(page, "02e_open_chat_file");
+    record("Open chat with Agent-X/Y/Z; files by dropping and by the + button", hint.includes("open-chat") && text.includes("heron feathers") && (await page.locator(".file").count()) === 2, hint);
+  } catch (e) { record("Open chat with Agent-X/Y/Z; files by dropping and by the + button", false, String(e)); }
 
   // T03 create the other three room types from the UI.
   for (const [kind, name] of [["GUILD", "guild"], ["STORY", "keep"], ["CRUCIBLE", "crucible"]]) {

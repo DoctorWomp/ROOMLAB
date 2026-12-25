@@ -18,7 +18,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const results = [];
 const record = (id, ok, note = "") => { results.push({ id, ok, note }); console.log(`${ok ? "PASS" : "FAIL"} ${id}${note ? " — " + note : ""}`); };
 
-const child = spawn(exe, [], { env: { ...process.env, ROOMLAB_DATA_DIR: dataDir, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` }, stdio: "ignore" });
+const child = spawn(exe, [], { env: { ...process.env, ROOMLAB_DATA_DIR: dataDir, WEBVIEW2_USER_DATA_FOLDER: path.join(dataDir, "webview"), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` }, stdio: "ignore" });
 try {
   for (let i = 0; i < 120; i++) { try { if ((await fetch(`http://127.0.0.1:${port}/json/version`)).ok) break; } catch {} await sleep(250); }
   const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
@@ -99,6 +99,10 @@ try {
   await sleep(500);
   await page.screenshot({ path: path.join(shots, "14_real_model_sees_picture.png") });
   record("T51 real model describes the attached picture", seen.includes("triang") && seen.includes("green") && seen.includes("4817"), seen.replace(/\s+/g, " ").slice(0, 220));
+
+  // The default agents use the model too, without any setup.
+  const badges = await page.locator(".nav-item.member .badge").allTextContents();
+  record("Default agents use the connected model", badges.filter((b) => b.includes("model")).length >= 4 && !badges.some((b) => b.includes("DEMO")), badges.join(" | "));
 
   // Thinking switch: the next reply is labelled with how it was made, and how long it took.
   const replies = page.locator("article.msg:not(.draft)").filter({ hasText: model });

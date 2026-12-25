@@ -56,17 +56,17 @@ fn check_recipients(conn: &Connection, run_id: &str, room_id: &str, author: &str
     Ok(())
 }
 
-/// A picture belongs to the room it was uploaded in and to one message. Showing it to more people
+/// A picture or file belongs to the room it was uploaded in and to one message. Showing it to more people
 /// takes a deliberate share or a new upload.
 fn check_attachments(conn: &Connection, run_id: &str, spec: &PostSpec) -> Result<()> {
     for id in &spec.attachments {
         let room: Option<String> = conn.query_row("SELECT room_id FROM attachments WHERE run_id=?1 AND id=?2", params![run_id, id], |r| r.get(0)).optional()?;
         if room.as_deref() != Some(&spec.room_id) {
-            return reject(ReasonCode::TargetUnknown, "that picture wasn't added in this room; attach it again");
+            return reject(ReasonCode::TargetUnknown, "that attachment wasn't added in this room; attach it again");
         }
         let used: i64 = conn.query_row("SELECT COUNT(*) FROM messages m, json_each(m.attachments_json) a WHERE m.run_id=?1 AND a.value=?2", params![run_id, id], |r| r.get(0))?;
         if used > 0 && !spec.sharing {
-            return reject(ReasonCode::AclDenied, "that picture was already sent with another message; attach it again");
+            return reject(ReasonCode::AclDenied, "that attachment was already sent with another message; attach it again");
         }
     }
     Ok(())
@@ -175,7 +175,11 @@ pub fn post(conn: &Connection, run_id: &str, spec: PostSpec) -> Result<Posted> {
     }
 
     let message_id = new_id("msg");
-    let modality = match (text.trim().is_empty(), spec.attachments.is_empty()) {
+    let mut pictures = 0;
+    for id in &spec.attachments {
+        pictures += crate::attachments::text_name(conn, run_id, id)?.is_none() as usize;
+    }
+    let modality = match (text.trim().is_empty(), pictures == 0) {
         (_, true) => Modality::Text,
         (true, false) => Modality::Image,
         (false, false) => Modality::Mixed,
@@ -287,6 +291,29 @@ pub fn parse_mentions(conn: &Connection, run_id: &str, room_id: &str, text: &str
         }
     }
     Ok(out)
+}
+
+/// Names of agents that had their turn after the human's latest message to the room and said nothing.
+/// Silence is allowed, but without this it looks like something is broken.
+pub fn chose_silence(conn: &Connection, run_id: &str, room_id: &str) -> Result<Vec<String>> {
+    let last: Option<(String, i64)> = conn
+        .query_row(
+            "SELECT message_id, seq FROM messages WHERE run_id=?1 AND room_id=?2 AND author_kind='HUMAN' AND visibility='ROOM_MEMBERS' ORDER BY seq DESC LIMIT 1",
+            params![run_id, room_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((id, seq)) = last else { return Ok(vec![]) };
+    let mut st = conn.prepare(
+        "SELECT DISTINCT a.display_name FROM jobs j JOIN agents a ON a.run_id=j.run_id AND a.id=j.agent_id
+         WHERE j.run_id=?1 AND j.room_id=?2 AND j.status='DONE' AND j.private_with IS NULL
+           AND (j.trigger_message_id=?3 OR EXISTS (SELECT 1 FROM json_each(j.merged_json) x WHERE x.value=?3))
+           AND NOT EXISTS (SELECT 1 FROM jobs k WHERE k.run_id=j.run_id AND k.room_id=j.room_id AND k.agent_id=j.agent_id AND k.status IN ('QUEUED','RUNNING'))
+           AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.run_id=j.run_id AND m.room_id=j.room_id AND m.author_id=j.agent_id AND m.seq>?4)
+         ORDER BY a.display_name",
+    )?;
+    let names = st.query_map(params![run_id, room_id, id, seq], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(names)
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

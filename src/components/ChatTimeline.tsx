@@ -1,17 +1,25 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, errText } from "../lib/api";
-import type { DraftUpdate, MessageView, RoomInfo } from "../lib/schemas";
+import type { DraftUpdate, MessageView, RoomInfo, ShownAttachment } from "../lib/schemas";
 import { madeLabel, RichText } from "../lib/text";
 import { confirmAction, KindTag, useRun } from "./ui";
 
 function Attachment({ runId, id }: { runId: string; id: string }) {
-  const [src, setSrc] = useState<string | null>(null);
+  const [a, setA] = useState<ShownAttachment | null>(null);
+  const [open, setOpen] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
-    api.getAttachment(runId, id).then(setSrc).catch((e) => setErr(errText(e)));
+    api.getAttachment(runId, id).then(setA).catch((e) => setErr(errText(e)));
   }, [runId, id]);
-  if (err) return <div className="small faint">[image unavailable to this view]</div>;
-  return src ? <img className="att" src={src} alt="Attached picture" /> : <div className="small faint">loading image…</div>;
+  if (err) return <div className="small faint">[attachment unavailable to this view]</div>;
+  if (!a) return <div className="small faint">loading attachment…</div>;
+  if (a.text == null) return <img className="att" src={a.url ?? ""} alt="Attached picture" />;
+  return (
+    <div className="file">
+      <button className="btn sm" aria-expanded={open} onClick={() => setOpen(!open)}>📄 {a.name} <span className="faint">{a.text.length.toLocaleString()} characters · {open ? "hide" : "show"}</span></button>
+      {open && <pre className="file-text">{a.text}</pre>}
+    </div>
+  );
 }
 
 const confClass = (c?: string | null) => (c === "HELD_OPEN" ? "amber" : c === "COMMIT" ? "green" : "cyan");
@@ -19,6 +27,7 @@ const confClass = (c?: string | null) => (c === "HELD_OPEN" ? "amber" : c === "C
 export default function ChatTimeline({ runId, room, tick, drafts, onInspect }: { runId: string; room: RoomInfo; tick: number; drafts: DraftUpdate[]; onInspect: (id: string) => void }) {
   const [msgs, setMsgs] = useState<MessageView[]>([]);
   const [err, setErr] = useState<string | null>(null);
+  const [quiet, setQuiet] = useState<string[]>([]);
   const run = useRun();
   const [filter, setFilter] = useState("");
   const [kind, setKind] = useState("ALL");
@@ -28,6 +37,7 @@ export default function ChatTimeline({ runId, room, tick, drafts, onInspect }: {
   useEffect(() => {
     let alive = true;
     api.listMessages(runId, room.id).then((m) => alive && (setMsgs(m), setErr(null))).catch((e) => alive && setErr(errText(e)));
+    api.choseSilence(runId, room.id).then((q) => alive && setQuiet(q)).catch(() => alive && setQuiet([]));
     return () => { alive = false; };
   }, [runId, room.id, tick]);
 
@@ -92,6 +102,9 @@ export default function ChatTimeline({ runId, room, tick, drafts, onInspect }: {
             </article>
           );
         })}
+        {quiet.length > 0 && !filter && kind === "ALL" && (
+          <div className="quiet" title="Agents are allowed to stay silent. Mention one with @ to get an answer.">{quiet.join(" and ")} read your message and chose not to reply.</div>
+        )}
         {drafts.map((d) => (
           <article key={d.job_id} className="msg draft" aria-label={`${d.agent_name} is drafting`}>
             <div className="avatar">✍</div>

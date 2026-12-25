@@ -40,10 +40,13 @@ export interface RoomSettings {
   max_active_children: number; max_children_per_parent: number; child_max_turns: number; child_ttl_seconds: number;
   child_max_output_tokens: number; plain_text_as_speak: boolean; narrative_resolution: "MINIMAL" | "BALANCED" | "CINEMATIC";
   unavailable_policy: string; org_mode: "MANUAL" | "ASSISTED" | "SELF_ORGANIZING"; default_model_route: string;
-  soma_enabled: boolean; read_only: boolean; private_info_policy: "BLOCK" | "TRUSTED_DISCRETION";
+  soma_enabled: boolean; read_only: boolean; private_info_policy: "BLOCK" | "TRUSTED_DISCRETION"; open_chat: boolean;
 }
 
 export interface RoomInfo { id: string; kind: RoomKind; name: string; settings: RoomSettings; rule_revision: number; members: MemberInfo[] }
+
+/** An attachment as the chat shows it: `text` for a text file, `url` for a picture. */
+export interface ShownAttachment { name: string; mime: string; text?: string | null; url?: string | null }
 
 export interface AgentSummary {
   id: string; display_name: string; icon: string; kind: string; cognition: Cognition; model_route: string; status: string;

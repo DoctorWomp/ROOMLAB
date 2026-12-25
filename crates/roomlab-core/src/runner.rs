@@ -71,6 +71,17 @@ impl Engine {
         }
     }
 
+    /// How much of the text files fits next to everything else in the model's context (see
+    /// `context::FILE_CHARS`). Replies written at the same time share that context.
+    async fn file_space(&self, run_id: &str, job: &Job, target: &providers::Target) -> Result<usize> {
+        let Some(size) = openai_compat::context_size(&target.endpoint, &target.model_id).await else { return Ok(context::FILE_CHARS) };
+        let alone = self.read(|c| room::room_settings(c, run_id, &job.room_id))?.open_chat;
+        let share = if alone { 1 } else { self.settings().provider.parallel_replies.clamp(1, MAX_PARALLEL) as i64 };
+        // Room for the reply, and for the rules and recent chat.
+        let tokens = size / share - job.token_ceiling - target.reasoning_allowance - 3500;
+        Ok((tokens * 3).clamp(1500, 60_000) as usize)
+    }
+
     /// Prepare the pictures that can be sent. Unreadable ones, and ones this model already refused,
     /// are left out, and the prompt then says they aren't shown.
     async fn load_pictures(&self, run_id: &str, model: &str, ids: &[String]) -> Result<Vec<(String, String)>> {
@@ -290,7 +301,9 @@ impl Engine {
             }
         };
         let plain_ok = self.read(|c| room::room_settings(c, run_id, &job.room_id))?.plain_text_as_speak;
-        let mut wanted = self.read(|c| context::build(c, run_id, &agent.id, &job.room_id, Some(job)))?.pictures;
+        let first = self.read(|c| context::build(c, run_id, &agent.id, &job.room_id, Some(job)))?;
+        let mut wanted = first.pictures;
+        let file_chars = if first.files.is_empty() { context::FILE_CHARS } else { self.unless_cancelled(epoch, self.file_space(run_id, job, &target)).await?? };
         let mut sees = false;
         let mut tries = 0;
         // Wait for the model, then look again: the chat may have moved on meanwhile. If that changed
@@ -306,13 +319,13 @@ impl Engine {
             };
             // In one read, so no permission can change between choosing the pictures and writing the text.
             let prompt = self.read(|c| {
-                let p = context::build(c, run_id, &agent.id, &job.room_id, Some(job))?;
+                let p = context::build_turn(c, run_id, &agent.id, &job.room_id, job, None, file_chars)?;
                 ready.retain(|(id, _)| p.pictures.contains(id));
                 if !sees || p.pictures.is_empty() {
                     return Ok(p);
                 }
                 let ids: Vec<String> = ready.iter().map(|(id, _)| id.clone()).collect();
-                context::build_seeing(c, run_id, &agent.id, &job.room_id, Some(job), &ids)
+                context::build_turn(c, run_id, &agent.id, &job.room_id, job, Some(&ids), file_chars)
             })?;
             if prompt.pictures != wanted && (sees || wanted.is_empty()) && tries < 4 {
                 wanted = prompt.pictures;
@@ -369,7 +382,7 @@ impl Engine {
                 Err(e) if !gen.pictures.is_empty() && openai_compat::is_refusal(&e) => {
                     refused = Some(e.to_string());
                     gen.pictures.clear();
-                    prompt = self.read(|c| context::build(c, run_id, &agent.id, &job.room_id, Some(job)))?;
+                    prompt = self.read(|c| context::build_turn(c, run_id, &agent.id, &job.room_id, job, None, file_chars))?;
                     gen.messages = prompt.messages.clone();
                 }
                 other => break other,
@@ -491,13 +504,15 @@ impl Engine {
             }
         }) };
         let mut said_nothing = silent(&parsed);
+        let used_tool = matches!(&parsed, ParseOutcome::Action(a) if a.action == ActionKind::Tool);
         let (mut result, mut parse_status) = execute(parsed, &res.text)?;
-        // A well-formed action can still be unusable, e.g. a sum the calculator can't read. Say why and
-        // let the agent try once more, or the question would go unanswered.
-        let unusable = result.as_ref().filter(|r| !r.accepted && r.reason_code == ReasonCode::InvalidSchema).map(|r| r.detail.clone().unwrap_or_default());
+        // A well-formed action can still be unusable, e.g. a sum the calculator can't read, or looking up
+        // a file that is already in the prompt. Say why and let the agent try once more, or the question
+        // would go unanswered.
+        let unusable = result.as_ref().filter(|r| !r.accepted && (r.reason_code == ReasonCode::InvalidSchema || r.reason_code == ReasonCode::TargetUnknown && (owes_answer || used_tool))).map(|r| r.detail.clone().unwrap_or_default());
         if let Some(why) = unusable.filter(|_| !repaired) {
             repaired = true;
-            if let Some(p) = self.ask_again(epoch, &target, &gen, job, &mut res, &format!("could not be carried out ({why}). Don't try the same action again: work it out yourself and answer in words with SPEAK"), plain_ok).await? {
+            if let Some(p) = self.ask_again(epoch, &target, &gen, job, &mut res, &format!("could not be carried out ({why}). Don't try the same action again: use what you were given above, work it out yourself and answer in words with SPEAK"), plain_ok).await? {
                 said_nothing = silent(&p);
                 (result, parse_status) = execute(p, &res.text)?;
             }

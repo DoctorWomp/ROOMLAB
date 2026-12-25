@@ -347,8 +347,7 @@ fn set_active_run(app: AppHandle, state: State<'_, AppState>, run_id: String) ->
 fn new_sandbox_run(app: AppHandle, state: State<'_, AppState>, name: String) -> R<String> {
     short(&name, 60, "name")?;
     let e = eng(&state);
-    let run = e.new_run(if name.trim().is_empty() { "Sandbox" } else { name.trim() }, None, SessionType::Sandbox, 4201).map_err(e2s)?;
-    e.create_room_from_template(&run, RoomKind::Commons, "commons").map_err(e2s)?;
+    let run = e.new_sandbox(if name.trim().is_empty() { "Sandbox" } else { name.trim() }).map_err(e2s)?;
     e.update_settings(|s| s.active_run_id = Some(run.clone())).map_err(e2s)?;
     changed(&app, &state, &run, "new_run");
     Ok(run)
@@ -449,6 +448,38 @@ fn create_room(app: AppHandle, state: State<'_, AppState>, run_id: String, kind:
 }
 
 #[tauri::command(rename_all = "snake_case")]
+fn create_open_chat(app: AppHandle, state: State<'_, AppState>, run_id: String, name: String) -> R<String> {
+    ident(&run_id)?;
+    short(&name, 80, "room name")?;
+    let id = eng(&state).create_open_chat(&run_id, &name).map_err(e2s)?;
+    changed(&app, &state, &run_id, "room");
+    Ok(id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn set_room_model(app: AppHandle, state: State<'_, AppState>, run_id: String, room_id: String, on: bool) -> R<Vec<String>> {
+    ident(&run_id)?;
+    ident(&room_id)?;
+    let e = eng(&state);
+    e.require_operator().map_err(e2s)?;
+    let names = e.set_room_model(&run_id, &room_id, on).map_err(e2s)?;
+    changed(&app, &state, &run_id, "agent");
+    Ok(names)
+}
+
+/// Who read your last message and chose not to answer. Only the operator may know that.
+#[tauri::command(rename_all = "snake_case")]
+fn chose_silence(state: State<'_, AppState>, run_id: String, room_id: String) -> R<Vec<String>> {
+    ident(&run_id)?;
+    ident(&room_id)?;
+    let e = eng(&state);
+    if e.view_role() != ViewRole::Operator {
+        return Ok(vec![]);
+    }
+    e.read(|c| roomlab_core::comms::chose_silence(c, &run_id, &room_id)).map_err(e2s)
+}
+
+#[tauri::command(rename_all = "snake_case")]
 fn update_room_settings(app: AppHandle, state: State<'_, AppState>, run_id: String, room_id: String, settings: RoomSettings) -> R<()> {
     ident(&run_id)?;
     ident(&room_id)?;
@@ -496,24 +527,24 @@ fn post_message(app: AppHandle, state: State<'_, AppState>, run_id: String, room
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn attach_image(state: State<'_, AppState>, run_id: String, room_id: String, file_name: String, base64_data: String) -> R<attachments::AttachmentInfo> {
+fn attach_file(state: State<'_, AppState>, run_id: String, room_id: String, file_name: String, base64_data: String) -> R<attachments::AttachmentInfo> {
     ident(&run_id)?;
     ident(&room_id)?;
     if base64_data.len() > attachments::MAX_BYTES * 4 / 3 + 16 {
-        return Err("image too large (max 8 MB)".into());
+        return Err("file too large (max 8 MB)".into());
     }
-    let bytes = base64::engine::general_purpose::STANDARD.decode(base64_data.as_bytes()).map_err(|_| "invalid image data".to_string())?;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(base64_data.as_bytes()).map_err(|_| "invalid file data".to_string())?;
     let e = eng(&state);
     e.tx(|c| attachments::store(c, &e.paths.attachments, &run_id, &room_id, HUMAN_ID, &file_name, &bytes)).map_err(e2s)
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn get_attachment(state: State<'_, AppState>, run_id: String, attachment_id: String) -> R<String> {
+fn get_attachment(state: State<'_, AppState>, run_id: String, attachment_id: String) -> R<attachments::Shown> {
     ident(&run_id)?;
     ident(&attachment_id)?;
     let e = eng(&state);
     let v = viewer(&e);
-    e.read(|c| attachments::data_url(c, &e.paths.attachments, &run_id, &attachment_id, v)).map_err(e2s)
+    e.read(|c| attachments::show(c, &e.paths.attachments, &run_id, &attachment_id, v)).map_err(e2s)
 }
 
 // ───────────────────────────── Agents ─────────────────────────────
@@ -622,7 +653,7 @@ fn set_membership(app: AppHandle, state: State<'_, AppState>, run_id: String, ro
 
 #[tauri::command(rename_all = "snake_case")]
 fn agent_templates() -> R<Vec<Value>> {
-    Ok(["lumen", "moth", "sable", "wren", "aegis", "quill", "arin", "vex", "mira"]
+    Ok(["agent_x", "agent_y", "agent_z", "lumen", "moth", "sable", "wren", "aegis", "quill", "arin", "vex", "mira"]
         .iter()
         .filter_map(|id| scenarios::seed(id).map(|s| json!({"id": s.id, "name": s.name, "icon": s.icon, "role": s.role, "persona": s.persona, "directive": s.directive})))
         .collect())
@@ -1017,7 +1048,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Syn
         bootstrap, complete_first_run, save_settings, set_view_role,
         provider_test, provider_set, set_thinking, fit_window, cancel_inflight, managed_start, managed_stop, managed_status,
         list_runs, set_active_run, new_sandbox_run, list_scenarios, start_scenario, fork_run, manifest, runtime_status, run_control,
-        list_rooms, create_room, update_room_settings, list_messages, post_message, attach_image, get_attachment,
+        list_rooms, create_room, create_open_chat, set_room_model, update_room_settings, list_messages, chose_silence, post_message, attach_file, get_attachment,
         list_agents, agent_inspector, create_agent, update_agent, delete_agent, set_agent_status, wake_agent, lookup_archive, set_membership, agent_templates,
         list_spawns, decide_spawn, stop_child, operator_spawn, org_graph, org_edit, human_action,
         story_view, story_tick,

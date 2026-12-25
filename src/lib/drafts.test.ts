@@ -29,7 +29,7 @@ describe("message box drafts", () => {
     expect(blocked(getDraft(k), ["ada"])).toBeNull();
   });
   it("waits for pictures and needs something to send", () => {
-    expect(blocked({ ...EMPTY, text: "hi", uploading: 1 }, [])).toContain("picture");
+    expect(blocked({ ...EMPTY, text: "hi", uploading: 1 }, [])).toContain("Adding");
     expect(blocked(EMPTY, [])).toBe("Type a message");
     expect(blocked({ ...EMPTY, atts: [{ id: "x", name: "x" }] }, [])).toBeNull();
   });

@@ -22,7 +22,7 @@ Status per feature and per acceptance test: **[docs/TEST_REPORT.md](docs/TEST_RE
 1. Unzip `RoomLab_Win64_Portable.zip` anywhere you can write (e.g. Documents).
 2. Run `RoomLab.exe` → **Explore Demo**. No installs needed on Windows 11 (WebView2 is preinstalled).
 3. Optional: start LM Studio's server (Developer tab → Start Server), then Settings → Inference →
-   Test /models → pick a model. For thinking models (Gemma 4, Qwen3) set **Reasoning allowance** to 800–1500.
+   Test /models → pick a model → Save, then let the agents use it with the button above the chat. For thinking models (Gemma 4, Qwen3) set **Reasoning allowance** to 800–1500.
 
 See [docs/USER_GUIDE.md](docs/USER_GUIDE.md).
 

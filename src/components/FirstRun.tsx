@@ -72,7 +72,7 @@ export default function FirstRun({ boot, onDone }: { boot: Boot; onDone: () => v
 
         <div className="choice" role="radiogroup" aria-label="How do you want to start?">
           {([
-            ["DEMO", "▶ Explore Demo", "Always works. Three scripted agents in a Commons room. No model needed."],
+            ["DEMO", "▶ Explore Demo", "Always works, no model needed. The agents play fixed lines: they can’t think, see pictures or read files."],
             ["LOCAL", "🔌 Connect local inference", "Use an already-running LM Studio, Ollama or other OpenAI-compatible server on this PC."],
             ["EMBEDDED", "📦 Use embedded model", "Run your own llama-server + GGUF model file. (Not bundled in this release.)"],
           ] as const).map(([k, t, d]) => (
@@ -101,7 +101,7 @@ export default function FirstRun({ boot, onDone }: { boot: Boot; onDone: () => v
                 </label>
               </div>
             )}
-            <div className="small faint">LM Studio: Developer tab → Start Server. The app never starts or installs a server for you. Demo agents still work alongside; you can switch an agent to the real model in its profile.</div>
+            <div className="small faint">LM Studio: Developer tab → Start Server. The app never starts or installs a server for you. The agents in your sandbox use this model from the start.</div>
           </div>
         )}
         {choice === "EMBEDDED" && (

@@ -30,6 +30,9 @@ pub struct RoomSettings {
     /// BLOCK (default): public turns are built without private material.
     /// TRUSTED_DISCRETION: experiment rooms only; agents may see it and are expected to be discreet.
     pub private_info_policy: PrivateInfoPolicy,
+    /// Commons only: agents also answer each other and may bring something up when it goes quiet.
+    /// Bounded, see `scheduler::OPEN_FOLLOW_UPS`.
+    pub open_chat: bool,
 }
 
 impl Default for RoomSettings {
@@ -49,6 +52,7 @@ impl Default for RoomSettings {
             soma_enabled: true,
             read_only: false,
             private_info_policy: PrivateInfoPolicy::Block,
+            open_chat: false,
         }
     }
 }

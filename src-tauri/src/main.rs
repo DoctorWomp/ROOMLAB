@@ -108,6 +108,7 @@ fn main() {
 
 /// `model_worker` is None for the scripted worker.
 async fn work(handle: tauri::AppHandle, engine: Arc<Engine>, wake: Arc<tokio::sync::Notify>, model_worker: Option<u32>) {
+    let mut last_look = std::time::Instant::now();
     loop {
         let Some(run) = engine.settings().active_run_id.clone() else {
             let _ = tokio::time::timeout(Duration::from_millis(500), wake.notified()).await;
@@ -137,6 +138,14 @@ async fn work(handle: tauri::AppHandle, engine: Arc<Engine>, wake: Arc<tokio::sy
                 }
             }
             Ok(None) => {
+                if model_worker.is_none() && last_look.elapsed() > Duration::from_secs(5) {
+                    last_look = std::time::Instant::now();
+                    match engine.offer_opener(&run, roomlab_core::ids::now_ms()) {
+                        Ok(true) => wake.notify_waiters(),
+                        Ok(false) => {}
+                        Err(e) => roomlab_core::redact::log_line(&engine.paths.logs, &engine.secret_values(), &format!("opener: {e}")),
+                    }
+                }
                 let _ = tokio::time::timeout(Duration::from_millis(400), wake.notified()).await;
             }
             Err(e) => {

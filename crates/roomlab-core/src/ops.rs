@@ -46,8 +46,24 @@ pub struct AgentInspector {
     pub children: Vec<Value>,
 }
 
+/// Returns whether anything changed. The script stays in the profile, so this can be undone.
+fn switch_agent(c: &rusqlite::Connection, run_id: &str, id: &str, on: bool) -> Result<bool> {
+    let a = auth::require_agent(c, run_id, id)?;
+    if a.kind != AgentKind::Agent || a.parent_agent_id.is_some() || a.status == AgentStatus::Archived || a.demo_policy.is_none() || a.cognition.uses_model() == on {
+        return Ok(false);
+    }
+    let mut p = agent::get_profile(c, run_id, id)?;
+    (p.cognition, p.model_route) = if on { (Cognition::L2Agentic, "local/default".into()) } else { (Cognition::L0Scripted, "demo".into()) };
+    agent::update_agent(c, run_id, &p)?;
+    Ok(true)
+}
+
 impl Engine {
     pub fn new_run(&self, name: &str, scenario: Option<&str>, session: SessionType, seed: i64) -> Result<String> {
+        self.run_with(name, scenario, session, seed, RunBudgets::default())
+    }
+
+    fn run_with(&self, name: &str, scenario: Option<&str>, session: SessionType, seed: i64, budgets: RunBudgets) -> Result<String> {
         let provider = self.settings().provider;
         let policy = match self.settings().spawn_mode.as_str() {
             "OFF" => SpawnPolicy::Disabled,
@@ -61,7 +77,7 @@ impl Engine {
                 session_type: session,
                 mode: RunMode::Live,
                 seed,
-                budgets: RunBudgets::default(),
+                budgets,
                 spawn_policy: policy,
                 conditions: vec![],
                 parent_run_id: None,
@@ -82,19 +98,72 @@ impl Engine {
         rs
     }
 
-    /// First-run: create a Sandbox run with a Commons room and three scripted agents.
+    /// A run for chatting: the Commons room, and an open chat with Agent-X, Agent-Y and Agent-Z.
+    pub fn new_sandbox(&self, name: &str) -> Result<String> {
+        let run = self.run_with(name, None, SessionType::Sandbox, 4201, experiments::SANDBOX_BUDGETS)?;
+        self.create_room_from_template(&run, RoomKind::Commons, "commons")?;
+        self.create_open_chat(&run, "open-chat")?;
+        Ok(run)
+    }
+
+    pub fn create_open_chat(&self, run_id: &str, name: &str) -> Result<String> {
+        let rs = self.default_room_settings();
+        self.with_model(run_id, |c| scenarios::open_chat_room(c, run_id, name, rs))
+    }
+
+    /// Agents that `make` creates use the connected model from the start, if there is one. Agents that
+    /// already existed stay as they are.
+    fn with_model(&self, run_id: &str, make: impl FnOnce(&rusqlite::Connection) -> Result<String>) -> Result<String> {
+        let connected = self.settings().provider.provider_kind != ProviderKind::Demo;
+        self.tx(|c| {
+            let before: Vec<String> = agent::list_agents(c, run_id)?.into_iter().map(|a| a.id).collect();
+            let room = make(c)?;
+            if connected {
+                for m in room::members(c, run_id, &room)?.iter().filter(|m| !before.contains(&m.agent_id)) {
+                    switch_agent(c, run_id, &m.agent_id, true)?;
+                }
+            }
+            Ok(room)
+        })
+    }
+
+    /// Let the scripted agents in a room use the connected model, or put them back on their script.
+    /// Agents created without a script are left alone. Returns the names of those that changed.
+    pub fn set_room_model(&self, run_id: &str, room_id: &str, on: bool) -> Result<Vec<String>> {
+        let p = self.settings().provider;
+        if on && (p.provider_kind == ProviderKind::Demo || (p.provider_kind != ProviderKind::ManagedLocal && p.model_id.is_none())) {
+            return Err(CoreError::Invalid("no model is connected yet. Choose one in Settings → Inference".into()));
+        }
+        self.tx(|c| {
+            let mut changed = vec![];
+            for m in room::members(c, run_id, room_id)? {
+                if switch_agent(c, run_id, &m.agent_id, on)? {
+                    changed.push(m.display_name);
+                }
+            }
+            if !changed.is_empty() && experiments::session_type(c, run_id)? == SessionType::ControlledTrial {
+                experiments::record_intervention(c, run_id, HUMAN_ID, &format!("agents in {room_id} switched {}", if on { "to the model" } else { "to scripts" }), &json!(null), &json!({"agents": changed}), false)?;
+            }
+            Ok(changed)
+        })
+    }
+
+    /// Called while idle: may let an agent bring something up in an open chat.
+    pub fn offer_opener(&self, run_id: &str, now_ms: i64) -> Result<bool> {
+        if self.settings().provider.provider_kind == ProviderKind::Demo {
+            return Ok(false);
+        }
+        Ok(self.tx(|c| scheduler::offer_opener(c, run_id, now_ms))?.is_some())
+    }
+
+    /// First-run: create a sandbox.
     pub fn first_run(&self, mode: &str) -> Result<String> {
         if !matches!(mode, "DEMO" | "LOCAL_CONNECTED") {
             return Err(CoreError::Invalid("mode must be DEMO or LOCAL_CONNECTED".into()));
         }
         let run = match self.settings().active_run_id {
             Some(r) if self.read(|c| Ok(experiments::manifest(c, &r).is_ok()))? => r,
-            _ => {
-                let r = self.new_run("Sandbox", None, SessionType::Sandbox, 4201)?;
-                let rs = self.default_room_settings();
-                self.tx(|c| scenarios::apply_template(c, &r, RoomKind::Commons, "commons", Some(rs)))?;
-                r
-            }
+            _ => self.new_sandbox("Sandbox")?,
         };
         self.update_settings(|s| {
             s.first_run_complete = true;
@@ -106,7 +175,9 @@ impl Engine {
 
     pub fn create_room_from_template(&self, run_id: &str, kind: RoomKind, name: &str) -> Result<String> {
         let rs = self.default_room_settings();
-        self.tx(|c| scenarios::apply_template(c, run_id, kind, name, Some(rs)))
+        let make = |c: &rusqlite::Connection| scenarios::apply_template(c, run_id, kind, name, Some(rs));
+        // The Story and Crucible templates are walk-throughs written for their scripted agents.
+        if matches!(kind, RoomKind::Commons | RoomKind::Guild) { self.with_model(run_id, make) } else { self.tx(make) }
     }
 
     /// Human message into a room. Delivery and scheduling happen in the same transaction.
@@ -115,7 +186,7 @@ impl Engine {
         if kind == RoomKind::Story && matches!(visibility, AudienceScope::RoomMembers | AudienceScope::Direct) {
             // In Story, the human speaks in-world: only those present hear it; direct = whisper to someone present.
             if !attachments.is_empty() {
-                return Err(CoreError::Invalid("pictures can't be sent in Story rooms yet".into()));
+                return Err(CoreError::Invalid("pictures and files can't be sent in Story rooms yet".into()));
             }
             let whisper = visibility == AudienceScope::Direct;
             let mut req = actions::new_request(run_id, HUMAN_ID, 0, if whisper { ActionKind::Whisper } else { ActionKind::Speak });

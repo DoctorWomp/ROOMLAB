@@ -1,7 +1,7 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import type { RoomInfo, Thinking } from "../lib/schemas";
-import { afterSending, blocked, draftKey, updateDraft, useDraft } from "../lib/drafts";
+import { afterSending, blocked, draftKey, getDraft, updateDraft, useDraft } from "../lib/drafts";
 import { mentionQuery } from "../lib/text";
 import { useRun } from "./ui";
 
@@ -11,6 +11,10 @@ const toB64 = (buf: ArrayBuffer) => {
   for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
   return btoa(s);
 };
+
+/** Per message, as the backend enforces too. */
+const MAX_FILES = 4;
+const ACCEPT = ".md,.markdown,.txt,image/png,image/jpeg,image/webp,image/gif";
 
 export default function MessageComposer({ runId, room, disabledReason, thinking, onThinking }: { runId: string; room: RoomInfo; disabledReason: string | null; thinking: Thinking | null; onThinking: () => void }) {
   const run = useRun();
@@ -46,16 +50,53 @@ export default function MessageComposer({ runId, room, disabledReason, thinking,
     setTimeout(() => taRef.current?.setSelectionRange(before.length, before.length), 0);
   };
 
-  const onFile = async (f: File | undefined) => {
-    if (!f) return;
-    if (f.size > 8 * 1024 * 1024) return run(() => Promise.reject("Image too large (max 8 MB)"));
-    updateDraft(key, (d) => ({ uploading: d.uploading + 1 }));
-    const r = await run(async () => api.attachImage(runId, room.id, f.name, toB64(await f.arrayBuffer())));
-    updateDraft(key, (d) => ({ uploading: d.uploading - 1, atts: r ? [...d.atts, { id: r.id, name: `${f.name} (${r.width}×${r.height})` }] : d.atts }));
+  const noFiles = disabledReason ?? (room.kind === "STORY" ? "Pictures and files aren't supported in Story rooms yet" : null);
+  const fail = (why: string) => run(() => Promise.reject(why));
+
+  const addFiles = async (files: File[]) => {
+    if (!files.length) return;
+    if (noFiles) return fail(noFiles);
+    const now = getDraft(key);
+    if (now.atts.length + now.uploading + files.length > MAX_FILES) return fail(`A message can carry up to ${MAX_FILES} files.`);
+    updateDraft(key, (d) => ({ uploading: d.uploading + files.length }));
+    for (const f of files) {
+      const r = f.size > 8 * 1024 * 1024 ? await fail(`${f.name} is too large (max 8 MB)`) : await run(async () => api.attachFile(runId, room.id, f.name, toB64(await f.arrayBuffer())));
+      const text = !!r && r.width === 0;
+      const size = r && (text ? `${Math.max(1, Math.round(r.size_bytes / 1024))} KB` : `${r.width}×${r.height}`);
+      updateDraft(key, (d) => ({ uploading: d.uploading - 1, atts: r ? [...d.atts, { id: r.id, name: `${f.name} (${size})`, text }] : d.atts }));
+    }
   };
+
+  // Files can be dropped anywhere in the window. "over" fades by itself when the pointer leaves.
+  const [over, setOver] = useState(false);
+  const drop = useRef(addFiles);
+  drop.current = addFiles;
+  useEffect(() => {
+    let t: number | undefined;
+    const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files") && !document.querySelector("[role=dialog]");
+    const onOver = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      setOver(true);
+      window.clearTimeout(t);
+      t = window.setTimeout(() => setOver(false), 250);
+    };
+    const onDrop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      setOver(false);
+      drop.current([...(e.dataTransfer?.files ?? [])]);
+    };
+    window.addEventListener("dragover", onOver);
+    window.addEventListener("drop", onDrop);
+    return () => {
+      window.clearTimeout(t);
+      window.removeEventListener("dragover", onOver);
+      window.removeEventListener("drop", onDrop);
+    };
+  }, []);
 
   return (
     <div className="composer">
+      {over && <div className="drop-hint" role="status">{noFiles ?? `Drop to add to your message in ${room.name}`}</div>}
       {suggestions.length > 0 && (
         <div className="mention-pop" role="listbox" aria-label="Mention suggestions">
           {suggestions.map((m, i) => (
@@ -67,13 +108,13 @@ export default function MessageComposer({ runId, room, disabledReason, thinking,
       )}
       {atts.length > 0 && (
         <div className="row small" style={{ marginBottom: 6 }}>
-          {atts.map((a) => <span key={a.id} className="badge outline">🖼 {a.name} <button className="btn ghost sm" onClick={() => updateDraft(key, (d) => ({ atts: d.atts.filter((x) => x.id !== a.id) }))} aria-label="Remove attachment">✕</button></span>)}
-          <span className="faint">Agents whose model can see get the picture. Others are only told that one is attached.</span>
+          {atts.map((a) => <span key={a.id} className="badge outline">{a.text ? "📄" : "🖼"} {a.name} <button className="btn ghost sm" onClick={() => updateDraft(key, (d) => ({ atts: d.atts.filter((x) => x.id !== a.id) }))} aria-label="Remove attachment">✕</button></span>)}
+          <span className="faint">Agents that use a model get these (pictures only if the model can see). Scripted DEMO agents can’t open them.</span>
         </div>
       )}
       <div className="row" style={{ alignItems: "flex-end" }}>
-        <button className="btn" onClick={() => fileRef.current?.click()} disabled={!!disabledReason || room.kind === "STORY"} aria-label="Attach image" title={room.kind === "STORY" ? "Pictures aren't supported in Story rooms yet" : "Attach image (PNG, JPEG, WebP, GIF ≤ 8 MB)"}>🖼</button>
-        <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ""; }} />
+        <button className="btn add" onClick={() => fileRef.current?.click()} disabled={!!noFiles} aria-label="Add files" title={noFiles ?? "Add text files (.md, .txt) or pictures. You can also drop them anywhere in the window."}>＋</button>
+        <input ref={fileRef} type="file" multiple accept={ACCEPT} hidden onChange={(e) => { addFiles([...(e.target.files ?? [])]); e.target.value = ""; }} />
         <textarea
           ref={taRef}
           className="grow"

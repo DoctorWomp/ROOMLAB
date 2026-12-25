@@ -52,6 +52,7 @@ Real-model GUI test (requires a running LM Studio/Ollama):
 
 ```powershell
 node tests\e2e\real_model.mjs --exe target\release\RoomLab.exe --model <model-id> --allowance 1200
+node tests\e2e\open_chat.mjs --exe target\release\RoomLab.exe --model <model-id> --repeat 12 --opener
 ```
 
 ## Real-inference tests (opt-in; never faked)

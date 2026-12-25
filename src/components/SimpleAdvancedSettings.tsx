@@ -117,7 +117,7 @@ export default function SimpleAdvancedSettings({ boot, runId, room, onClose, onS
           <div className="row" style={{ justifyContent: "flex-end" }}>
             <button className="btn primary" onClick={() => run(async () => { await api.providerSet({ ...prov, api_key: key || null }); onSaved(); }, "Inference settings saved")}>Save inference</button>
           </div>
-          <div className="small faint">Agents use the model only if their cognition is L1/L2 with route “local/default” (edit an agent to switch). If the provider is unavailable, RoomLab reports it and never substitutes another model or invents replies.</div>
+          <div className="small faint">Agents marked DEMO are scripted and don't use the model. Switch them with the button above the chat, or edit an agent. If the provider is unavailable, RoomLab reports it and never substitutes another model or invents replies.</div>
         </div>
 
         {adv && (

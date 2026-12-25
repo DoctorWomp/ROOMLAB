@@ -17,6 +17,7 @@ import RunsModal from "./components/RunsModal";
 import Diagnostics from "./components/Diagnostics";
 import About from "./components/About";
 import AgentFoundry from "./components/AgentFoundry";
+import RoomNotice from "./components/RoomNotice";
 
 type View = "room" | "observatory";
 type Dialog = null | "runs" | "settings" | "diagnostics" | "about" | { foundry: string | null };
@@ -96,24 +97,6 @@ export default function App() {
   }, [runId, notify]);
   useEffect(() => { reload(); }, [reload, tick]);
 
-  // Once per start, when the bars have their real contents: make the window wide enough for them.
-  const fitted = useRef(false);
-  const ready = !!status && !!boot?.settings.first_run_complete;
-  useEffect(() => {
-    const bars = [...document.querySelectorAll<HTMLElement>(".topbar, .statusbar")];
-    if (!ready || fitted.current || !bars.length) return;
-    fitted.current = true;
-    const need = Math.max(...bars.map((el) => {
-      const old = el.style.cssText;
-      el.style.cssText = "width: max-content; flex-wrap: nowrap";
-      const w = el.offsetWidth;
-      el.style.cssText = old;
-      return w;
-    }));
-    // A little spare room, because the counters in the status bar grow.
-    api.fitWindow((need + 40) / window.innerWidth).catch(() => {});
-  }, [ready]);
-
   const switchRun = useCallback(async (id: string) => {
     await api.setActiveRun(id);
     setRunId(id);
@@ -124,6 +107,28 @@ export default function App() {
   }, []);
 
   const room = useMemo(() => rooms.find((r) => r.id === roomId) ?? null, [rooms, roomId]);
+  // Make the window wide enough for the bars: when they first have their real contents, and again when
+  // something long in them changes, such as the model's name. Not after the user picked their own size.
+  const fitted = useRef<number | null>(null);
+  const barText = status && boot?.settings.first_run_complete ? [status.status.run_name, status.provider_kind, status.model_id, room?.name].join("|") : null;
+  useEffect(() => {
+    const bars = [...document.querySelectorAll<HTMLElement>(".topbar, .statusbar")];
+    if (!barText || !bars.length || (fitted.current !== null && Math.abs(fitted.current - window.innerWidth) > 2)) return;
+    const need = Math.max(...bars.map((el) => {
+      const old = el.style.cssText;
+      el.style.cssText = "width: max-content; flex-wrap: nowrap";
+      const w = el.offsetWidth;
+      el.style.cssText = old;
+      return w;
+    }));
+    fitted.current = window.innerWidth;
+    if (need + 40 <= window.innerWidth) return;
+    // A little spare room, because the counters in the status bar grow.
+    const note = () => { fitted.current = window.innerWidth; };
+    window.addEventListener("resize", note);
+    api.fitWindow((need + 40) / window.innerWidth).catch(() => {}).then(() => window.setTimeout(() => window.removeEventListener("resize", note), 500));
+  }, [barText]);
+
   const viewRole = status?.view_role ?? boot?.view_role ?? "OPERATOR";
   const isPlayback = status?.status.mode === "PLAYBACK";
   const reduced = boot?.settings.reduced_motion === "REDUCE";
@@ -213,9 +218,20 @@ export default function App() {
                   </div>
                 )}
                 <span style={{ flex: 1 }} />
+                {room.kind === "COMMONS" && !isPlayback && viewRole === "OPERATOR" && (
+                  <button
+                    className={`btn sm ${room.settings.open_chat ? "cyan" : ""}`}
+                    aria-pressed={room.settings.open_chat}
+                    title="On: agents also answer each other, one at a time, and may bring something up when it goes quiet. They stop after a few turns until you write again. Off: they only answer you."
+                    onClick={async () => { try { await api.updateRoomSettings(runId, room.id, { ...room.settings, open_chat: !room.settings.open_chat }); } catch (e) { notify(errText(e), true); } }}
+                  >
+                    💬 Open conversation {room.settings.open_chat ? "on" : "off"}
+                  </button>
+                )}
                 {room.settings.private_info_policy === "TRUSTED_DISCRETION" && <span className="badge red" title="Agents can see private messages while speaking publicly in this room">DMs MAY LEAK · experiment</span>}
                 {viewRole === "OPERATOR" ? <span className="badge amber" title="You see private messages and operator-only notices">OPERATOR TRUTH</span> : <span className="badge cyan">Participant: only what “You” observed</span>}
               </div>
+              {!isPlayback && <RoomNotice runId={runId} room={room} provider={provider} status={status} operator={viewRole === "OPERATOR"} onSettings={() => setDialog("settings")} />}
               <div className="split">
                 <div className="left">
                   <ChatTimeline runId={runId} room={room} tick={tick} drafts={Object.values(drafts).filter((d) => d.room_id === room.id)} onInspect={setInspect} />

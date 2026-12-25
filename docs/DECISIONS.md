@@ -121,3 +121,20 @@ and the counter is compared again inside the transaction that commits.
 in any room but Story, silence gets one more try, and a refusal in words is accepted. If it stays silent the turn is
 recorded as failed (NO_ANSWER) and the user gets a notice. A question's turn is never merged with anything but another
 question, and a turn that follows a tool still owes the answer.
+
+**ADR-023 A connected model is used.** The default agents were scripted by design, so the first start always works. But they
+stayed scripted after the user connected a model, and the only way out was a field in the agent editor. Now agents that
+the app creates in Commons and Guild rooms use the model if one is connected. Existing agents are never switched silently;
+a notice says what DEMO means and offers it. The script stays in the profile, so it can be undone. Story and Crucible
+templates and the scenario pack stay scripted, because they are walk-throughs written for those scripts.
+
+**ADR-024 Open chat is bounded by counting, not by judgment.** In a Commons room with `open_chat` on, one reply is written at
+a time, so each agent has read the one before. After an agent speaks, the agent it named gets the next turn, or else the one
+that has been silent longest. Nobody does if it named only the human. The number of replies since the human's last message is
+capped (everyone asked, plus three). When it is quiet for 90 seconds an agent may start, twice at most and only within ten
+minutes. Nothing starts in controlled trials, while paused, or without a model. Agents can always choose silence.
+
+**ADR-025 A text file belongs to its message.** It is stored in the database, so backups and forks include it, and it passes the
+same filter as its message on every turn: a file sent in private never reaches a public prompt. Its contents are marked as
+untrusted data, and it can't close its own data block. Space is shared out with the current message's files first, using the
+context size the server reports. Whatever is cut or left out is stated in the prompt, so an agent doesn't take a part for the whole. The current message's file is marked, because a model mixed up similar ones.

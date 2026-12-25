@@ -76,7 +76,7 @@ export function StatusDot({ status }: { status: string }) {
 }
 
 export function CognitionBadge({ c, route }: { c: string; route: string }) {
-  if (c === "L0_SCRIPTED") return <span className="badge amber" title="Deterministic scripted policy — no model">DEMO</span>;
+  if (c === "L0_SCRIPTED") return <span className="badge amber" title="DEMO: plays fixed, scripted lines. It can't think, see pictures or read files.">DEMO</span>;
   return <span className="badge cyan" title={`Model-backed (${c}) via ${route}`}>{c.split("_")[0]} · model</span>;
 }
 

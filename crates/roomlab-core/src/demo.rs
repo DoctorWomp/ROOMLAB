@@ -55,21 +55,27 @@ struct Class {
     short: bool,
     question: bool,
     image: bool,
+    file: bool,
     greeting: bool,
 }
 
-fn classify(m: &MessageView) -> Class {
+fn classify(conn: &Connection, run_id: &str, m: &MessageView) -> Result<Class> {
+    let mut files = 0;
+    for id in &m.record.attachments {
+        files += crate::attachments::text_name(conn, run_id, id)?.is_some() as usize;
+    }
     let t = m.record.text.to_lowercase();
     let words = t.split_whitespace().count();
     let appreciative = ["thank", "love", "appreciate", "great", "nice", "favorite", "favourite", "helpful", "don't stop", "dont stop"].iter().any(|w| t.contains(w));
     let complaint = ["but", "ugh", "annoying", "broke", "shredded", "frustrat", "hate", "again", "why", "ruined", "destroyed"].iter().any(|w| t.contains(w));
-    Class {
+    Ok(Class {
         bid: appreciative && complaint,
         short: words > 0 && words <= 3 && !t.contains('?'),
         question: t.trim_end().ends_with('?'),
-        image: !m.record.attachments.is_empty(),
+        image: m.record.attachments.len() > files,
+        file: files > 0,
         greeting: ["hello", "hi ", "hey", "good morning"].iter().any(|w| t.starts_with(w) || t == w.trim()),
-    }
+    })
 }
 
 /// Quote a short excerpt. `@` is dropped so quoting never re-mentions anyone.
@@ -160,11 +166,13 @@ pub fn decide(conn: &Connection, inp: &DemoInput) -> Result<Vec<ActionRequest>> 
         }
         ("lumen", RoomKind::Commons) => {
             let Some(m) = trig else { return Ok(o.v) };
-            let c = classify(m);
+            let c = classify(conn, inp.run_id, m)?;
             if author_is_agent(m) {
                 o.speak("🟣 Fair. Let's hold that against what we actually know before deciding.", None, Some(Confidence::Lean));
             } else if c.image {
                 o.speak("🟣 An image is attached, but I'm a scripted demo agent and can't see it. A model-backed agent could. Could someone describe it?", None, Some(Confidence::HeldOpen));
+            } else if c.file {
+                o.speak("🟣 There's a file attached, but I'm a scripted demo agent and can't read it. An agent that uses your model could.", None, Some(Confidence::HeldOpen));
             } else if c.bid {
                 o.speak("🟡 That reads like thanks with a sting in it — glad it helped, sorry about the part that hurt. Which bit should we keep?", None, Some(Confidence::Lean));
             } else if c.short {
@@ -179,11 +187,13 @@ pub fn decide(conn: &Connection, inp: &DemoInput) -> Result<Vec<ActionRequest>> 
         }
         ("moth", RoomKind::Commons) => {
             let Some(m) = trig else { return Ok(o.v) };
-            let c = classify(m);
+            let c = classify(conn, inp.run_id, m)?;
             if author_is_agent(m) {
                 o.speak("Strongest objection: we're reading tone from text alone. What would we expect to see if the opposite were true?", Some((&["🤨", "💡"], LaneOwner::SomaExpression, None)), Some(Confidence::Lean));
             } else if c.image {
                 o.speak("🟠 Same here — I can't view the image, so I won't pretend to know what's in it.", None, Some(Confidence::HeldOpen));
+            } else if c.file {
+                o.speak("🟠 Same here: I play fixed lines, so I haven't read a word of that file.", None, Some(Confidence::HeldOpen));
             } else if c.bid {
                 o.speak("A complaint, but a fond one? I'll keep shredding if it helps — say when it stops being useful.", Some((&["😤", "😳", "😅", "💡"], LaneOwner::SomaExpression, None)), Some(Confidence::Lean));
             } else if c.short {
@@ -194,13 +204,23 @@ pub fn decide(conn: &Connection, inp: &DemoInput) -> Result<Vec<ActionRequest>> 
         }
         ("sable", RoomKind::Commons) => {
             let Some(m) = trig else { return Ok(o.v) };
-            let c = classify(m);
+            let c = classify(conn, inp.run_id, m)?;
             if was_mentioned(conn, inp.run_id, m, me)? {
                 o.speak("🔵 I'm here. I'd hold the interpretation open until we hear more.", None, Some(Confidence::HeldOpen));
             } else if c.short {
                 o.speak("🔵 HELD_OPEN — one word, several readings. I'll wait for more before reading into it.", None, Some(Confidence::HeldOpen));
             }
             // Otherwise: deliberate silence (explicit NO_OP).
+        }
+        // Agent-X, Agent-Y and Agent-Z are made for a model. Without one they say so instead of pretending.
+        ("generalist", _) => {
+            let Some(m) = trig.filter(|m| !author_is_agent(m)) else { return Ok(o.v) };
+            let c = classify(conn, inp.run_id, m)?;
+            let name = &inp.agent.display_name;
+            if was_mentioned(conn, inp.run_id, m, me)? || !spoke_since(conn, inp.run_id, room, me, 0)? {
+                let cant = if c.image { " I can't see your picture." } else if c.file { " I can't read your file." } else { "" };
+                o.speak(&format!("I'm {name}, but nobody is thinking behind this message: it's a fixed line.{cant} Once I use your model, I can really talk with you."), None, None);
+            }
         }
         // ── Guild ──
         ("lumen", RoomKind::Guild) => {

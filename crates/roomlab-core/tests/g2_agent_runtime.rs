@@ -176,7 +176,8 @@ fn t27_residency_telemetry_distinguishes_identity_queue_running() {
     env.e.tx(|c| scheduler::set_paused(c, &run, true)).unwrap();
     env.e.post_human(&run, &room, "Question?", AudienceScope::RoomMembers, vec![], vec![]).unwrap();
     let s = env.e.read(|c| scheduler::runtime_status(c, &run)).unwrap();
-    assert_eq!(s.identities_active, 3);
+    // Six agents in two rooms; only the three in this room were offered a turn.
+    assert_eq!(s.identities_active, 6);
     assert_eq!(s.queued_jobs, 3);
     assert_eq!(s.running_jobs, 0);
     assert!(s.paused);

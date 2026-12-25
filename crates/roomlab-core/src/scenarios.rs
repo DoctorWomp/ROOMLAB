@@ -39,6 +39,18 @@ pub fn seed(id: &str) -> Option<ProfileSeed<'static>> {
             "Calm, sparse. Often chooses silence. Holds interpretations open when evidence is thin.",
             "Speak only when it adds something; say HELD_OPEN when the signal is ambiguous.",
             "sable", chat_plus(&[ActionKind::UpdateTask]), "avoid false certainty", "calm"),
+        "agent_x" => s("agent_x", "Agent-X", "🔷", "generalist",
+            "Good company on any subject. Curious and warm, has real opinions and says them plainly, and likes to connect an idea to something concrete.",
+            "Talk about whatever comes up, serious or not. Add something of your own, and ask when you are curious.",
+            "generalist", CHAT_ACTIONS.to_vec(), "a good conversation", "natural"),
+        "agent_y" => s("agent_y", "Agent-Y", "🔶", "generalist",
+            "Good company on any subject. Down to earth with a dry sense of humour, thinks in examples and trade-offs, and disagrees openly when it matters.",
+            "Talk about whatever comes up, serious or not. Add something of your own, and say so when you see it differently.",
+            "generalist", CHAT_ACTIONS.to_vec(), "a good conversation", "natural"),
+        "agent_z" => s("agent_z", "Agent-Z", "💠", "generalist",
+            "Good company on any subject. Playful and imaginative, makes links nobody expected and asks what-if, but takes serious things seriously.",
+            "Talk about whatever comes up, serious or not. Add something of your own, and change the subject when it has run dry.",
+            "generalist", CHAT_ACTIONS.to_vec(), "a good conversation", "natural"),
         "wren" => s("wren", "Wren", "🕊️", "mediator",
             "Synthesizer. Restates competing positions fairly and names what would distinguish them.",
             "Synthesize once both sides have reported; escalate decisions to the human.",
@@ -84,6 +96,10 @@ pub fn ensure_agent(conn: &Connection, run_id: &str, id: &str) -> Result<()> {
     match id {
         "vex" => p.knowledge.initial_beliefs.push(InitialBelief { claim: "The map is fake".into(), status: "BELIEVED".into(), source_ref: "rumor_07".into() }),
         "arin" => p.knowledge.initial_beliefs.push(InitialBelief { claim: "The ancient map is genuine".into(), status: "BELIEVED".into(), source_ref: "family_lore".into() }),
+        "agent_x" | "agent_y" | "agent_z" => {
+            p.limits.turn_output_tokens = 300;
+            p.soma_mode = SomaMode::Off; // plain talk
+        }
         "sable" => p.character.social_axes = SocialAxes { sociability: 0.2, skepticism: 0.7, expressivity: 0.2 },
         "moth" => p.character.social_axes = SocialAxes { sociability: 0.5, skepticism: 0.85, expressivity: 0.55 },
         _ => {}
@@ -171,6 +187,18 @@ pub fn apply_template(conn: &Connection, run_id: &str, kind: RoomKind, name: &st
             add("quill", "skeptic", "ROOM")?;
             add("wren", "mediator", "ROOM")?;
         }
+    }
+    Ok(room_id)
+}
+
+/// A Commons room where three generalists talk with you and with each other.
+pub fn open_chat_room(conn: &Connection, run_id: &str, name: &str, settings: RoomSettings) -> Result<String> {
+    agent::ensure_human(conn, run_id)?;
+    let room_id = room::create_room(conn, run_id, RoomKind::Commons, name, &RoomSettings { open_chat: true, ..settings }, None)?;
+    room::add_member(conn, run_id, &room_id, crate::HUMAN_ID, "operator", "ROOM")?;
+    for id in ["agent_x", "agent_y", "agent_z"] {
+        ensure_agent(conn, run_id, id)?;
+        room::add_member(conn, run_id, &room_id, id, "member", "ROOM")?;
     }
     Ok(room_id)
 }

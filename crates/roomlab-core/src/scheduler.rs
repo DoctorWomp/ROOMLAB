@@ -3,6 +3,7 @@
 //! - One RUNNING job per agent. A message the human addressed to an agent always gets its own turn;
 //!   other offers of the same kind are merged, and the merged turn is shown every message.
 //! - Several agents may use the model at once, except where turn order matters (see `claim`).
+//! - In an open chat room agents also answer each other, one at a time and only so often (`listeners`).
 //! - Priority with fairness aging; chain-depth cap stops agent↔agent ping-pong (T17).
 //! - Run budgets are checked before work is queued and charged after (T25).
 
@@ -22,6 +23,17 @@ pub const PRIO_HUMAN_DIRECT: i64 = 0;
 pub const PRIO_TASK: i64 = 1;
 pub const PRIO_GROUP: i64 = 2;
 pub const PRIO_AMBIENT: i64 = 3;
+/// Open chat: replies agents may add among themselves after everyone who was asked has had a turn.
+pub const OPEN_FOLLOW_UPS: i64 = 3;
+/// Open chat: how often agents may bring something up unasked before the human says something again.
+pub const MAX_OPENERS: i64 = 2;
+/// Open chat: how long it must be quiet before that, and after how long the chat counts as over.
+pub const QUIET_MS: i64 = 90 * 1000;
+pub const CHAT_OVER_MS: i64 = 10 * 60 * 1000;
+/// Why an agent gets a turn when nobody has said anything for a while.
+pub const QUIET_ROOM: &str = "the chat went quiet";
+/// Why an agent gets a turn after another agent spoke in an open chat.
+pub const CONVERSATION: &str = "conversation";
 /// Why an agent gets a turn after using a tool.
 pub const TOOL_RESULT: &str = "tool result";
 /// Default job deadline: queued work older than this becomes STALE rather than running late.
@@ -256,6 +268,105 @@ pub fn carry_questions(conn: &Connection, run_id: &str, job_id: &str, questions:
     Ok(())
 }
 
+fn last_human_seq(conn: &Connection, run_id: &str, room_id: &str) -> Result<Option<i64>> {
+    Ok(conn.query_row(
+        "SELECT MAX(seq) FROM messages WHERE run_id=?1 AND room_id=?2 AND author_kind='HUMAN' AND visibility='ROOM_MEMBERS'",
+        params![run_id, room_id],
+        |r| r.get(0),
+    )?)
+}
+
+fn openers_since(conn: &Connection, run_id: &str, room_id: &str, seq: i64) -> Result<i64> {
+    Ok(conn.query_row("SELECT COUNT(*) FROM jobs WHERE run_id=?1 AND room_id=?2 AND reason=?3 AND enqueued_seq>?4", params![run_id, room_id, QUIET_ROOM, seq], |r| r.get(0))?)
+}
+
+/// Agents that could speak in this room, the one that has been silent longest first.
+fn speakers(conn: &Connection, run_id: &str, room_id: &str) -> Result<Vec<(String, Cognition)>> {
+    let mut st = conn.prepare(
+        "SELECT a.id, a.cognition FROM memberships m JOIN agents a ON a.run_id=m.run_id AND a.id=m.agent_id
+         WHERE m.run_id=?1 AND m.room_id=?2 AND a.kind='AGENT' AND a.status='ACTIVE' AND a.parent_agent_id IS NULL
+         ORDER BY (SELECT COALESCE(MAX(seq),0) FROM messages x WHERE x.run_id=m.run_id AND x.room_id=m.room_id AND x.author_id=a.id AND x.visibility='ROOM_MEMBERS'), m.joined_seq, a.id",
+    )?;
+    let rows = st.query_map(params![run_id, room_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    rows.into_iter().map(|(id, c)| Ok((id, parse_enum(&c)?))).collect()
+}
+
+/// Who gets a turn after an agent spoke in an open chat: whoever it named, or else the agent that has
+/// been silent longest. Nobody, if it named only the human, someone's turn is still coming, or the
+/// agents have talked long enough without the human.
+fn listeners(conn: &Connection, run_id: &str, m: &MessageRecord, mentions: &[String]) -> Result<Vec<String>> {
+    let Some(human) = last_human_seq(conn, run_id, &m.room_id)? else { return Ok(vec![]) };
+    let speakers = speakers(conn, run_id, &m.room_id)?;
+    let said: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM messages WHERE run_id=?1 AND room_id=?2 AND author_kind='AGENT' AND visibility='ROOM_MEMBERS' AND seq>?3",
+        params![run_id, m.room_id, human],
+        |r| r.get(0),
+    )?;
+    let openers = openers_since(conn, run_id, &m.room_id, human)?;
+    // A question to one agent isn't an invitation to everyone.
+    let asked: String = conn.query_row("SELECT text FROM messages WHERE run_id=?1 AND room_id=?2 AND seq=?3", params![run_id, m.room_id, human], |r| r.get(0))?;
+    let named = comms::parse_mentions(conn, run_id, &m.room_id, &asked)?;
+    let named = speakers.iter().filter(|(id, _)| named.contains(id)).count();
+    let expected = if named > 0 { named } else { speakers.len() } as i64;
+    if said >= expected + OPEN_FOLLOW_UPS + openers * OPEN_FOLLOW_UPS {
+        return Ok(vec![]);
+    }
+    let waiting = {
+        let mut st = conn.prepare("SELECT agent_id FROM jobs WHERE run_id=?1 AND room_id=?2 AND status='QUEUED' AND private_with IS NULL")?;
+        let v = st.query_map(params![run_id, m.room_id], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        v
+    };
+    // Those already waiting will see this message when their turn comes.
+    let mut free = speakers.into_iter().filter(|(id, _)| id != &m.author_id && !waiting.contains(id));
+    if !mentions.is_empty() {
+        let all = mentions.iter().any(|x| x == "*");
+        return Ok(free.filter(|(id, _)| all || mentions.contains(id)).map(|(id, _)| id).collect());
+    }
+    Ok(if waiting.is_empty() { free.find(|(_, c)| c.uses_model()).map(|(id, _)| id).into_iter().collect() } else { vec![] })
+}
+
+/// Let one agent bring something up in an open chat that has gone quiet. Only shortly after the human
+/// was there, and only so often until they speak again, so agents don't keep the model busy alone.
+pub fn offer_opener(conn: &Connection, run_id: &str, now: i64) -> Result<Option<String>> {
+    let live: bool = conn.query_row(
+        "SELECT mode<>'PLAYBACK' AND paused=0 AND session_type<>'CONTROLLED_TRIAL' FROM experiment_runs WHERE id=?1",
+        params![run_id],
+        |r| r.get(0),
+    )?;
+    if !live {
+        return Ok(None);
+    }
+    let rooms = {
+        let mut st = conn.prepare("SELECT id FROM rooms WHERE run_id=?1 AND kind='COMMONS' AND json_extract(settings_json,'$.open_chat') AND NOT COALESCE(json_extract(settings_json,'$.read_only'),0)")?;
+        let v = st.query_map(params![run_id], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        v
+    };
+    for room_id in rooms {
+        let Some(human) = last_human_seq(conn, run_id, &room_id)? else { continue };
+        let (busy, last): (i64, Option<i64>) = conn.query_row(
+            "SELECT COALESCE(SUM(status IN ('QUEUED','RUNNING')),0), MAX(MAX(enqueued_wall_ms, COALESCE(finished_wall_ms,0))) FROM jobs WHERE run_id=?1 AND room_id=?2",
+            params![run_id, room_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        if busy > 0 || !last.is_some_and(|t| (QUIET_MS..CHAT_OVER_MS).contains(&(now - t))) || openers_since(conn, run_id, &room_id, human)? >= MAX_OPENERS {
+            continue;
+        }
+        let Some((agent, _)) = speakers(conn, run_id, &room_id)?.into_iter().find(|(_, c)| c.uses_model()) else { continue };
+        let event: String = conn.query_row("SELECT source_event_id FROM messages WHERE run_id=?1 AND room_id=?2 ORDER BY seq DESC LIMIT 1", params![run_id, room_id], |r| r.get(0))?;
+        return enqueue(conn, run_id, EnqueueSpec {
+            agent_id: &agent,
+            room_id: &room_id,
+            trigger_event_id: &event,
+            trigger_message_id: None,
+            priority: PRIO_AMBIENT,
+            chain_depth: 1,
+            reason: QUIET_ROOM,
+            private_with: None,
+        });
+    }
+    Ok(None)
+}
+
 /// Cheap eligibility after a message is delivered. Returns queued job ids.
 pub fn on_message(conn: &Connection, run_id: &str, posted: &Posted) -> Result<Vec<String>> {
     let m = &posted.message;
@@ -271,6 +382,10 @@ pub fn on_message(conn: &Connection, run_id: &str, posted: &Posted) -> Result<Ve
     // A private message gets a private answer. In Story, a familiar's report is part of the fiction.
     let direct = matches!(m.visibility, AudienceScope::Direct | AudienceScope::ParentOnly);
     let private_with = (direct && !(kind == RoomKind::Story && m.visibility == AudienceScope::ParentOnly)).then_some(m.author_id.as_str());
+    let open = kind == RoomKind::Commons && !direct && room::room_settings(conn, run_id, &m.room_id)?.open_chat;
+    let next = if open && m.author_kind == OriginKind::Agent { Some(listeners(conn, run_id, m, &mentions)?) } else { None };
+    // Naming someone asks them. Everyone else would only use up the model's time.
+    let someone_named = author_is_human && mentions.iter().any(|x| x != crate::HUMAN_ID);
     let mut jobs = vec![];
     for rid in &posted.delivered_to {
         if rid == &m.author_id {
@@ -285,11 +400,15 @@ pub fn on_message(conn: &Connection, run_id: &str, posted: &Posted) -> Result<Ve
         let from_parent = a.parent_agent_id.as_deref() == Some(m.author_id.as_str());
         let (eligible, prio, why) = if is_child {
             (from_parent || mentioned, PRIO_TASK, "parent instruction")
+        } else if let Some(next) = &next {
+            (next.contains(rid), PRIO_GROUP, CONVERSATION)
         } else if direct {
             (true, if author_is_human { PRIO_HUMAN_DIRECT } else { PRIO_TASK }, "direct message")
         } else if mentioned {
             (true, if author_is_human { PRIO_HUMAN_DIRECT } else { PRIO_GROUP }, "mentioned")
-        } else if a.cognition == Cognition::L1Reactive {
+        } else if someone_named && a.cognition.uses_model() {
+            (false, PRIO_AMBIENT, "someone else was named")
+        } else if a.cognition == Cognition::L1Reactive && !(open && author_is_human) {
             // L1 REACTIVE: model invoked only on mention / direct / task boundary (§8.3).
             (false, PRIO_AMBIENT, "L1 reactive: not mentioned")
         } else if author_is_human && matches!(kind, RoomKind::Commons | RoomKind::Guild) && m.author_kind != OriginKind::World {
@@ -363,8 +482,8 @@ pub fn claim_next(conn: &Connection, run_id: &str) -> Result<Option<Job>> {
 }
 
 /// Claim the next job for a worker, honouring pause/step. Expired jobs go STALE.
-/// One agent never has two turns at once. Story and Crucible rooms run one turn at a time because
-/// each depends on the last, and controlled trials do so everywhere to stay repeatable.
+/// One agent never has two turns at once. Story, Crucible and open chat rooms run one turn at a time
+/// because each depends on the last, and controlled trials do so everywhere to stay repeatable.
 pub fn claim(conn: &Connection, run_id: &str, lane: Lane) -> Result<Option<Job>> {
     let (paused, step_tokens): (i64, i64) = conn.query_row(
         "SELECT paused, step_tokens FROM experiment_runs WHERE id=?1",
@@ -407,16 +526,17 @@ pub fn claim(conn: &Connection, run_id: &str, lane: Lane) -> Result<Option<Job>>
         return Ok(None);
     }
     // Everything that could run now, best first.
-    let mut st = conn.prepare(
-        "SELECT j.*, a.cognition='L0_SCRIPTED' AS scripted, r.kind IN ('STORY','CRUCIBLE') AS in_order
+    const IN_ORDER: &str = "(r.kind IN ('STORY','CRUCIBLE') OR COALESCE(json_extract(r.settings_json,'$.open_chat'),0))";
+    let mut st = conn.prepare(&format!(
+        "SELECT j.*, a.cognition='L0_SCRIPTED' AS scripted, {IN_ORDER} AS in_order
          FROM jobs j JOIN agents a ON a.run_id=j.run_id AND a.id=j.agent_id
          JOIN rooms r ON r.run_id=j.run_id AND r.id=j.room_id
          LEFT JOIN runtime_usage u ON u.run_id=j.run_id AND u.agent_id=j.agent_id
          WHERE j.run_id=?1 AND j.status='QUEUED'
            AND NOT EXISTS (SELECT 1 FROM jobs k WHERE k.run_id=j.run_id AND k.status='RUNNING'
-                           AND (k.agent_id=j.agent_id OR (k.room_id=j.room_id AND r.kind IN ('STORY','CRUCIBLE'))))
+                           AND (k.agent_id=j.agent_id OR (k.room_id=j.room_id AND {IN_ORDER})))
          ORDER BY (j.priority * 20 - MIN(?2 - j.enqueued_seq, 240) + MIN(COALESCE(u.calls,0) + COALESCE(u.demo_turns,0), 10)) ASC, j.enqueued_seq ASC",
-    )?;
+    ))?;
     let mut rows = st.query(params![run_id, cur])?;
     let mut waiting_rooms: Vec<String> = vec![];
     let mut job = None;

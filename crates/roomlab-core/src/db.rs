@@ -8,7 +8,10 @@ use crate::error::Result;
 use crate::ids::now_utc;
 
 /// Ordered, forward-only migrations. Never edit a shipped migration; append a new one.
-pub const MIGRATIONS: &[(i64, &str)] = &[(1, MIGRATION_1), (2, MIGRATION_2), (3, MIGRATION_3)];
+pub const MIGRATIONS: &[(i64, &str)] = &[(1, MIGRATION_1), (2, MIGRATION_2), (3, MIGRATION_3), (4, MIGRATION_4)];
+
+/// Text files keep their contents here, so they are part of every backup.
+const MIGRATION_4: &str = "ALTER TABLE attachments ADD COLUMN body TEXT;";
 
 /// Messages a merged turn must also answer, and a quick way from a reply to how it was made.
 const MIGRATION_3: &str = r#"

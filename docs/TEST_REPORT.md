@@ -1,5 +1,23 @@
 # RoomLab test report
 
+## 0.1.0-beta.5 — 2026-12-24 (default agents on the model, open chat, text files)
+
+| Suite | Result |
+|---|---|
+| Rust core + integration | **155 passed, 0 failed** |
+| Frontend unit | **12 passed** |
+| GUI smoke on the built `RoomLab.exe` (demo) | **26/26 checks passed**, now including a file dropped on the window |
+| GUI with Gemma 4 26B in LM Studio, `real_model.mjs` | **13/13 checks passed** |
+| The same for the open chat, `open_chat.mjs --repeat 24 --opener` | **7/7 checks passed** |
+| New code broken on purpose in 25 ways | 24 caught by `p5_agents_and_files.rs`. The other, letting an agent follow itself, changes nothing: a second check stops it |
+
+**What the runs with Gemma turned up.** In one run an agent tried to look up a file whose text it already had. The lookup failed,
+and the user's question was dropped. The prompt now says the text is there, and a failed lookup gets a second try. In the next
+run, 12 of 12 questions about a file were answered by the agent asked, but one with the details of an earlier, nearly identical
+file. The new file is now marked as such; after that 24 of 24 were right. These are single runs with short files, thinking off.
+
+How natural the conversation feels was judged only by reading a handful of short chats.
+
 ## 0.1.0-beta.4.1 — 2026-12-24 (repairs after the independent review of beta.4)
 
 | Suite | Result |

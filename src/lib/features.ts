@@ -24,6 +24,8 @@ export const FEATURES: { area: string; feature: string; state: FeatureState; not
   { area: "Crucible", feature: "Sealed intent envelopes and reveal", state: "TESTED", note: "T29, T49" },
   { area: "Images", feature: "Attach/show images; no-vision honesty", state: "TESTED", note: "T50" },
   { area: "Images", feature: "Pictures sent to models that can see", state: "TESTED", note: "P2 tests; real check with Gemma 4 in LM Studio" },
+  { area: "Files", feature: "Text files (.md, .txt) in the chat, read by agents that use a model", state: "TESTED", note: "P5 tests; real check with Gemma 4 in LM Studio. Long files are cut" },
+  { area: "Rooms", feature: "Open chat: agents also talk with each other, within limits", state: "TESTED", note: "P5 tests; real check with Gemma 4 in LM Studio" },
   { area: "Observatory", feature: "Event log, who-knows-what, manifest, export/import, playback, fork, interventions", state: "TESTED", note: "T52–T55" },
   { area: "Security", feature: "No shell / code / network tools (S1 tier only)", state: "TESTED", note: "T56" },
   { area: "Security", feature: "S2 OS sandbox / S3 VM workers", state: "FUTURE", note: "Not shipped" },

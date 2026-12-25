@@ -11,7 +11,8 @@ RoomLab (beta) — first run
 4. Optional real model: start LM Studio's server (Developer tab -> Start Server) or Ollama, then
    Settings -> Inference -> Test /models -> pick a model -> Save. Thinking models (Gemma 4, Qwen3)
    need "Reasoning allowance" 800-1500 or they may return no visible text.
-   Then edit an agent (click it -> Edit) and set Cognition to L1/L2.
+   Then press the button above the chat to let the agents use it. Agents marked DEMO are scripted
+   and can't think, see pictures or read files.
 
 Where is my data?  data\ next to RoomLab.exe (or %LOCALAPPDATA%\RoomLab if this folder is
 read-only). Exports go to exports\, logs to logs\. Nothing runs in the background after you close

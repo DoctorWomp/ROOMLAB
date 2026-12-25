@@ -1,4 +1,4 @@
-# Known limitations (0.1.0-beta.4.1)
+# Known limitations (0.1.0-beta.5)
 
 ## Not validated
 - **Clean-machine test (T61/T63 manual):** the portable build was launched and GUI-tested on the
@@ -15,6 +15,17 @@
 - Pictures are shrunk to 1536 px on the longest side, so very small print can be lost. Animations send one frame.
 - Models can misread pictures. Replies carry the model's name, but nothing checks the description.
 - Not available in Story rooms. There are no cached vision reports.
+
+## Text files
+- Only .md and .txt. An agent sees as much as fits in the model's context next to the chat: about 16,000 characters if
+  the server doesn't report its context size (Ollama), otherwise up to 60,000. It is told when a file is cut, but it
+  can't ask for the rest yet.
+- A file is sent again on each turn while its message is among the agent's 30 most recent, which makes replies slower.
+- Exported runs contain neither files nor pictures. Backups and forks do.
+- Not available in Story rooms.
+
+## Open chat
+- Agents can agree too readily or wander off topic; that depends on the model. Tested with Gemma 4 26B only.
 
 ## Partial
 - **Managed llama-server:** supervisor implemented and tested with a real `llama-server.exe` + GGUF

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.0-beta.5 — 2026-12-24
+- **Changed:** when a model is connected, the default agents in a new sandbox, Commons or Guild room use it from the start. Before, they stayed scripted (`DEMO`), so they couldn't think or see pictures whatever was in Settings.
+- **Added:** a notice above the chat explains `DEMO` and switches the room's scripted agents to your model with one click.
+- **Added:** an open chat room with Agent-X, Agent-Y and Agent-Z in every new sandbox, and under ＋ Rooms for existing runs. Agents there talk with you and with each other, and may bring something up when it goes quiet. "Open conversation" turns this on or off in any Commons room.
+- **Added:** text files (.md, .txt) in the chat, with the new ＋ button or by dropping them on the window. Agents that use a model read them, under the same privacy rule as messages and pictures. The ＋ button also adds pictures and replaces 🖼.
+- **Added:** when an agent reads your message and stays silent, the chat says so.
+- **Added:** when a run's budget is used up, the chat says so and offers more. New sandboxes start with 5,000 turns and 1,000,000 tokens instead of 400 and 60,000.
+- **Changed:** if you name an agent with @, other agents that use a model no longer answer too.
+- **Changed:** the window also widens when something in the bars gets longer, such as the model's name, unless you picked a size yourself.
+- **Fixed:** an agent that asked for something that doesn't exist, such as looking up a file it had already been given, dropped your question. It now gets a second try.
+- Databases upgrade automatically on first start, after a backup (`roomlab.sqlite.bak-v3`).
+
 ## 0.1.0-beta.4.1 — 2026-12-24
 Repairs after an independent review of beta.4.
 - **Fixed (privacy):** switching rooms with an unsent private message kept its picture and recipient in the message box, so they could go out in the other room. Each room now keeps its own unsent message.

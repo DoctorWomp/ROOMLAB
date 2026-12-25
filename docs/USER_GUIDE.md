@@ -6,7 +6,7 @@
   (`DEMO MODE` / `LOCAL · <model>` / `REMOTE · <model>`), **Run / Pause / Step**, **Cancel gen**
   (stops every reply under way, at any stage; nothing from them is saved), **Fork**, **Observatory**,
   **Operator / Participant view**, Settings, Diagnostics, About.
-- **Left:** rooms (＋ to create from a template), members of the current room with status
+- **Left:** rooms (＋ to add an open chat or a room from a template), members of the current room with status
   (green active, amber dormant), `DEMO` (scripted) or `L1 · model` badges, sub-agents nested under
   their parent, and pending spawn approvals.
 - **Centre:** chat. Every message carries an owner label: `HUMAN`, `AGENT`, `NARRATOR`, `WORLD`,
@@ -20,12 +20,19 @@
 ## Composer
 
 Enter sends, Shift+Enter adds a line. Type `@` to mention (↑/↓ + Tab). The visibility selector sends
-to everyone or privately to one member. 🖼 attaches an image (PNG/JPEG/WebP/GIF ≤ 8 MB). An
+to everyone or privately to one member. If you name an agent with @, only that one answers you.
+
+**＋** adds up to four files to a message; you can also drop them anywhere on the window. Text files (.md, .txt, up to
+500 KB) are saved with the chat and given to every agent that gets the message and uses a model. How much fits depends
+on the model's context size: the file you just sent comes first, and an agent is told when it sees only part of one.
+Click the file in the chat to read it yourself.
+
+Pictures can be PNG, JPEG, WebP or GIF, up to 8 MB. An
 agent whose model can see gets the picture itself; others only learn that one is attached. Pictures follow the
 same privacy rule as text. Settings → Inference → *Pictures*: **Auto** sends them only to a model on this
 computer that reports it can see, **Always send** covers remote or unknown servers, **Never send** turns it off.
 
-Each room keeps its own unsent text, pictures and recipient until you send them or close RoomLab. If the person you were
+Each room keeps its own unsent text, files and recipient until you send them or close RoomLab. If the person you were
 writing to privately has left, the message can't be sent until you choose who should get it.
 
 An agent you ask directly has to answer, or say that it won't. If it stays silent twice, a notice tells you.
@@ -43,7 +50,8 @@ A worker that answers only to its parent can't be messaged privately, because it
 
 ## Agents
 
-- **Demo (L0):** deterministic scripted policies. No model.
+- **Demo (L0):** plays fixed, scripted lines. It can't think, see pictures or read files, even while a model is
+  connected. The notice above the chat switches the room's scripted agents to your model.
 - **L1 reactive:** model is called only when the agent is mentioned, messaged directly or briefed.
 - **L2 agentic:** model also gets group turns.
 Create/edit in the **Agent Foundry** (＋ agent / Edit). Description detail and behavioural rigidity
@@ -53,7 +61,12 @@ Suspend makes an agent dormant (no compute; it still receives messages and wakes
 ## Rooms
 
 - **Commons:** group chat. Lumen answers the social bid first, Moth pokes holes with reaction lanes,
-  Sable often stays silent on purpose (logged as an explicit NO_OP).
+  Sable often stays silent on purpose. The chat then says that Sable read your message and chose not to reply.
+- **Open chat:** a Commons room with Agent-X, Agent-Y and Agent-Z, three generalists for talking about anything. They
+  answer you one after another, then each other: up to three more replies, fewer if they have nothing to add. After a
+  minute and a half of quiet, one may bring something up. That happens at most twice until you write again, and not if you
+  have been away for ten minutes, so they don't keep your graphics card busy alone. **Open conversation** at the top of a
+  Commons room turns this on or off. With thinking off, the conversation flows much better.
 - **Guild:** post a task. The coordinator creates a task cluster and briefs specialists; the mediator
   synthesizes; the coordinator requests a **Counterexample Scout** sub-agent which needs your
   approval (left panel or Org & tasks). The scout gets only the handed-off brief, reports privately to

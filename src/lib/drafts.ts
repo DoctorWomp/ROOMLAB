@@ -1,5 +1,5 @@
 // What is typed, attached and chosen in each room's message box. Kept per room, so a private
-// message or a picture meant for one room can't go out in another after switching.
+// message or a file meant for one room can't go out in another after switching.
 import { useSyncExternalStore } from "react";
 
 export interface Draft {
@@ -7,7 +7,7 @@ export interface Draft {
   /** Agent id for a private message, or "" for everyone. */
   to: string;
   toName: string;
-  atts: { id: string; name: string }[];
+  atts: { id: string; name: string; text?: boolean }[];
   sending: boolean;
   uploading: number;
 }
@@ -40,7 +40,7 @@ export const afterSending = (now: Draft, sent: Draft): Partial<Draft> => ({
 /** Why this can't be sent right now, or null. */
 export function blocked(d: Draft, reachable: string[]): string | null {
   if (d.sending) return "Sending…";
-  if (d.uploading) return "Adding the picture…";
+  if (d.uploading) return "Adding the file…";
   // Never fall back to everyone: the message was meant to be private.
   if (d.to && !reachable.includes(d.to)) return `${d.toName || "That agent"} can't be messaged here any more. Choose who should get this.`;
   if (!d.text.trim() && !d.atts.length) return "Type a message";

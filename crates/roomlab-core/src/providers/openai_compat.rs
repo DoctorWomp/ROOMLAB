@@ -108,6 +108,23 @@ pub async fn lmstudio_loaded_models(ep: &Endpoint) -> Option<Vec<ModelInfo>> {
     )
 }
 
+/// How many tokens the loaded model can take in, where the server says so.
+pub async fn context_size(ep: &Endpoint, model: &str) -> Option<i64> {
+    let root = ep.base_url.trim_end_matches('/').trim_end_matches("/v1").to_string();
+    let c = ep.client(Duration::from_secs(3)).ok()?;
+    let ask = |path: &str| ep.auth(c.get(format!("{root}{path}"))).send();
+    // LM Studio
+    if let Ok(r) = ask("/api/v0/models").await {
+        let v = r.json::<Value>().await.unwrap_or_default();
+        let m = v["data"].as_array().and_then(|a| a.iter().find(|m| m["id"] == model)).cloned().unwrap_or_default();
+        if let Some(n) = m["loaded_context_length"].as_i64() {
+            return Some(n);
+        }
+    }
+    // llama-server
+    ask("/props").await.ok()?.json::<Value>().await.ok()?.pointer("/default_generation_settings/n_ctx")?.as_i64()
+}
+
 /// Does this server say the model can see pictures? None when it doesn't say.
 pub async fn reports_vision(ep: &Endpoint, model: &str) -> Option<bool> {
     if let Some(v) = lmstudio_loaded_models(ep).await.and_then(|ms| ms.into_iter().find(|m| m.id == model)).and_then(|m| m.vision) {

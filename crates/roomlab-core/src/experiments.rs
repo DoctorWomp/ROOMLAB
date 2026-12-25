@@ -28,6 +28,8 @@ impl Default for RunBudgets {
         RunBudgets { output_tokens: 60_000, agent_turns: 400, max_chain_depth: 6 }
     }
 }
+/// For chatting rather than measuring: a thinking model used up the default after some 60 replies.
+pub const SANDBOX_BUDGETS: RunBudgets = RunBudgets { output_tokens: 1_000_000, agent_turns: 5000, max_chain_depth: 6 };
 
 pub fn route_snapshot(conn: &Connection, provider: &ProviderConfig) -> Result<Vec<RouteSnapshot>> {
     let mut st = conn.prepare("SELECT id, provider_kind, model_id FROM model_routes WHERE enabled=1 ORDER BY id")?;

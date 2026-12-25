@@ -13,7 +13,7 @@ const blank = (): AgentProfile => ({
   demo_policy: null,
 });
 
-const DEMO_POLICIES = ["lumen", "moth", "sable", "wren", "aegis", "quill", "arin", "vex", "mira", "echo"];
+const DEMO_POLICIES = ["generalist", "lumen", "moth", "sable", "wren", "aegis", "quill", "arin", "vex", "mira", "echo"];
 
 export default function AgentFoundry({ runId, rooms, agentId, onClose, onSaved }: { runId: string; rooms: RoomInfo[]; agentId: string | null; onClose: () => void; onSaved: () => void }) {
   const notify = useNotify();

@@ -34,13 +34,16 @@ export const api = {
 
   listRooms: (run_id: string) => call<S.RoomInfo[]>("list_rooms", { run_id }),
   createRoom: (run_id: string, kind: S.RoomKind, name: string) => call<string>("create_room", { run_id, kind, name }),
+  createOpenChat: (run_id: string, name: string) => call<string>("create_open_chat", { run_id, name }),
+  setRoomModel: (run_id: string, room_id: string, on: boolean) => call<string[]>("set_room_model", { run_id, room_id, on }),
+  choseSilence: (run_id: string, room_id: string) => call<string[]>("chose_silence", { run_id, room_id }),
   updateRoomSettings: (run_id: string, room_id: string, settings: S.RoomSettings) => call<void>("update_room_settings", { run_id, room_id, settings }),
   listMessages: (run_id: string, room_id: string, limit = 400) => call<S.MessageView[]>("list_messages", { run_id, room_id, limit }),
   postMessage: (run_id: string, room_id: string, text: string, visibility: "ROOM_MEMBERS" | "DIRECT", recipients: string[], attachments: string[]) =>
     call<S.MessageView>("post_message", { run_id, room_id, text, visibility, recipients, attachments }),
-  attachImage: (run_id: string, room_id: string, file_name: string, base64_data: string) =>
-    call<{ id: string; mime: string; width: number; height: number }>("attach_image", { run_id, room_id, file_name, base64_data }),
-  getAttachment: (run_id: string, attachment_id: string) => call<string>("get_attachment", { run_id, attachment_id }),
+  attachFile: (run_id: string, room_id: string, file_name: string, base64_data: string) =>
+    call<{ id: string; mime: string; width: number; height: number; size_bytes: number }>("attach_file", { run_id, room_id, file_name, base64_data }),
+  getAttachment: (run_id: string, attachment_id: string) => call<S.ShownAttachment>("get_attachment", { run_id, attachment_id }),
 
   listAgents: (run_id: string) => call<S.AgentSummary[]>("list_agents", { run_id }),
   agentInspector: (run_id: string, agent_id: string) => call<Record<string, unknown> & { profile: S.AgentProfile; prompt_preview?: S.CompiledPrompt | null }>("agent_inspector", { run_id, agent_id }),

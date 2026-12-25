@@ -1,6 +1,7 @@
-//! Image attachments (§11). Stored under a generated id with MIME sniffing, size/dimension
+//! Attachments (§11). Pictures are stored under a generated id with MIME sniffing, size/dimension
 //! limits and a content hash. Never executed. Models that can see get a cleaned copy (`for_model`);
-//! the rest get `image_attachment_present`.
+//! the rest get `image_attachment_present`. Text files (.md, .txt) are kept in the database and shown
+//! to agents as untrusted data (`context`).
 
 use base64::Engine as _;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -14,6 +15,7 @@ use crate::ids::{new_id, now_utc, sha256_hex};
 
 pub const MAX_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_DIM: u32 = 8192;
+pub const MAX_TEXT_BYTES: usize = 500 * 1024;
 /// Longest side sent to a model.
 pub const MODEL_EDGE: u32 = 1536;
 
@@ -85,11 +87,14 @@ pub fn safe_name(name: &str) -> String {
 }
 
 pub fn store(conn: &Connection, dir: &std::path::Path, run_id: &str, room_id: &str, uploader: &str, original_name: &str, bytes: &[u8]) -> Result<AttachmentInfo> {
+    if is_text_name(original_name) {
+        return store_text(conn, run_id, room_id, uploader, original_name, bytes);
+    }
     if bytes.len() > MAX_BYTES {
         return reject(ReasonCode::RateLimited, format!("image exceeds {} MB", MAX_BYTES / 1024 / 1024));
     }
     let Some((mime, ext, w, h)) = sniff(bytes) else {
-        return reject(ReasonCode::InvalidSchema, "unsupported or corrupt image (PNG, JPEG, WebP, GIF only)");
+        return reject(ReasonCode::InvalidSchema, "this file type isn't supported. You can add pictures (PNG, JPEG, WebP, GIF) and text files (.md, .txt)");
     };
     if w == 0 || h == 0 || w > MAX_DIM || h > MAX_DIM {
         return reject(ReasonCode::InvalidSchema, format!("image dimensions {w}x{h} outside limits"));
@@ -106,25 +111,114 @@ pub fn store(conn: &Connection, dir: &std::path::Path, run_id: &str, room_id: &s
     Ok(AttachmentInfo { id, mime: mime.into(), width: w, height: h, size_bytes: bytes.len() as i64, sha256: hash, original_name: safe_name(original_name) })
 }
 
+fn is_text_name(name: &str) -> bool {
+    let n = name.to_lowercase();
+    [".md", ".markdown", ".txt"].iter().any(|e| n.ends_with(e))
+}
+
+/// Text from UTF-8, or from UTF-16 with a byte order mark (Notepad's "Unicode").
+fn decode_text(bytes: &[u8]) -> Option<String> {
+    let utf16 = |b: &[u8], unit: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = b.chunks_exact(2).map(|c| unit([c[0], c[1]])).collect();
+        (b.len() % 2 == 0).then(|| String::from_utf16(&units).ok()).flatten()
+    };
+    let s = match bytes {
+        [0xEF, 0xBB, 0xBF, rest @ ..] => std::str::from_utf8(rest).ok()?.to_string(),
+        [0xFF, 0xFE, rest @ ..] => utf16(rest, u16::from_le_bytes)?,
+        [0xFE, 0xFF, rest @ ..] => utf16(rest, u16::from_be_bytes)?,
+        _ => std::str::from_utf8(bytes).ok()?.to_string(),
+    };
+    (!s.contains('\0')).then(|| crate::comms::sanitize_text(&s))
+}
+
+fn store_text(conn: &Connection, run_id: &str, room_id: &str, uploader: &str, original_name: &str, bytes: &[u8]) -> Result<AttachmentInfo> {
+    if bytes.len() > MAX_TEXT_BYTES {
+        return reject(ReasonCode::RateLimited, format!("text file is larger than {} KB", MAX_TEXT_BYTES / 1024));
+    }
+    let Some(body) = decode_text(bytes) else {
+        return reject(ReasonCode::InvalidSchema, "this file couldn't be read as text. Save it as UTF-8 and add it again");
+    };
+    if body.trim().is_empty() {
+        return reject(ReasonCode::InvalidSchema, "this file is empty");
+    }
+    let id = new_id("att");
+    let hash = sha256_hex(body.as_bytes());
+    let mime = if original_name.to_lowercase().ends_with(".txt") { "text/plain" } else { "text/markdown" };
+    let name = safe_name(original_name);
+    conn.execute(
+        "INSERT INTO attachments(run_id, id, room_id, sha256, mime, width, height, size_bytes, original_name, stored_name, uploader_id, created_at, body) VALUES (?1,?2,?3,?4,?5,0,0,?6,?7,'',?8,?9,?10)",
+        params![run_id, id, room_id, hash, mime, body.len() as i64, name, uploader, now_utc(), body],
+    )?;
+    events::append(conn, run_id, NewEvent::new(EventType::AttachmentAdded, OriginKind::Human, uploader, AudienceScope::OperatorOnly, json!({"attachment_id": id, "mime": mime, "bytes": body.len(), "sha256": hash})).room(room_id))?;
+    Ok(AttachmentInfo { id, mime: mime.into(), width: 0, height: 0, size_bytes: body.len() as i64, sha256: hash, original_name: name })
+}
+
+/// A text file sent with a message.
+#[derive(Clone, Debug)]
+pub struct TextFile {
+    pub id: String,
+    pub name: String,
+    pub body: String,
+}
+
+/// The text file with this id, or None for a picture (or an id that is no longer known).
+pub fn text_file(conn: &Connection, run_id: &str, id: &str) -> Result<Option<TextFile>> {
+    Ok(conn
+        .query_row("SELECT original_name, body FROM attachments WHERE run_id=?1 AND id=?2 AND body IS NOT NULL", params![run_id, id], |r| {
+            Ok(TextFile { id: id.into(), name: r.get(0)?, body: r.get(1)? })
+        })
+        .optional()?)
+}
+
+/// Name of a text file, or None for a picture.
+pub fn text_name(conn: &Connection, run_id: &str, id: &str) -> Result<Option<String>> {
+    Ok(conn.query_row("SELECT original_name FROM attachments WHERE run_id=?1 AND id=?2 AND body IS NOT NULL", params![run_id, id], |r| r.get(0)).optional()?)
+}
+
+/// Only someone who received a message carrying the attachment may open it (None = operator).
+fn check_viewer(conn: &Connection, run_id: &str, id: &str, viewer: Option<&str>) -> Result<()> {
+    let Some(v) = viewer else { return Ok(()) };
+    let ok: Option<i64> = conn
+        .query_row(
+            "SELECT 1 FROM messages m JOIN observations o ON o.run_id=m.run_id AND o.observer_id=?3 AND o.kind='MESSAGE' AND json_extract(o.data_json,'$.message_id')=m.message_id
+             WHERE m.run_id=?1 AND EXISTS (SELECT 1 FROM json_each(m.attachments_json) a WHERE a.value=?2) LIMIT 1",
+            params![run_id, id, v],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if ok.is_none() {
+        return Err(CoreError::NotFound("attachment".into()));
+    }
+    Ok(())
+}
+
+/// What the chat needs to show an attachment.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Shown {
+    pub name: String,
+    pub mime: String,
+    /// Contents of a text file.
+    pub text: Option<String>,
+    /// Data URL of a picture.
+    pub url: Option<String>,
+}
+
+pub fn show(conn: &Connection, dir: &std::path::Path, run_id: &str, id: &str, viewer: Option<&str>) -> Result<Shown> {
+    check_viewer(conn, run_id, id, viewer)?;
+    let (name, mime): (String, String) =
+        conn.query_row("SELECT original_name, mime FROM attachments WHERE run_id=?1 AND id=?2", params![run_id, id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?.ok_or_else(|| CoreError::NotFound("attachment".into()))?;
+    let text = text_file(conn, run_id, id)?.map(|f| f.body);
+    let url = if text.is_none() { Some(data_url(conn, dir, run_id, id, viewer)?) } else { None };
+    Ok(Shown { name, mime, text, url })
+}
+
 /// Returns a data URL if `viewer` (None = operator) observed a message carrying the attachment.
 pub fn data_url(conn: &Connection, dir: &std::path::Path, run_id: &str, id: &str, viewer: Option<&str>) -> Result<String> {
     let row: Option<(String, String)> = conn
         .query_row("SELECT mime, stored_name FROM attachments WHERE run_id=?1 AND id=?2", params![run_id, id], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?;
     let Some((mime, stored)) = row else { return Err(CoreError::NotFound("attachment".into())) };
-    if let Some(v) = viewer {
-        let ok: Option<i64> = conn
-            .query_row(
-                "SELECT 1 FROM messages m JOIN observations o ON o.run_id=m.run_id AND o.observer_id=?3 AND o.kind='MESSAGE' AND json_extract(o.data_json,'$.message_id')=m.message_id
-                 WHERE m.run_id=?1 AND EXISTS (SELECT 1 FROM json_each(m.attachments_json) a WHERE a.value=?2) LIMIT 1",
-                params![run_id, id, v],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if ok.is_none() {
-            return Err(CoreError::NotFound("attachment".into()));
-        }
-    }
+    check_viewer(conn, run_id, id, viewer)?;
     if stored.contains(['/', '\\']) || stored.contains("..") {
         return Err(CoreError::Invalid("bad stored name".into()));
     }
