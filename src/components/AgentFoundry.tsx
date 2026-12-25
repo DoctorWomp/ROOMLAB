@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, errText } from "../lib/api";
 import { ALL_ACTIONS, type ActionKind, type AgentProfile, type Cognition, type RoomInfo, type SomaMode } from "../lib/schemas";
+import IconPicker from "./IconPicker";
 import { Modal, useNotify } from "./ui";
 
 const blank = (): AgentProfile => ({
@@ -57,7 +58,7 @@ export default function AgentFoundry({ runId, rooms, agentId, onClose, onSaved }
         )}
         <div className="grid3">
           <label className="field">Display name<input value={p.display_name} onChange={(e) => set("display_name", e.target.value)} maxLength={40} /></label>
-          <label className="field">Icon (emoji)<input value={p.icon} onChange={(e) => set("icon", e.target.value)} maxLength={8} /></label>
+          <IconPicker value={p.icon} onChange={(icon) => set("icon", icon)} />
           <label className="field">Agent ID {editing ? "(stable, read-only)" : "(optional)"}<input value={p.agent_id} disabled={editing} onChange={(e) => set("agent_id", e.target.value)} placeholder="auto from name" /></label>
         </div>
         <div className="grid3">

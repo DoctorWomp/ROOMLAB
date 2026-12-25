@@ -138,3 +138,15 @@ minutes. Nothing starts in controlled trials, while paused, or without a model. 
 same filter as its message on every turn: a file sent in private never reaches a public prompt. Its contents are marked as
 untrusted data, and it can't close its own data block. Space is shared out with the current message's files first, using the
 context size the server reports. Whatever is cut or left out is stated in the prompt, so an agent doesn't take a part for the whole. The current message's file is marked, because a model mixed up similar ones.
+
+**ADR-026 Silence, not duration, is failure.** A local model may need minutes for one reply, so a total time limit cut off
+replies that were being written. A request is now given up only when the server sends nothing for the time set. One failure
+costs one turn; the second in a row, or a server that is not there, sets the rest aside. They stay in the database as
+failed, and the user puts them back with one click. Nothing is retried by itself, so a broken server is not flooded.
+
+**ADR-027 The person comes first.** What agents say among themselves is only worth posting if it still fits. When the person
+speaks to the room, such turns are dropped, also while being written. Answers to the person are never dropped this way.
+
+**ADR-028 The room log tells the operator everything RoomLab knows, and nothing it doesn't keep.** It has private messages and
+instructions, because problems often lie there, so it needs the operator view and says so in the file. Hidden thinking is
+counted but was never stored, so it can't be shown.

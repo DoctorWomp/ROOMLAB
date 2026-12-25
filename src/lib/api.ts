@@ -14,7 +14,9 @@ export const api = {
   setViewRole: (role: S.ViewRole, acknowledge_contamination = false) => call<boolean>("set_view_role", { role, acknowledge_contamination }),
 
   providerTest: (base_url: string, api_key: string | null, remote_acknowledged: boolean) => call<S.ProviderHealth>("provider_test", { base_url, api_key, remote_acknowledged }),
-  providerSet: (patch: S.ProviderConfig & { api_key?: string | null }) => call<S.Settings>("provider_set", { patch }),
+  providerSet: (patch: S.ProviderConfig & { api_key?: string | null }) => call<S.Settings & { tried_again: number }>("provider_set", { patch }),
+  retryLost: (run_id: string) => call<number>("retry_lost", { run_id }),
+  setYourName: (name: string) => call<void>("set_your_name", { name }),
   setThinking: (mode: S.Thinking) => call<void>("set_thinking", { mode }),
   fitWindow: (widen: number) => call<void>("fit_window", { widen }),
   cancelInflight: () => call<void>("cancel_inflight"),
@@ -95,6 +97,7 @@ export const api = {
   aclGrant: (run_id: string, resource_id: string, principal_id: string) => call<string>("acl_grant", { run_id, resource_id, principal_id }),
 
   diagnostics: () => call<Record<string, any>>("diagnostics"),
+  exportRoomLog: (run_id: string, room_id: string) => call<string>("export_room_log", { run_id, room_id }),
   openFolder: (which: "data" | "exports" | "logs") => call<void>("open_folder", { which }),
 };
 

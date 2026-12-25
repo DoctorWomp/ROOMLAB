@@ -51,7 +51,7 @@ try {
     await page.getByRole("button", { name: "Create agent" }).click();
     await page.getByText("Agent Foundry").waitFor();
     await page.locator("label.field", { hasText: "Display name" }).locator("input").fill(name);
-    await page.locator("label.field", { hasText: "Icon" }).locator("input").fill(icon);
+    await page.getByLabel("Icon, or type your own").fill(icon);
     await page.locator("label.field", { hasText: "Persona" }).locator("textarea").fill("Warm, brief, curious. Answers in one or two sentences.");
     await page.locator("label.check", { hasText: "commons" }).locator("input").check();
     await page.getByRole("button", { name: "Create agent" }).last().click();

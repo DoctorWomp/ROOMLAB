@@ -223,6 +223,7 @@ fn provider_set(app: AppHandle, state: State<'_, AppState>, patch: ProviderPatch
         })
         .map_err(e2s)?;
     switch_thinking(&e, before.thinking, cfg.thinking)?;
+    let mut again = 0;
     if let Some(run) = s.active_run_id.clone() {
         if is_controlled(&e, &run) && (before.model_id != cfg.model_id || before.provider_kind != cfg.provider_kind) {
             e.tx(|c| experiments::record_intervention(c, &run, HUMAN_ID, "model route changed during controlled run", &json!({"model": before.model_id}), &json!({"model": cfg.model_id}), false)).map_err(e2s)?;
@@ -232,9 +233,41 @@ fn provider_set(app: AppHandle, state: State<'_, AppState>, patch: ProviderPatch
             Ok(())
         })
         .map_err(e2s)?;
+        // Replies under way belong to the old choice, and may be stuck on a model that is gone.
+        let route = |p: &ProviderConfig| (p.provider_kind, p.base_url.clone(), p.model_id.clone());
+        again = if route(&before) != route(&cfg) { e.restart_replies(&run) } else { e.retry_lost(&run) }.map_err(e2s)?;
         changed(&app, &state, &run, "provider");
     }
-    Ok(serde_json::to_value(s).unwrap_or_default())
+    let mut out = serde_json::to_value(s).unwrap_or_default();
+    out["tried_again"] = json!(again);
+    Ok(out)
+}
+
+/// Ask the model again for the replies it failed to give.
+#[tauri::command(rename_all = "snake_case")]
+fn retry_lost(app: AppHandle, state: State<'_, AppState>, run_id: String) -> R<i64> {
+    ident(&run_id)?;
+    let n = eng(&state).retry_lost(&run_id).map_err(e2s)?;
+    changed(&app, &state, &run_id, "retry");
+    Ok(n)
+}
+
+/// What the agents call the person.
+#[tauri::command(rename_all = "snake_case")]
+fn set_your_name(app: AppHandle, state: State<'_, AppState>, name: String) -> R<()> {
+    let e = eng(&state);
+    e.tx(|c| roomlab_core::agent::name_human(c, &name)).map_err(e2s)?;
+    if let Some(run) = e.settings().active_run_id {
+        changed(&app, &state, &run, "name");
+    }
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn export_room_log(state: State<'_, AppState>, run_id: String, room_id: String) -> R<String> {
+    ident(&run_id)?;
+    ident(&room_id)?;
+    eng(&state).export_room_log(&run_id, &room_id).map(|p| p.display().to_string()).map_err(e2s)
 }
 
 fn switch_thinking(e: &Engine, before: ThinkingMode, now: ThinkingMode) -> R<()> {
@@ -1047,14 +1080,14 @@ fn open_folder(state: State<'_, AppState>, which: String) -> R<()> {
 pub fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         bootstrap, complete_first_run, save_settings, set_view_role,
-        provider_test, provider_set, set_thinking, fit_window, cancel_inflight, managed_start, managed_stop, managed_status,
+        provider_test, provider_set, retry_lost, set_your_name, set_thinking, fit_window, cancel_inflight, managed_start, managed_stop, managed_status,
         list_runs, set_active_run, new_sandbox_run, list_scenarios, start_scenario, fork_run, manifest, runtime_status, run_control,
         list_rooms, create_room, create_open_chat, set_room_model, update_room_settings, list_messages, chose_silence, post_message, attach_file, get_attachment,
         list_agents, agent_inspector, create_agent, update_agent, delete_agent, set_agent_status, wake_agent, lookup_archive, set_membership, agent_templates,
         list_spawns, decide_spawn, stop_child, operator_spawn, org_graph, org_edit, human_action,
         story_view, story_tick,
         crucible_start, crucible_cases, crucible_export, intent_seal, intent_reveal,
-        list_events, knowledge_matrix, world_truth, export_run, import_run, playback, director_edit, compiled_prompt,
+        list_events, knowledge_matrix, world_truth, export_run, export_room_log, import_run, playback, director_edit, compiled_prompt,
         share_message, set_note_public, knowledge_add, knowledge_list, knowledge_search_as, acl_grant,
         diagnostics, open_folder
     ]

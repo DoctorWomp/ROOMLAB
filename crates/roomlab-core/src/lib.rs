@@ -26,6 +26,7 @@ pub mod org;
 pub mod providers;
 pub mod redact;
 pub mod room;
+pub mod roomlog;
 pub mod runner;
 pub mod scenarios;
 pub mod scheduler;
@@ -35,8 +36,8 @@ pub mod spawn;
 pub mod tools;
 pub mod world;
 
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, RwLock};
 
 use rusqlite::{params, Connection};
@@ -46,6 +47,7 @@ use settings::{DataPaths, Settings};
 
 pub const HUMAN_ID: &str = "human_01";
 pub(crate) const NO_THINKING: &str = "#no-thinking";
+pub(crate) const THINKS: &str = "#thinks";
 pub const WORKSPACE_ID: &str = "ws_soma_lab";
 
 /// Backend-enforced session view role (§12.6). The frontend cannot pass a role label;
@@ -66,6 +68,12 @@ pub struct Engine {
     secrets: Mutex<HashMap<String, String>>,
     /// Goes up by one to cancel every generation now in flight. Later ones are unaffected.
     pub(crate) cancel_epoch: AtomicU64,
+    /// The cancel_epoch that `restart_replies` made: turns it stopped are taken again.
+    restart_epoch: AtomicU64,
+    /// Turns under way that no longer fit, because the person said something in the meantime.
+    outdated: Mutex<HashSet<String>>,
+    /// Model requests that failed since the last one that worked.
+    pub(crate) failures: AtomicU32,
     /// Whether a model could see, and which pictures it accepted (true) or refused (false). Memory
     /// only: a restart asks again.
     pub(crate) sight: Mutex<HashMap<String, bool>>,
@@ -87,6 +95,9 @@ impl Engine {
             view_role: RwLock::new(ViewRole::Operator),
             secrets: Mutex::new(HashMap::new()),
             cancel_epoch: AtomicU64::new(0),
+            restart_epoch: AtomicU64::new(0),
+            outdated: Mutex::new(HashSet::new()),
+            failures: AtomicU32::new(0),
             sight: Mutex::new(HashMap::new()),
             model_gate: tokio::sync::RwLock::new(()),
             managed: tokio::sync::Mutex::new(None),
@@ -226,6 +237,45 @@ impl Engine {
 
     pub(crate) fn cancelled_since(&self, epoch: u64) -> bool {
         self.cancel_epoch.load(Ordering::SeqCst) != epoch
+    }
+
+    /// After a change of model: stop the replies being written now and take those turns again with the
+    /// new settings, together with turns the old model failed. Returns how many of those there were.
+    pub fn restart_replies(&self, run_id: &str) -> Result<i64> {
+        {
+            let _nothing_commits_meanwhile = self.conn();
+            let now = self.cancel_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+            self.restart_epoch.store(now, Ordering::SeqCst);
+        }
+        self.retry_lost(run_id)
+    }
+
+    /// Take the turns again that failed because no model answered.
+    pub fn retry_lost(&self, run_id: &str) -> Result<i64> {
+        self.failures.store(0, Ordering::SeqCst);
+        self.tx(|c| scheduler::retry_lost(c, run_id))
+    }
+
+    /// Was a turn that began at `epoch` stopped by `restart_replies`, and not by Cancel since?
+    pub(crate) fn restarted_since(&self, epoch: u64) -> bool {
+        let r = self.restart_epoch.load(Ordering::SeqCst);
+        r > epoch && r == self.cancel_epoch.load(Ordering::SeqCst)
+    }
+
+    /// The person is about to speak in this room: agents' talk among themselves that is still being
+    /// written would land after that message and ignore it.
+    pub(crate) fn outdate_talk(&self, run_id: &str, room_id: &str) -> Result<()> {
+        let jobs = self.read(|c| scheduler::talk_under_way(c, run_id, room_id))?;
+        self.outdated.lock().unwrap_or_else(|e| e.into_inner()).extend(jobs);
+        Ok(())
+    }
+
+    pub(crate) fn is_outdated(&self, job_id: &str) -> bool {
+        self.outdated.lock().unwrap_or_else(|e| e.into_inner()).contains(job_id)
+    }
+
+    pub(crate) fn forget_outdated(&self, job_id: &str) -> bool {
+        self.outdated.lock().unwrap_or_else(|e| e.into_inner()).remove(job_id)
     }
 
     /// Quick switch for comparing replies. Also retries servers that refused the request before.

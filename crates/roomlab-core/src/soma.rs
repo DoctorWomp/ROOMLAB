@@ -12,7 +12,7 @@ pub const SOMA_BRIEF: &str = "SOMA v0.5 expression brief (optional convention, n
 - Use expression to improve clarity and respect; never to manipulate or fabricate affection.
 - Overshoot reverses effect: default to minimal expression. Plain speech is always allowed.
 - Swatches: 🟡 warm · 🔵 calm · 🟣 considered · 🟠 caution/friction · 🔴 stop/boundary · ⚪ neutral.
-- A reaction lane is an ordered expressive trajectory of 3–5 states (e.g. 🤨 → 💡). Label its owner when ambiguous.
+- A reaction lane is an ordered expressive trajectory of 3–5 states (e.g. 🤨 → 💡). It goes only in the reaction_lane field, never in message_text.
 - Reactions are outward communications, not verified private feelings.
 - When interpretation is genuinely uncertain, say so: confidence COMMIT | LEAN | HELD_OPEN. HELD_OPEN is a valid answer.";
 
@@ -76,6 +76,36 @@ pub fn validate_lane(lane: &ReactionLane) -> Result<()> {
         return reject(ReasonCode::InvalidSchema, "CHARACTER lane requires owner_name");
     }
     Ok(())
+}
+
+/// A lane written at the end of the text, as "> Reaction lane: 🤨 → 💡" or "lane[Name]: 🤨 → 💡", becomes a
+/// real one. With expression off it is dropped if it has emoji, because only the arrows would be left;
+/// other text is kept as written.
+pub fn take_typed_lane(text: &str, mode: SomaMode) -> (String, Option<ReactionLane>) {
+    let same = || (text.to_string(), None);
+    let body = text.trim_end();
+    let line = body.rfind('\n').map_or(0, |i| i + 1);
+    // ASCII only, so positions stay the same.
+    let last = body[line..].to_ascii_lowercase();
+    let mark = |c: char| matches!(c, '>' | '*' | '_' | '`') || c.is_whitespace();
+    let start = if last.trim_start_matches(mark).starts_with("reaction lane") { Some(line) } else { last.rfind("lane[").map(|i| line + i) };
+    let Some(start) = start else { return same() };
+    // Not trimmed of marks at the end: a face such as *_* may end the lane.
+    let Some((_, rest)) = body[start..].split_once(':') else { return same() };
+    let rest = rest.trim_start_matches("**").trim();
+    if mode == SomaMode::Off && emoji_count(rest) == 0 {
+        return same();
+    }
+    let lane = ReactionLane { owner: LaneOwner::SomaExpression, owner_name: None, steps: parse_lane_text(rest) };
+    let before = body[..start].trim_end();
+    if before.is_empty() || (validate_lane(&lane).is_err() && steps_say_something(&lane.steps)) {
+        return same();
+    }
+    (before.to_string(), validate_lane(&lane).is_ok().then_some(lane))
+}
+
+fn steps_say_something(steps: &[String]) -> bool {
+    steps.iter().any(|s| s.chars().any(|c| c.is_alphanumeric()))
 }
 
 /// Apply the agent's expression mode to proposed output. Emoji beyond the mode budget are
@@ -142,8 +172,10 @@ fn collapse_spaces(s: &str) -> String {
 
 /// Parse "😤 → 😳 → 😮‍💨" into steps.
 pub fn parse_lane_text(s: &str) -> Vec<String> {
-    s.split(['→', '>', ','])
-        .map(|p| p.trim().trim_start_matches('-').trim().to_string())
+    // Faces such as -_- and >_< contain the same characters as a typed arrow.
+    let arrow = ["→", "->", " > ", ","].into_iter().find(|a| s.contains(a)).unwrap_or("→");
+    s.split(arrow)
+        .map(|p| p.trim().to_string())
         .filter(|p| !p.is_empty())
         .collect()
 }

@@ -98,7 +98,7 @@ pub fn ensure_agent(conn: &Connection, run_id: &str, id: &str) -> Result<()> {
         "arin" => p.knowledge.initial_beliefs.push(InitialBelief { claim: "The ancient map is genuine".into(), status: "BELIEVED".into(), source_ref: "family_lore".into() }),
         "agent_x" | "agent_y" | "agent_z" => {
             p.limits.turn_output_tokens = 300;
-            p.soma_mode = SomaMode::Off; // plain talk
+            p.soma_mode = SomaMode::Standard;
         }
         "sable" => p.character.social_axes = SocialAxes { sociability: 0.2, skepticism: 0.7, expressivity: 0.2 },
         "moth" => p.character.social_axes = SocialAxes { sociability: 0.5, skepticism: 0.85, expressivity: 0.55 },

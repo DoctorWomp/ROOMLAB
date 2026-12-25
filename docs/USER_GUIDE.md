@@ -55,7 +55,8 @@ A worker that answers only to its parent can't be messaged privately, because it
 - **L1 reactive:** model is called only when the agent is mentioned, messaged directly or briefed.
 - **L2 agentic:** model also gets group turns.
 Create/edit in the **Agent Foundry** (＋ agent / Edit). Description detail and behavioural rigidity
-are separate controls. Allowed actions are explicit grants — org rank grants nothing.
+are separate controls. **Icon:** pick one from the list, or click the box and press Windows + . for every emoji.
+Allowed actions are explicit grants — org rank grants nothing.
 Suspend makes an agent dormant (no compute; it still receives messages and wakes with that history).
 
 ## Rooms
@@ -64,7 +65,8 @@ Suspend makes an agent dormant (no compute; it still receives messages and wakes
   Sable often stays silent on purpose. The chat then says that Sable read your message and chose not to reply.
 - **Open chat:** a Commons room with Agent-X, Agent-Y and Agent-Z, three generalists for talking about anything. They
   answer you one after another, then each other: up to three more replies, fewer if they have nothing to add. After a
-  minute and a half of quiet, one may bring something up. That happens at most twice until you write again, and not if you
+  minute and a half of quiet, one may bring something up. When you write while they are talking among themselves, the line
+  being written is dropped, so the next replies are about what you just said. That happens at most twice until you write again, and not if you
   have been away for ten minutes, so they don't keep your graphics card busy alone. **Open conversation** at the top of a
   Commons room turns this on or off. With thinking off, the conversation flows much better.
 - **Guild:** post a task. The coordinator creates a task cluster and briefs specialists; the mediator
@@ -90,12 +92,34 @@ the run contaminated.
 Events (filterable, expandable JSON), Who knows what, Manifest, Playback (slider; no model calls),
 Metrics (measured p50/p95 from real calls only), Export/Import, Director (journaled interventions).
 
+## Debug log of a room
+
+**🧾 Export log** at the top of a room saves what was said and what was behind it, and opens the folder. Two files: `.md` to
+read or give to an AI, `.json` with everything. For each reply it shows why that agent had the turn, how long it waited and
+took, how much it read and wrote, how much of that was hidden thinking, and whether you wrote something in the meantime.
+Turns without a message, failures and changed settings are there too, and a table per agent. It includes private messages
+and the agents' instructions, so look before you share it. It never includes API keys, pictures or the contents of files,
+or what a model was thinking, which RoomLab doesn't keep.
+
 ## Inference settings
 
 Settings → Inference: Test /models lists the server's actual model ids. API keys are kept in memory
-only. Remote endpoints require ticking an explicit acknowledgement. If the provider fails, RoomLab
-reports `MODEL_UNAVAILABLE`, cancels queued model turns and never substitutes a model or invents a
-reply. Advanced → Managed llama-server starts your own llama-server bound to 127.0.0.1.
+only. Remote endpoints require ticking an explicit acknowledgement.
+
+**Changing the model.** Load it in LM Studio, then Settings → Test /models → **Save**. The one Save button covers everything
+on the page and says which model the agents use now; the top bar shows it too. If the model chosen here isn't the one the
+server has, a red line says so. Saving another model stops a reply that is stuck on the old one and asks again.
+
+**When the model fails**, RoomLab says so and never substitutes a model or invents a reply. One failed reply doesn't cost the
+others their turn; after two in a row, or if there is no server, the rest are set aside. Once the model is back, press
+**Try again** above the chat to get the missing replies.
+
+**Slow or stuck?** The usual cause is a graphics card that is full. Load the model with a context length of 32,768 and at
+most 4 parallel requests; RoomLab doesn't use more. A reply is only given up when the server has been silent for
+the time set under Advanced, never while it is still writing.
+
+**Your name.** Settings → You and new rooms → what the agents call you.
+Advanced → Managed llama-server starts your own llama-server bound to 127.0.0.1.
 
 **Thinking.** The 🧠 button next to Send turns the model's hidden thinking on or off for replies that haven't started
 yet. Each model reply shows how long it took and whether thinking was on, so you can ask the same question both ways and

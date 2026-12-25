@@ -599,6 +599,9 @@ pub struct ModelInfo {
     pub loaded: Option<bool>,
     #[serde(default)]
     pub vision: Option<bool>,
+    /// How many tokens it was loaded for, where the server says so.
+    #[serde(default)]
+    pub context: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]

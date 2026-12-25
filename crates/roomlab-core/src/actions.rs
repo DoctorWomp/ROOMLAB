@@ -35,6 +35,8 @@ pub struct ActionContext {
     pub questions: Vec<String>,
     /// Set for model turns: refuse to commit if Cancel was pressed since.
     pub cancel_epoch: Option<u64>,
+    /// The turn this belongs to, which may be outdated by now.
+    pub job_id: Option<String>,
 }
 
 pub fn new_request(run_id: &str, agent_id: &str, based_on: i64, action: ActionKind) -> ActionRequest {
@@ -56,7 +58,7 @@ impl Engine {
     /// Validate + apply an action. Rejections are journaled and returned as `accepted=false`.
     pub fn submit_action(&self, run_id: &str, req: &ActionRequest, ctx: &ActionContext) -> Result<ActionResult> {
         // Checked while holding the database, as Cancel does, so a cancelled turn can't slip in after it.
-        let apply = |c: &Connection| if ctx.cancel_epoch.is_some_and(|e| self.cancelled_since(e)) { Err(CoreError::Cancelled) } else { apply_in_tx(c, run_id, req, ctx) };
+        let apply = |c: &Connection| if ctx.cancel_epoch.is_some_and(|e| self.cancelled_since(e)) || ctx.job_id.as_deref().is_some_and(|j| self.is_outdated(j)) { Err(CoreError::Cancelled) } else { apply_in_tx(c, run_id, req, ctx) };
         match self.tx(apply) {
             Ok(r) => Ok(r),
             Err(CoreError::Rejected { code, message }) => self.tx(|c| record_rejection(c, run_id, req, ctx, code, &message)),
@@ -173,7 +175,9 @@ pub fn apply_in_tx(conn: &Connection, run_id: &str, req: &ActionRequest, ctx: &A
     if let Some(t) = text_of(&req) {
         let mode = if room::room_settings(conn, run_id, &ctx.room_id)?.soma_enabled { actor.soma_mode } else { SomaMode::Off };
         let mode = if actor.kind == AgentKind::Human { SomaMode::Expressive } else { mode };
-        let o = soma::apply_policy(mode, &t, req.reaction_lane.clone())?;
+        // Agents sometimes write their lane into the text instead of the field for it.
+        let (t, typed) = if actor.kind == AgentKind::Agent { soma::take_typed_lane(&t, mode) } else { (t, None) };
+        let o = soma::apply_policy(mode, &t, req.reaction_lane.clone().or(typed))?;
         req.message_text = Some(o.text);
         req.reaction_lane = o.lane;
         soma_adjust = o.adjustments;

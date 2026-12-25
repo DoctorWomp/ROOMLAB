@@ -4,6 +4,9 @@
 
 use std::sync::atomic::Ordering;
 
+/// Room for hidden thinking when a model turns out to need it and the setting leaves too little.
+pub const THINKING_ROOM: i64 = 4000;
+
 /// Most agents that can use the model at once, whatever the setting says.
 pub const MAX_PARALLEL: u32 = 4;
 
@@ -40,9 +43,21 @@ pub struct DraftUpdate {
     pub private_with: Option<String>,
 }
 
+/// The model reached its limit without writing a single visible word.
+fn ran_out(r: &openai_compat::GenResult) -> bool {
+    r.text.trim().is_empty() && r.finish_reason.as_deref() == Some("length")
+}
+
 fn mentions_thinking(e: &CoreError) -> bool {
     let m = e.to_string().to_lowercase();
     ["reasoning", "thinking", "chat_template"].iter().any(|w| m.contains(w))
+}
+
+/// The turn being worked on, and when it began: what decides whether it was stopped.
+#[derive(Clone, Copy)]
+struct Turn<'a> {
+    epoch: u64,
+    job_id: &'a str,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -170,17 +185,17 @@ impl Engine {
             let mut n = 0;
             if cancel_others {
                 n = c.execute(
-                    "UPDATE jobs SET status='CANCELLED', outcome='MODEL_UNAVAILABLE', finished_wall_ms=?2 WHERE run_id=?1 AND status='QUEUED'
+                    "UPDATE jobs SET status='CANCELLED', outcome=?3, finished_wall_ms=?2 WHERE run_id=?1 AND status='QUEUED'
                      AND agent_id IN (SELECT id FROM agents WHERE run_id=?1 AND cognition != 'L0_SCRIPTED')",
-                    params![run_id, now_ms()],
+                    params![run_id, now_ms(), scheduler::MODEL_UNAVAILABLE],
                 )?;
             }
             comms::post(c, run_id, PostSpec {
                 room_id: job.room_id.clone(),
                 author_id: "gateway".into(),
                 text: format!(
-                    "⚠ MODEL_UNAVAILABLE — {agent_name} could not get a model reply: {why}{} No response was invented. Fix the provider in Settings, or switch this agent to a Demo policy.",
-                    if n > 0 { format!(" {n} other queued model job(s) were cancelled.") } else { String::new() }
+                    "⚠ MODEL_UNAVAILABLE — {agent_name} could not get a model reply: {why}{} No response was invented. When the model is back, press Try again above the chat. You can also choose another model in Settings, or switch this agent to a Demo policy.",
+                    if n > 0 { format!(" {n} other turn(s) waiting for the model were set aside.") } else { String::new() }
                 ),
                 visibility: Some(AudienceScope::OperatorOnly),
                 system_origin: Some(OriginKind::System),
@@ -189,7 +204,7 @@ impl Engine {
             })?;
             Ok(())
         })?;
-        self.close_job(run_id, job, TurnOutcome::Failed, "FAILED", &format!("MODEL_UNAVAILABLE: {why}"), before)?;
+        self.close_job(run_id, job, TurnOutcome::Failed, "FAILED", &format!("{}: {why}", scheduler::MODEL_UNAVAILABLE), before)?;
         Ok(JobReport { job_id: job.job_id.clone(), agent_id: job.agent_id.clone(), room_id: job.room_id.clone(), outcome: "FAILED".into(), model_id: None, accepted: vec![], detail: why.into() })
     }
 
@@ -235,25 +250,47 @@ impl Engine {
             return self.execute_demo_job(run_id, job);
         }
         match self.run_model_job(run_id, job, &agent, epoch, on_draft).await {
-            Err(CoreError::Cancelled) => self.close_cancelled(run_id, job),
-            other => other,
+            Err(CoreError::Cancelled) => self.close_cancelled(run_id, job, epoch),
+            other => {
+                self.forget_outdated(&job.job_id);
+                other
+            }
         }
     }
 
-    fn close_cancelled(&self, run_id: &str, job: &Job) -> Result<JobReport> {
+    fn close_cancelled(&self, run_id: &str, job: &Job, epoch: u64) -> Result<JobReport> {
+        let outdated = self.forget_outdated(&job.job_id);
         let before = self.read(|c| events::current_seq(c, run_id))?;
         self.tx(|c| {
             c.execute("UPDATE provider_requests SET status='CANCELLED', wall_end_ms=?3 WHERE run_id=?1 AND job_id=?2 AND status='STARTED'", params![run_id, job.job_id, now_ms()])?;
             Ok(())
         })?;
+        let report = |outcome: &str, detail: &str| JobReport { job_id: job.job_id.clone(), agent_id: job.agent_id.clone(), room_id: job.room_id.clone(), outcome: outcome.into(), model_id: None, accepted: vec![], detail: detail.into() };
+        if outdated && !self.cancelled_since(epoch) {
+            self.close_job(run_id, job, TurnOutcome::SuppressedByPolicy, "STALE", scheduler::OUTDATED, before)?;
+            return Ok(report("OUTDATED", scheduler::OUTDATED));
+        }
+        if self.restarted_since(epoch) {
+            let detail = "the model settings changed while this was being written; it will be written again";
+            self.tx(|c| {
+                scheduler::log_turn(c, run_id, &job.agent_id, Some(&job.room_id), Some(&job.trigger_event_id), TurnOutcome::Queued, detail)?;
+                c.execute("UPDATE jobs SET status='QUEUED', started_wall_ms=NULL WHERE run_id=?1 AND job_id=?2", params![run_id, job.job_id])?;
+                Ok(())
+            })?;
+            return Ok(report("REQUEUED", detail));
+        }
         self.close_job(run_id, job, TurnOutcome::Failed, "CANCELLED", "generation cancelled by operator; nothing committed", before)?;
-        Ok(JobReport { job_id: job.job_id.clone(), agent_id: job.agent_id.clone(), room_id: job.room_id.clone(), outcome: "CANCELLED".into(), model_id: None, accepted: vec![], detail: "cancelled".into() })
+        Ok(report("CANCELLED", "cancelled"))
     }
 
-    /// Wait for something, unless Cancel is pressed first.
-    async fn unless_cancelled<T>(&self, epoch: u64, work: impl std::future::Future<Output = T>) -> Result<T> {
+    fn stopped(&self, t: Turn) -> bool {
+        self.cancelled_since(t.epoch) || self.is_outdated(t.job_id)
+    }
+
+    /// Wait for something, unless the turn is stopped first.
+    async fn unless_cancelled<T>(&self, turn: Turn<'_>, work: impl std::future::Future<Output = T>) -> Result<T> {
         let pressed = async {
-            while !self.cancelled_since(epoch) {
+            while !self.stopped(turn) {
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             }
         };
@@ -266,19 +303,20 @@ impl Engine {
 
     /// Ask once more after a reply that couldn't be used. None if the server didn't answer.
     #[allow(clippy::too_many_arguments)]
-    async fn ask_again(&self, epoch: u64, target: &providers::Target, first: &openai_compat::GenRequest, job: &Job, res: &mut openai_compat::GenResult, problem: &str, plain_ok: bool) -> Result<Option<ParseOutcome>> {
+    async fn ask_again(&self, turn: Turn<'_>, target: &providers::Target, first: &openai_compat::GenRequest, job: &Job, res: &mut openai_compat::GenResult, problem: &str, plain_ok: bool) -> Result<Option<ParseOutcome>> {
         let mut again = first.clone();
         again.max_tokens = job.token_ceiling.min(300) + target.reasoning_allowance;
         again.messages.push(ChatMsg { role: "assistant".into(), content: res.text.chars().take(2000).collect() });
         again.messages.push(ChatMsg { role: "user".into(), content: format!("That reply {problem}. Reply again with ONLY one JSON object of the required shape.") });
-        let Ok(r2) = self.unless_cancelled(epoch, openai_compat::chat_once(&target.endpoint, &again)).await? else { return Ok(None) };
+        let Ok(r2) = self.unless_cancelled(turn, openai_compat::chat_once(&target.endpoint, &again)).await? else { return Ok(None) };
         res.usage.completion_tokens = Some(res.usage.completion_tokens.unwrap_or(0) + r2.usage.completion_tokens.unwrap_or_else(|| estimate_tokens(&r2.text)));
         res.text = format!("{}\n--- repair ---\n{}", res.text, r2.text);
         Ok(Some(actions::parse_model_output(&r2.text, plain_ok)))
     }
 
     async fn run_model_job(&self, run_id: &str, job: &Job, agent: &auth::AgentRow, epoch: u64, on_draft: &mut (dyn FnMut(DraftUpdate) + Send)) -> Result<JobReport> {
-        let cancelled = || self.cancelled_since(epoch);
+        let turn = Turn { epoch, job_id: &job.job_id };
+        let cancelled = || self.stopped(turn);
         let s = self.settings();
         let (managed_base, managed_key) = {
             let mut g = self.managed.lock().await;
@@ -290,7 +328,7 @@ impl Engine {
             }
         };
         let key = if s.provider.provider_kind == ProviderKind::ManagedLocal { managed_key } else { self.secret("provider") };
-        let target = match providers::resolve(&agent.model_route, &s.provider, key, managed_base) {
+        let mut target = match providers::resolve(&agent.model_route, &s.provider, key, managed_base) {
             Ok(t) => t,
             Err(e) => {
                 let msg = match &e {
@@ -303,19 +341,19 @@ impl Engine {
         let plain_ok = self.read(|c| room::room_settings(c, run_id, &job.room_id))?.plain_text_as_speak;
         let first = self.read(|c| context::build(c, run_id, &agent.id, &job.room_id, Some(job)))?;
         let mut wanted = first.pictures;
-        let file_chars = if first.files.is_empty() { context::FILE_CHARS } else { self.unless_cancelled(epoch, self.file_space(run_id, job, &target)).await?? };
+        let file_chars = if first.files.is_empty() { context::FILE_CHARS } else { self.unless_cancelled(turn, self.file_space(run_id, job, &target)).await?? };
         let mut sees = false;
         let mut tries = 0;
         // Wait for the model, then look again: the chat may have moved on meanwhile. If that changed
         // which pictures belong to this turn, prepare them and queue again.
         let (mut prompt, picture_ids, pictures, _turn_at_the_model) = loop {
             tries += 1;
-            sees = sees || (!wanted.is_empty() && self.unless_cancelled(epoch, self.can_see(s.provider.pictures, &target)).await?);
-            let mut ready = if sees && !wanted.is_empty() { self.unless_cancelled(epoch, self.load_pictures(run_id, &target.model_id, &wanted)).await?? } else { vec![] };
-            let turn = if ready.is_empty() {
-                (Some(self.unless_cancelled(epoch, self.model_gate.read()).await?), None)
+            sees = sees || (!wanted.is_empty() && self.unless_cancelled(turn, self.can_see(s.provider.pictures, &target)).await?);
+            let mut ready = if sees && !wanted.is_empty() { self.unless_cancelled(turn, self.load_pictures(run_id, &target.model_id, &wanted)).await?? } else { vec![] };
+            let place = if ready.is_empty() {
+                (Some(self.unless_cancelled(turn, self.model_gate.read()).await?), None)
             } else {
-                (None, Some(self.unless_cancelled(epoch, self.model_gate.write()).await?))
+                (None, Some(self.unless_cancelled(turn, self.model_gate.write()).await?))
             };
             // In one read, so no permission can change between choosing the pictures and writing the text.
             let prompt = self.read(|c| {
@@ -333,7 +371,7 @@ impl Engine {
             }
             let ids: Vec<String> = ready.iter().map(|(id, _)| id.clone()).collect();
             let pictures: Vec<_> = ready.into_iter().enumerate().map(|(i, (_, data_url))| openai_compat::Picture { label: format!("Picture {}:", i + 1), data_url }).collect();
-            break (prompt, ids, pictures, turn);
+            break (prompt, ids, pictures, place);
         };
         let mut picture_status = match (prompt.pictures.is_empty(), sees, pictures.is_empty()) {
             (true, ..) => "NONE",
@@ -347,10 +385,15 @@ impl Engine {
         let started = now_ms();
         let enqueued_at = job.enqueued_wall_ms.max(0);
         let host = url::Url::parse(&target.endpoint.base_url).ok().and_then(|u| u.host_str().map(|h| format!("{h}:{}", u.port_or_known_default().unwrap_or(0))));
-        let max_tokens = job.token_ceiling + target.reasoning_allowance;
         let thinking = self.read(|c| crate::agent::get_profile(c, run_id, &agent.id))?.thinking.unwrap_or(s.provider.thinking);
         let no_thinking_key = format!("{}{}", target.model_id, crate::NO_THINKING);
         let no_thinking = thinking == ThinkingMode::Off && self.sight(&no_thinking_key) != Some(false);
+        // This model has been seen to think before it answers.
+        let thinks_key = format!("{}{}", target.model_id, crate::THINKS);
+        if !no_thinking && self.sight(&thinks_key) == Some(true) {
+            target.reasoning_allowance = target.reasoning_allowance.max(THINKING_ROOM);
+        }
+        let max_tokens = job.token_ceiling + target.reasoning_allowance;
         let mut sampling = json!({"thinking": if no_thinking { ThinkingMode::Off } else { ThinkingMode::On }, "thinking_setting": thinking, "temperature": target.temperature, "max_tokens": max_tokens, "visible_ceiling": job.token_ceiling, "reasoning_allowance": target.reasoning_allowance});
         self.tx(|c| {
             c.execute(
@@ -364,6 +407,7 @@ impl Engine {
         let base = DraftUpdate { run_id: run_id.into(), job_id: job.job_id.clone(), agent_id: agent.id.clone(), agent_name: agent.display_name.clone(), room_id: job.room_id.clone(), text: String::new(), done: false, private_with };
         let mut refused: Option<String> = None;
         let mut thinking_refused: Option<String> = None;
+        let mut spent = 0;
         let res = loop {
             let mut acc = String::new();
             let mut cb = |d: &str| {
@@ -371,7 +415,16 @@ impl Engine {
                 on_draft(DraftUpdate { text: acc.clone(), ..base.clone() });
             };
             // Dropping the request closes the connection, so Cancel also works before the first word arrives.
-            match self.unless_cancelled(epoch, openai_compat::chat_stream(&target.endpoint, &gen, &cancelled, &mut cb)).await.and_then(|r| r) {
+            match self.unless_cancelled(turn, openai_compat::chat_stream(&target.endpoint, &gen, &cancelled, &mut cb)).await.and_then(|r| r) {
+                // It used up all its room thinking and never got to the answer. Give it more, now and from now on.
+                Ok(r) if ran_out(&r) && target.reasoning_allowance < THINKING_ROOM => {
+                    spent += r.usage.completion_tokens.unwrap_or(gen.max_tokens);
+                    self.note_sight(thinks_key.clone(), true);
+                    target.reasoning_allowance = THINKING_ROOM;
+                    gen.max_tokens = job.token_ceiling + THINKING_ROOM;
+                    sampling["max_tokens"] = json!(gen.max_tokens);
+                    sampling["reasoning_allowance"] = json!(THINKING_ROOM);
+                }
                 // Not every server knows how to skip thinking.
                 Err(e) if gen.no_thinking && openai_compat::is_refusal(&e) && (gen.pictures.is_empty() || mentions_thinking(&e)) => {
                     thinking_refused = Some(e.to_string());
@@ -397,11 +450,17 @@ impl Engine {
                     c.execute("UPDATE provider_requests SET status='FAILED', error=?3, wall_end_ms=?4 WHERE run_id=?1 AND id=?2", params![run_id, preq_id, e.to_string(), now_ms()])?;
                     Ok(())
                 })?;
-                return self.fail_model_job(run_id, job, &agent.display_name, &e.to_string(), true);
+                // One bad reply shouldn't cost the others their turn, unless the next one failed as well.
+                let again = self.failures.fetch_add(1, Ordering::SeqCst) > 0;
+                return self.fail_model_job(run_id, job, &agent.display_name, &e.to_string(), again || openai_compat::is_down(&e));
             }
         };
         if res.cancelled {
             return Err(CoreError::Cancelled);
+        }
+        self.failures.store(0, Ordering::SeqCst);
+        if spent > 0 {
+            res.usage.completion_tokens = Some(spent + res.usage.completion_tokens.unwrap_or_else(|| estimate_tokens(&res.text)));
         }
         for id in &picture_ids {
             let key = format!("{}/{id}", target.model_id);
@@ -441,10 +500,10 @@ impl Engine {
                 Ok(())
             })?;
         }
-        let reasoning_exhausted = res.text.trim().is_empty() && res.finish_reason.as_deref() == Some("length");
+        let reasoning_exhausted = ran_out(&res);
         if reasoning_exhausted {
             let why = format!(
-                "the model used its whole output budget ({} tokens{}) without a visible reply. Thinking models (e.g. Gemma 4, Qwen3) need a Reasoning allowance — set ~800–1500 in Settings → Inference.",
+                "the model used its whole output budget ({} tokens{}) without a visible reply. It spent all of it on hidden thinking. Raise the Reasoning allowance in Settings, or turn Thinking off below the chat.",
                 res.usage.completion_tokens.map(|c| c.to_string()).unwrap_or_else(|| "?".into()),
                 res.usage.reasoning_tokens.map(|r| format!(", {r} hidden reasoning")).unwrap_or_default()
             );
@@ -480,12 +539,12 @@ impl Engine {
         let mut repaired = false;
         if let Some(problem) = problem {
             repaired = true;
-            if let Some(p) = self.ask_again(epoch, &target, &gen, job, &mut res, &problem, plain_ok).await? {
+            if let Some(p) = self.ask_again(turn, &target, &gen, job, &mut res, &problem, plain_ok).await? {
                 parsed = p;
             }
         }
         let resolved_model = res.model.clone().unwrap_or_else(|| target.model_id.clone());
-        let ctx = ActionContext { room_id: job.room_id.clone(), chain_depth: job.chain_depth, is_demo: false, model_id: Some(resolved_model.clone()), trigger_event_id: Some(job.trigger_event_id.clone()), private_with: job.private_with.clone(), questions, cancel_epoch: Some(epoch) };
+        let ctx = ActionContext { room_id: job.room_id.clone(), chain_depth: job.chain_depth, is_demo: false, model_id: Some(resolved_model.clone()), trigger_event_id: Some(job.trigger_event_id.clone()), private_with: job.private_with.clone(), questions, cancel_epoch: Some(epoch), job_id: Some(job.job_id.clone()) };
         let before = self.read(|c| events::current_seq(c, run_id))?;
         let execute = |parsed: ParseOutcome, raw: &str| -> Result<(Option<ActionResult>, &'static str)> { Ok(match parsed {
             ParseOutcome::Action(a) => (Some(self.submit_action(run_id, &actions::to_request(run_id, &agent.id, prompt.built_seq, a), &ctx)?), "ACTION"),
@@ -512,7 +571,7 @@ impl Engine {
         let unusable = result.as_ref().filter(|r| !r.accepted && (r.reason_code == ReasonCode::InvalidSchema || r.reason_code == ReasonCode::TargetUnknown && (owes_answer || used_tool))).map(|r| r.detail.clone().unwrap_or_default());
         if let Some(why) = unusable.filter(|_| !repaired) {
             repaired = true;
-            if let Some(p) = self.ask_again(epoch, &target, &gen, job, &mut res, &format!("could not be carried out ({why}). Don't try the same action again: use what you were given above, work it out yourself and answer in words with SPEAK"), plain_ok).await? {
+            if let Some(p) = self.ask_again(turn, &target, &gen, job, &mut res, &format!("could not be carried out ({why}). Don't try the same action again: use what you were given above, work it out yourself and answer in words with SPEAK"), plain_ok).await? {
                 said_nothing = silent(&p);
                 (result, parse_status) = execute(p, &res.text)?;
             }

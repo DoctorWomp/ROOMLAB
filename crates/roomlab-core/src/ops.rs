@@ -201,6 +201,9 @@ impl Engine {
             let mid = self.read(|c| Ok(c.query_row("SELECT message_id FROM messages WHERE run_id=?1 AND author_id=?2 ORDER BY seq DESC LIMIT 1", params![run_id, HUMAN_ID], |r| r.get::<_, String>(0))?))?;
             return self.read(|c| comms::get_message(c, run_id, &mid));
         }
+        if visibility == AudienceScope::RoomMembers {
+            self.outdate_talk(run_id, room_id)?;
+        }
         let mid = self.tx(|c| {
             let p = comms::post(c, run_id, PostSpec {
                 room_id: room_id.into(),

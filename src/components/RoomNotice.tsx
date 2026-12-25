@@ -25,6 +25,19 @@ export default function RoomNotice({ runId, room, provider, status, operator, on
     );
   }
 
+  const lost = s?.lost_turns.filter((t) => t.room_id === room.id) ?? [];
+  if (lost.length) {
+    const names = [...new Set(lost.map((t) => t.agent_name))];
+    const why = lost.find((t) => t.why)?.why;
+    return (
+      <div className="banner err row">
+        <span className="grow"><b>{list(names)} couldn’t answer you</b>, because the model didn’t respond.{why && <span className="small"> {why}</span>}</span>
+        {operator && <button className="btn sm primary" onClick={() => run(() => api.retryLost(runId), "Asking the model again")}>Try again</button>}
+        {operator && <button className="btn sm" onClick={onSettings}>Settings</button>}
+      </div>
+    );
+  }
+
   const scripted = room.members.filter((m) => m.kind === "AGENT" && m.cognition === "L0_SCRIPTED" && !m.parent_agent_id && m.status !== "ARCHIVED").map((m) => m.display_name);
   if (!scripted.length || kept[key] || localStorage.getItem(key)) return null;
   const connected = provider.provider_kind !== "DEMO";

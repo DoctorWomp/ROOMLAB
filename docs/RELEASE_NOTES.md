@@ -1,4 +1,15 @@
-# RoomLab 0.1.0-beta.5.1 — release notes
+# RoomLab 0.1.0-beta.6 — release notes
+
+- Choosing another model in Settings now really switches to it, and frees a reply that was stuck on the old one.
+- When the model fails, the other agents go on. **Try again** above the chat brings back the replies you missed.
+- Slow replies are no longer cut off while they are being written.
+- Text boxes keep the focus, and an agent's icon can be picked from a list.
+- **🧾 Export log** at the top of a room saves the chat with the mechanics behind it. It contains private messages.
+- New Agent-X, Agent-Y and Agent-Z use emoji and reaction lanes. You can choose the name agents call you by.
+
+Update the same way as described for beta.2 below. The database format is unchanged since beta.5.
+
+# 0.1.0-beta.5.1
 
 - Settings now starts with an About section: the version, and the folder RoomLab is running from.
 - A new sandbox always opens in Commons. In beta.5 it sometimes opened in the open chat.

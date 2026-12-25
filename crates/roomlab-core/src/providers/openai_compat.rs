@@ -23,9 +23,15 @@ impl Endpoint {
         format!("{}/{}", self.base_url.trim_end_matches('/'), path.trim_start_matches('/'))
     }
     fn client(&self, timeout: Duration) -> Result<reqwest::Client> {
-        reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(5))
-            .timeout(timeout)
+        Self::build(reqwest::Client::builder().timeout(timeout))
+    }
+    /// For replies: gives up when nothing arrives for this long, however long the whole reply takes.
+    /// A slow model that is still writing is working, not broken.
+    fn patient_client(&self) -> Result<reqwest::Client> {
+        Self::build(reqwest::Client::builder().read_timeout(Duration::from_secs(self.timeout_secs.max(5))))
+    }
+    fn build(b: reqwest::ClientBuilder) -> Result<reqwest::Client> {
+        b.connect_timeout(Duration::from_secs(5))
             .no_proxy()
             .build()
             .map_err(|e| CoreError::Provider(e.to_string()))
@@ -56,7 +62,7 @@ pub fn diagnose(base_url: &str, e: &reqwest::Error) -> String {
             "No server is listening at {base_url}. LM Studio: open the Developer tab and Start Server (default http://127.0.0.1:1234/v1). Ollama: run `ollama serve` (http://127.0.0.1:11434/v1). Or keep using Demo Mode."
         )
     } else if e.is_timeout() {
-        format!("{base_url} did not answer in time. The model may still be loading, or the server is busy.")
+        format!("{base_url} did not answer in time. The model may still be loading, or the graphics card is out of memory: reload the model with a smaller context length.")
     } else if let Some(s) = e.status() {
         match s.as_u16() {
             401 | 403 => "The server requires an API key (401/403).".into(),
@@ -82,7 +88,7 @@ pub async fn list_models(ep: &Endpoint) -> Result<Vec<ModelInfo>> {
     let r = ep.auth(c.get(ep.url("models"))).send().await.map_err(|e| CoreError::Provider(diagnose(&ep.base_url, &e)))?;
     let r = r.error_for_status().map_err(|e| CoreError::Provider(diagnose(&ep.base_url, &e)))?;
     let m: ModelsResp = r.json().await.map_err(|e| CoreError::Provider(format!("unexpected /models response: {e}")))?;
-    Ok(m.data.into_iter().map(|d| ModelInfo { id: d.id, loaded: None, vision: None }).collect())
+    Ok(m.data.into_iter().map(|d| ModelInfo { id: d.id, loaded: None, vision: None, context: None }).collect())
 }
 
 /// LM Studio native status (optional; generic servers won't have it — never assumed).
@@ -102,6 +108,7 @@ pub async fn lmstudio_loaded_models(ep: &Endpoint) -> Option<Vec<ModelInfo>> {
                     id: m.get("id")?.as_str()?.to_string(),
                     loaded: m.get("state").and_then(|s| s.as_str()).map(|s| s == "loaded"),
                     vision: m.get("type").and_then(|t| t.as_str()).map(|t| t == "vlm"),
+                    context: m.get("loaded_context_length").and_then(|n| n.as_i64()),
                 })
             })
             .collect(),
@@ -154,6 +161,7 @@ pub async fn health(ep: &Endpoint) -> ProviderHealth {
                     if let Some(n) = native.iter().find(|n| n.id == m.id) {
                         m.loaded = n.loaded;
                         m.vision = n.vision;
+                        m.context = n.context;
                     }
                 }
             }
@@ -258,9 +266,14 @@ pub fn is_refusal(e: &CoreError) -> bool {
 }
 const STREAM_ERROR: &str = "The model server reported an error: ";
 
+/// There is no server, or it has no model: nobody else's turn would fare better right now.
+pub fn is_down(e: &CoreError) -> bool {
+    matches!(e, CoreError::Provider(m) if m.starts_with("No server is listening") || m.contains("No models loaded"))
+}
+
 /// Streaming chat completion. `on_delta` receives each content fragment as it arrives.
 pub async fn chat_stream(ep: &Endpoint, req: &GenRequest, cancelled: &(dyn Fn() -> bool + Send + Sync), on_delta: &mut (dyn FnMut(&str) + Send)) -> Result<GenResult> {
-    let c = ep.client(Duration::from_secs(ep.timeout_secs.max(5)))?;
+    let c = ep.patient_client()?;
     let body = req.body(ep, true);
     let t0 = Instant::now();
     let resp = ep.auth(c.post(ep.url("chat/completions")).json(&body)).send().await.map_err(|e| CoreError::Provider(diagnose(&ep.base_url, &e)))?;
@@ -322,25 +335,7 @@ pub async fn chat_stream(ep: &Endpoint, req: &GenRequest, cancelled: &(dyn Fn() 
     Ok(out)
 }
 
-/// Non-streaming completion (used for the single bounded repair request).
+/// The same without following along (used for the single bounded repair request).
 pub async fn chat_once(ep: &Endpoint, req: &GenRequest) -> Result<GenResult> {
-    let c = ep.client(Duration::from_secs(ep.timeout_secs.max(5)))?;
-    let body = req.body(ep, false);
-    let t0 = Instant::now();
-    let resp = ep.auth(c.post(ep.url("chat/completions")).json(&body)).send().await.map_err(|e| CoreError::Provider(diagnose(&ep.base_url, &e)))?;
-    let resp = resp.error_for_status().map_err(|e| CoreError::Provider(diagnose(&ep.base_url, &e)))?;
-    let v: Value = resp.json().await.map_err(|e| CoreError::Provider(e.to_string()))?;
-    Ok(GenResult {
-        text: v.pointer("/choices/0/message/content").and_then(|c| c.as_str()).unwrap_or("").to_string(),
-        model: v.get("model").and_then(|m| m.as_str()).map(String::from),
-        usage: Usage {
-            prompt_tokens: v.pointer("/usage/prompt_tokens").and_then(|x| x.as_i64()),
-            completion_tokens: v.pointer("/usage/completion_tokens").and_then(|x| x.as_i64()),
-            reasoning_tokens: v.pointer("/usage/completion_tokens_details/reasoning_tokens").and_then(|x| x.as_i64()),
-        },
-        first_token_ms: None,
-        total_ms: t0.elapsed().as_millis() as i64,
-        finish_reason: v.pointer("/choices/0/finish_reason").and_then(|f| f.as_str()).map(String::from),
-        cancelled: false,
-    })
+    chat_stream(ep, req, &|| false, &mut |_| {}).await
 }

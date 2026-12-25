@@ -1,5 +1,25 @@
 # RoomLab test report
 
+## 0.1.0-beta.6 — 2026-12-25 (agents that stopped answering, model switching, debug log)
+
+| Suite | Result |
+|---|---|
+| Rust core + integration | **173 passed, 0 failed** (17 new in `p6_steady_chat.rs`) |
+| Frontend unit | **12 passed** |
+| GUI smoke on the packaged `RoomLab.exe` (demo) | **27/27 checks passed** |
+| GUI with a stand-in model server, `steady_chat.mjs` (new) | **9/9 checks passed**: focus, icons, switching models, Try again, log export |
+| GUI with Gemma 4 26B in LM Studio, `open_chat.mjs` / `real_model.mjs` | **5/5** and **13/13 checks passed** |
+| New code broken on purpose in 21 ways | all caught. One was missed at first, so a test was added for it |
+
+**A rude agent among the others.** The chat that led to this release was repeated once with Gemma, thinking off: Agent-X, Agent-Y
+and Agent-Z, then an Agent-C told to provoke and gaslight. All four kept answering, 17 replies to three messages, about 5 seconds
+of model time each. A first run showed the agents copying RoomLab's own notation for reaction lanes into their messages
+(`lane[Agent-Z]: …`); that is fixed, and the second run had none. This was read by eye, not scored.
+
+**Not tested:** the slowdown on a full graphics card was not provoked again. It was traced from the chat's records and the
+server's log, and its effects (slow, failing and stuck replies) are tested with the stand-in server. These runs used the same
+160,000-token context, with short chats.
+
 ## 0.1.0-beta.5.1 — 2026-12-25 (version shown in Settings)
 
 Rust core **156 passed, 0 failed**; frontend unit **12 passed**; GUI smoke **27/27 checks passed**. An earlier smoke run failed and

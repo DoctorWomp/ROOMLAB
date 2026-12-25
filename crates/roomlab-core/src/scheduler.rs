@@ -32,6 +32,10 @@ pub const QUIET_MS: i64 = 90 * 1000;
 pub const CHAT_OVER_MS: i64 = 10 * 60 * 1000;
 /// Why an agent gets a turn when nobody has said anything for a while.
 pub const QUIET_ROOM: &str = "the chat went quiet";
+/// Why an agent gets a turn after the human spoke to the room.
+pub const GROUP_TURN: &str = "group turn offered (human message)";
+/// How the outcome of a turn begins when no model answered.
+pub const MODEL_UNAVAILABLE: &str = "MODEL_UNAVAILABLE";
 /// Why an agent gets a turn after another agent spoke in an open chat.
 pub const CONVERSATION: &str = "conversation";
 /// Why an agent gets a turn after using a tool.
@@ -343,6 +347,14 @@ pub fn offer_opener(conn: &Connection, run_id: &str, now: i64) -> Result<Option<
     };
     for room_id in rooms {
         let Some(human) = last_human_seq(conn, run_id, &room_id)? else { continue };
+        // Don't let agents start talking to a model that isn't answering.
+        let failed: bool = conn
+            .query_row("SELECT COALESCE(outcome LIKE ?3 || '%',0) FROM jobs WHERE run_id=?1 AND room_id=?2 AND finished_wall_ms IS NOT NULL ORDER BY finished_wall_ms DESC LIMIT 1", params![run_id, room_id, MODEL_UNAVAILABLE], |r| r.get(0))
+            .optional()?
+            .unwrap_or(false);
+        if failed {
+            continue;
+        }
         let (busy, last): (i64, Option<i64>) = conn.query_row(
             "SELECT COALESCE(SUM(status IN ('QUEUED','RUNNING')),0), MAX(MAX(enqueued_wall_ms, COALESCE(finished_wall_ms,0))) FROM jobs WHERE run_id=?1 AND room_id=?2",
             params![run_id, room_id],
@@ -386,6 +398,13 @@ pub fn on_message(conn: &Connection, run_id: &str, posted: &Posted) -> Result<Ve
     let next = if open && m.author_kind == OriginKind::Agent { Some(listeners(conn, run_id, m, &mentions)?) } else { None };
     // Naming someone asks them. Everyone else would only use up the model's time.
     let someone_named = author_is_human && mentions.iter().any(|x| x != crate::HUMAN_ID);
+    if open && author_is_human {
+        // Agents' talk that hasn't begun yet: the human's message comes first now.
+        conn.execute(
+            "UPDATE jobs SET status='STALE', outcome=?5, finished_wall_ms=?6 WHERE run_id=?1 AND room_id=?2 AND status='QUEUED' AND private_with IS NULL AND reason IN (?3,?4)",
+            params![run_id, m.room_id, CONVERSATION, QUIET_ROOM, OUTDATED, now_ms()],
+        )?;
+    }
     let mut jobs = vec![];
     for rid in &posted.delivered_to {
         if rid == &m.author_id {
@@ -401,7 +420,8 @@ pub fn on_message(conn: &Connection, run_id: &str, posted: &Posted) -> Result<Ve
         let (eligible, prio, why) = if is_child {
             (from_parent || mentioned, PRIO_TASK, "parent instruction")
         } else if let Some(next) = &next {
-            (next.contains(rid), PRIO_GROUP, CONVERSATION)
+            let on = next.contains(rid);
+            (on, PRIO_GROUP, if on { CONVERSATION } else { "not next in the conversation" })
         } else if direct {
             (true, if author_is_human { PRIO_HUMAN_DIRECT } else { PRIO_TASK }, "direct message")
         } else if mentioned {
@@ -412,7 +432,7 @@ pub fn on_message(conn: &Connection, run_id: &str, posted: &Posted) -> Result<Ve
             // L1 REACTIVE: model invoked only on mention / direct / task boundary (§8.3).
             (false, PRIO_AMBIENT, "L1 reactive: not mentioned")
         } else if author_is_human && matches!(kind, RoomKind::Commons | RoomKind::Guild) && m.author_kind != OriginKind::World {
-            (true, PRIO_GROUP, "group turn offered (human message)")
+            (true, PRIO_GROUP, GROUP_TURN)
         } else {
             (false, PRIO_AMBIENT, "not addressed")
         };
@@ -436,6 +456,63 @@ pub fn on_message(conn: &Connection, run_id: &str, posted: &Posted) -> Result<Ve
         }
     }
     Ok(jobs)
+}
+
+/// Why agents' talk among themselves was dropped.
+pub const OUTDATED: &str = "OUTDATED: the person spoke in the meantime";
+
+/// Turns being written now that only continue the agents' own talk in an open chat.
+pub fn talk_under_way(conn: &Connection, run_id: &str, room_id: &str) -> Result<Vec<String>> {
+    let mut st = conn.prepare("SELECT job_id FROM jobs WHERE run_id=?1 AND room_id=?2 AND status='RUNNING' AND private_with IS NULL AND reason IN (?3,?4)")?;
+    let v = st.query_map(params![run_id, room_id, CONVERSATION, QUIET_ROOM], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(v)
+}
+
+/// A reply the human is still waiting for because no model answered.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct LostTurn {
+    pub job_id: String,
+    pub agent_id: String,
+    pub agent_name: String,
+    pub room_id: String,
+    pub why: String,
+}
+
+/// Turns answering the human that failed for want of a model. A question to one agent is settled once
+/// that agent has said something in the room since; an offer to the whole room once it had any later
+/// turn, even if it chose silence. Of several such offers only the last counts.
+pub fn lost_turns(conn: &Connection, run_id: &str) -> Result<Vec<LostTurn>> {
+    let mut st = conn.prepare(
+        "SELECT j.job_id, j.agent_id, a.display_name, j.room_id, j.outcome FROM jobs j JOIN agents a ON a.run_id=j.run_id AND a.id=j.agent_id
+         WHERE j.run_id=?1 AND j.status IN ('FAILED','CANCELLED') AND j.outcome LIKE ?2 || '%' AND a.status='ACTIVE'
+           AND (j.priority=?3 OR j.reason IN (?4,?5))
+           AND EXISTS (SELECT 1 FROM memberships m WHERE m.run_id=j.run_id AND m.room_id=j.room_id AND m.agent_id=j.agent_id)
+           AND NOT EXISTS (SELECT 1 FROM jobs k WHERE k.run_id=j.run_id AND k.agent_id=j.agent_id AND k.room_id=j.room_id AND k.job_id<>j.job_id AND k.private_with IS j.private_with
+                 AND ((k.status='DONE' AND k.finished_wall_ms>=j.finished_wall_ms AND (j.reason=?4 OR k.outcome LIKE '%message msg_%'))
+                   OR (j.reason=?4 AND k.enqueued_seq>j.enqueued_seq AND (k.priority=?3 OR k.reason=?4))))
+         ORDER BY j.enqueued_seq, j.agent_id",
+    )?;
+    let v = st
+        .query_map(params![run_id, MODEL_UNAVAILABLE, PRIO_HUMAN_DIRECT, GROUP_TURN, TOOL_RESULT], |r| {
+            Ok(LostTurn { job_id: r.get(0)?, agent_id: r.get(1)?, agent_name: r.get(2)?, room_id: r.get(3)?, why: r.get::<_, String>(4)?.trim_start_matches(MODEL_UNAVAILABLE).trim_start_matches(": ").trim_start_matches("provider error: ").to_string() })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(v)
+}
+
+/// Put those turns back in the queue. Not in controlled trials, which must stay repeatable.
+pub fn retry_lost(conn: &Connection, run_id: &str) -> Result<i64> {
+    let live: bool = conn.query_row("SELECT mode<>'PLAYBACK' AND session_type<>'CONTROLLED_TRIAL' FROM experiment_runs WHERE id=?1", params![run_id], |r| r.get(0))?;
+    let lost = if live { lost_turns(conn, run_id)? } else { vec![] };
+    let now = now_ms();
+    for t in &lost {
+        conn.execute(
+            "UPDATE jobs SET status='QUEUED', outcome=NULL, started_wall_ms=NULL, finished_wall_ms=NULL, enqueued_wall_ms=?3, deadline_wall_ms=?4 WHERE run_id=?1 AND job_id=?2",
+            params![run_id, t.job_id, now, now + QUESTION_DEADLINE_MS],
+        )?;
+        events::append(conn, run_id, NewEvent::new(EventType::JobQueued, OriginKind::System, "scheduler", AudienceScope::OperatorOnly, json!({"job_id": t.job_id, "agent_id": t.agent_id, "reason": "tried again after the model failed"})).room(&t.room_id))?;
+    }
+    Ok(lost.len() as i64)
 }
 
 fn row_job(r: &rusqlite::Row) -> rusqlite::Result<Job> {
@@ -625,6 +702,8 @@ pub struct RuntimeStatus {
     pub last_seq: i64,
     pub sim_time_ms: i64,
     pub errors: i64,
+    /// Replies the human is still waiting for because no model answered.
+    pub lost_turns: Vec<LostTurn>,
 }
 
 pub fn runtime_status(conn: &Connection, run_id: &str) -> Result<RuntimeStatus> {
@@ -657,6 +736,7 @@ pub fn runtime_status(conn: &Connection, run_id: &str) -> Result<RuntimeStatus> 
     s.running_jobs = count("SELECT COUNT(*) FROM jobs WHERE run_id=?1 AND status='RUNNING'")?;
     s.failed_jobs = count("SELECT COUNT(*) FROM jobs WHERE run_id=?1 AND status='FAILED'")?;
     s.spawn_pending_approval = count("SELECT COUNT(*) FROM spawn_requests WHERE run_id=?1 AND state='AWAIT_APPROVAL'")?;
+    s.lost_turns = lost_turns(conn, run_id)?;
     s.errors = count("SELECT COUNT(*) FROM events WHERE run_id=?1 AND event_type IN ('INFERENCE_FAILED')")?;
     Ok(s)
 }

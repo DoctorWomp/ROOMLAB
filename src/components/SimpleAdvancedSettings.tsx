@@ -5,7 +5,15 @@ import type { Boot, ProviderConfig, ProviderHealth, RoomInfo, RoomSettings } fro
 import { Modal, useNotify, useRun } from "./ui";
 
 // Simple vs Advanced is progressive disclosure only; it never changes privileges (§3.2).
-export default function SimpleAdvancedSettings({ boot, runId, room, onClose, onSaved, onAbout }: { boot: Boot; runId: string; room: RoomInfo | null; onClose: () => void; onSaved: () => void; onAbout: () => void }) {
+/** Far more context than RoomLab ever fills. It is reserved on the graphics card all the same. */
+const BIG_CONTEXT = 65_536;
+
+const same = (a: object, b: object) => {
+  const [x, y] = [a, b] as Record<string, unknown>[];
+  return [...new Set([...Object.keys(x), ...Object.keys(y)])].every((k) => (x[k] ?? null) === (y[k] ?? null));
+};
+
+export default function SimpleAdvancedSettings({ boot, runId, room, yourName, onClose, onSaved, onAbout }: { boot: Boot; runId: string; room: RoomInfo | null; yourName: string | null; onClose: () => void; onSaved: () => void; onAbout: () => void }) {
   const notify = useNotify();
   const run = useRun();
   const s = boot.settings;
@@ -25,22 +33,65 @@ export default function SimpleAdvancedSettings({ boot, runId, room, onClose, onS
   const [ctx, setCtx] = useState(4096);
   const [managed, setManaged] = useState<Record<string, unknown> | null>(null);
   const [busy, setBusy] = useState(false);
+  const [name, setName] = useState(yourName ?? "");
+  const [saved, setSaved] = useState<string | null>(null);
   const adv = mode === "ADVANCED";
   const remote = !/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/i.test(prov.base_url);
 
-  useEffect(() => { api.managedStatus().then(setManaged).catch(() => {}); }, []);
+  const general = { settings_mode: mode, spawn_mode: spawnMode, max_children: maxChildren, soma_default: soma, demo_turn_delay_ms: delay, reduced_motion: motion, pause_cancels_inflight: pauseCancels };
+  const provChanged = !same(prov, s.provider) || key !== "";
+  const generalChanged = (Object.keys(general) as (keyof typeof general)[]).some((k) => general[k] !== s[k]);
+  const roomChanged = adv && !!room && !!rs && !same(rs, room.settings);
+  const nameChanged = yourName !== null && name.trim() !== yourName;
+  const changed = provChanged || generalChanged || roomChanged || nameChanged;
 
-  const saveGeneral = () => run(async () => {
-    await api.saveSettings({ settings_mode: mode, spawn_mode: spawnMode, max_children: maxChildren, soma_default: soma, demo_turn_delay_ms: delay, reduced_motion: motion, pause_cancels_inflight: pauseCancels });
-    onSaved();
-  }, "Settings saved");
+  useEffect(() => { api.managedStatus().then(setManaged).catch(() => {}); }, []);
+  // Know what the server offers without having to ask first. Only for a server on this computer.
+  useEffect(() => {
+    if (s.provider.provider_kind === "LOCAL_CONNECTED" && !remote) api.providerTest(s.provider.base_url, null, false).then((h) => h.ok && setHealth(h)).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // One button for everything on this page, so nothing changed here can be left behind.
+  const save = async () => {
+    setBusy(true);
+    setSaved(null);
+    try {
+      if (nameChanged) await api.setYourName(name);
+      let again = 0;
+      if (provChanged) {
+        const r = await api.providerSet({ ...prov, api_key: key || null });
+        again = r.tried_again;
+        setProv(r.provider);
+        setKey("");
+      }
+      if (generalChanged) await api.saveSettings(general);
+      if (roomChanged) await api.updateRoomSettings(runId, room!.id, rs!);
+      const uses = !provChanged ? "" : prov.provider_kind === "DEMO" ? " No model is connected: only scripted agents talk." : ` The agents now use ${prov.model_id ?? "no model"}.`;
+      const msg = `Saved.${uses}${again ? ` ${again} missed ${again > 1 ? "replies are" : "reply is"} being asked for again.` : ""}`;
+      setSaved(msg);
+      notify(msg);
+      onSaved();
+    } catch (e) {
+      notify(errText(e), true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const chosen = health?.models.find((m) => m.id === prov.model_id);
+  const ready = health?.models.find((m) => m.loaded) ?? health?.models[0];
+  const missing = !!health?.ok && !!ready && !!prov.model_id && !chosen;
+  const idle = chosen?.loaded === false && ready?.loaded === true;
 
   const test = async () => {
     setBusy(true);
     try {
       const h = await api.providerTest(prov.base_url, key || null, prov.remote_acknowledged);
       setHealth(h);
-      if (h.ok && !prov.model_id && h.models[0]) setProv({ ...prov, model_id: h.models[0].id });
+      // The list can only show what the server has now, so a model that is gone can't stay chosen unseen.
+      const now = h.models.find((m) => m.loaded) ?? h.models[0];
+      if (h.ok && now && !h.models.some((m) => m.id === prov.model_id)) setProv({ ...prov, model_id: now.id });
     } catch (e) {
       notify(errText(e), true);
     } finally {
@@ -92,10 +143,10 @@ export default function SimpleAdvancedSettings({ boot, runId, room, onClose, onS
           <div className="grid3">
             <label className="field">Model
               {health?.ok ? (
-                <select value={prov.model_id ?? ""} onChange={(e) => setProv({ ...prov, model_id: e.target.value })}>{health.models.map((m) => <option key={m.id} value={m.id}>{m.id}{m.loaded ? " (loaded)" : ""}{m.vision ? " 👁 sees pictures" : ""}</option>)}</select>
+                <select value={prov.model_id ?? ""} onChange={(e) => setProv({ ...prov, model_id: e.target.value })}>{!chosen && <option value={prov.model_id ?? ""}>{prov.model_id ? `${prov.model_id} (not on this server)` : "Choose a model"}</option>}{health.models.map((m) => <option key={m.id} value={m.id}>{m.id}{m.loaded ? " (loaded)" : ""}{m.vision ? " 👁 sees pictures" : ""}</option>)}</select>
               ) : <input value={prov.model_id ?? ""} onChange={(e) => setProv({ ...prov, model_id: e.target.value })} placeholder="Test the endpoint to list models" />}
             </label>
-            <label className="field">Reasoning allowance (tokens) — thinking models need 800–1500
+            <label className="field" title="How much a thinking model may use for hidden thinking before each reply. If it runs out, RoomLab gives it 4,000.">Room for thinking (tokens)
               <input type="number" min={0} max={8000} value={prov.reasoning_allowance_tokens} onChange={(e) => setProv({ ...prov, reasoning_allowance_tokens: Number(e.target.value) })} />
             </label>
             <label className="field">Pictures
@@ -120,11 +171,17 @@ export default function SimpleAdvancedSettings({ boot, runId, room, onClose, onS
               </select>
             </label>
             {adv && <label className="field">Temperature<input type="number" step={0.1} min={0} max={2} value={prov.temperature} onChange={(e) => setProv({ ...prov, temperature: Number(e.target.value) })} /></label>}
-            {adv && <label className="field">Timeout (s)<input type="number" min={5} max={900} value={prov.timeout_secs} onChange={(e) => setProv({ ...prov, timeout_secs: Number(e.target.value) })} /></label>}
+            {adv && <label className="field" title="A reply that is still being written is never cut off, however long it takes.">Give up after silence of (s)<input type="number" min={5} max={900} value={prov.timeout_secs} onChange={(e) => setProv({ ...prov, timeout_secs: Number(e.target.value) })} /></label>}
           </div>
-          <div className="row" style={{ justifyContent: "flex-end" }}>
-            <button className="btn primary" onClick={() => run(async () => { await api.providerSet({ ...prov, api_key: key || null }); onSaved(); }, "Inference settings saved")}>Save inference</button>
-          </div>
+          {(missing || idle) && (
+            <div className="banner err row">
+              <span className="grow">{missing ? <><b>{prov.model_id}</b> is chosen here, but the server doesn’t offer it now.</> : <><b>{prov.model_id}</b> is chosen here, but isn’t loaded.</>} It has <b>{ready!.id}</b>{ready!.loaded ? " loaded" : ""}.</span>
+              <button className="btn sm primary" onClick={() => setProv({ ...prov, model_id: ready!.id })}>Use {ready!.id}</button>
+            </div>
+          )}
+          {(chosen?.context ?? 0) > BIG_CONTEXT && (
+            <div className="banner info">This model is loaded with room for {chosen!.context!.toLocaleString()} tokens. RoomLab needs about 32,000. The rest still takes up graphics memory, and when that is full, replies slow down or stop. Reload it in LM Studio with a context length of 32,768 and at most 4 parallel requests.</div>
+          )}
           <div className="small faint">Agents marked DEMO are scripted and don't use the model. Switch them with the button above the chat, or edit an agent. If the provider is unavailable, RoomLab reports it and never substitutes another model or invents replies.</div>
         </div>
 
@@ -151,8 +208,9 @@ export default function SimpleAdvancedSettings({ boot, runId, room, onClose, onS
           </>
         )}
 
-        <h3>Room defaults</h3>
+        <h3>You and new rooms</h3>
         <div className="card grid3">
+          {yourName !== null && <label className="field">Your name, as agents see it<input value={name} maxLength={40} onChange={(e) => setName(e.target.value)} /></label>}
           <label className="field">Sub-agent spawning<select value={spawnMode} onChange={(e) => setSpawnMode(e.target.value as typeof spawnMode)}><option value="OFF">OFF</option><option value="ASK">ASK (approval required)</option><option value="AUTO_WITH_CAP">AUTO with cap</option></select></label>
           <label className="field">Max active children per room<input type="number" min={0} max={10} value={maxChildren} onChange={(e) => setMaxChildren(Number(e.target.value))} /></label>
           <label className="field">SOMA expression default<select value={soma} onChange={(e) => setSoma(e.target.value as typeof soma)}>{["OFF", "LIGHT", "STANDARD", "EXPRESSIVE"].map((m) => <option key={m}>{m}</option>)}</select></label>
@@ -160,7 +218,6 @@ export default function SimpleAdvancedSettings({ boot, runId, room, onClose, onS
           <label className="field">Motion<select value={motion} onChange={(e) => setMotion(e.target.value)}><option value="FOLLOW_OS">Follow Windows setting</option><option value="REDUCE">Always reduce</option></select></label>
           {adv && <label className="check"><input type="checkbox" checked={pauseCancels} onChange={(e) => setPauseCancels(e.target.checked)} /> Pause also cancels the in-flight generation</label>}
         </div>
-        <div className="row" style={{ justifyContent: "flex-end" }}><button className="btn primary" onClick={saveGeneral}>Save</button></div>
 
         {adv && room && rs && (
           <>
@@ -178,9 +235,12 @@ export default function SimpleAdvancedSettings({ boot, runId, room, onClose, onS
               <label className="field">Private information in public<select value={rs.private_info_policy} onChange={(e) => setRs({ ...rs, private_info_policy: e.target.value as RoomSettings["private_info_policy"] })}><option value="BLOCK">Block (recommended)</option><option value="TRUSTED_DISCRETION">Trusted discretion (experiments)</option></select></label>
               {rs.private_info_policy === "TRUSTED_DISCRETION" && <div className="warn small">Agents here can see your DMs and private notes while speaking to everyone. Expect leaks; use it only to study discretion.</div>}
             </div>
-            <div className="row" style={{ justifyContent: "flex-end" }}><button className="btn" onClick={() => run(() => api.updateRoomSettings(runId, room.id, rs), "Room settings saved (intervention journaled)")}>Save room settings</button></div>
           </>
         )}
+        <div className="mf">
+          <span className="grow small" role="status">{changed ? "Not saved yet" : saved && <span className="ok">✔ {saved}</span>}</span>
+          <button className="btn primary" onClick={save} disabled={busy || !changed}>{busy ? "Working…" : "Save"}</button>
+        </div>
       </div>
     </Modal>
   );

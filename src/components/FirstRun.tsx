@@ -96,7 +96,7 @@ export default function FirstRun({ boot, onDone }: { boot: Boot; onDone: () => v
                 <label className="field">Model (reported by the server)
                   <select value={model} onChange={(e) => setModel(e.target.value)}>{health.models.map((m) => <option key={m.id} value={m.id}>{m.id}{m.loaded ? " (loaded)" : ""}</option>)}</select>
                 </label>
-                <label className="field">Reasoning allowance (tokens) — for thinking models like Gemma 4 / Qwen3 use 800–1500
+                <label className="field">Room for thinking (tokens). 0 is fine: a model that thinks first gets more by itself
                   <input type="number" min={0} max={8000} value={allowance} onChange={(e) => setAllowance(Number(e.target.value))} />
                 </label>
               </div>

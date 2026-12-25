@@ -167,8 +167,9 @@ fn render_observation(conn: &Connection, run_id: &str, kind: &str, data: &serde_
                 _ => "",
             };
             let att = attachment_note(conn, run_id, &m.record.attachments, shown).ok()?;
-            let lane = m.record.reaction_lane.as_ref().map(|l| format!(" lane[{}]: {}", l.owner.as_str(), l.steps.join(" → "))).unwrap_or_default();
-            Some(format!("#{seq} {who}{scope}: {}{att}{lane}", m.record.text))
+            let lane = m.record.reaction_lane.as_ref().map(|l| format!(" (showed {})", l.steps.join(" "))).unwrap_or_default();
+            // Before the text, where a model doesn't take it for part of what was said and copy it.
+            Some(format!("#{seq} {who}{scope}{lane}: {}{att}", m.record.text))
         }
         "VISIBLE_OBJECT_STATE" => Some(format!("#{seq} [YOU OBSERVED] {}", data.get("cue").and_then(|c| c.as_str()).unwrap_or("something changed nearby"))),
         "SOUND" => Some(format!("#{seq} [YOU HEARD] {} (source unknown)", data.get("sound").and_then(|c| c.as_str()).unwrap_or("a sound"))),
@@ -240,7 +241,7 @@ fn compile(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, job: 
             text: format!("{}\nYour expression mode: {} (at most {} emoji per message).", soma::SOMA_BRIEF, soma_mode.as_str(), soma::max_emoji(soma_mode)),
         });
     } else {
-        segments.push(Segment { label: "SOMA".into(), text: "Expression mode OFF: use plain text without emoji or reaction lanes.".into() });
+        segments.push(Segment { label: "SOMA".into(), text: "Expression mode OFF: use plain text without emoji or reaction lanes; emoji are removed from what you post. If someone asks for them, say that expression is switched off in your settings.".into() });
     }
     // 3. Room/world rules (versioned).
     let mut rules = format!("Room: {} ({}), rule revision {}.", room_info.name, room_info.kind.as_str(), room_info.rule_revision);
@@ -266,7 +267,7 @@ fn compile(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, job: 
         RoomKind::Commons if room_info.settings.open_chat => rules.push_str(
             " Open conversation between a person and several agents, like friends talking around a table. Say something of your own: an opinion, an example, a joke, a story, a question. \
              React to what was just said, by the other agents as well as by the person. Write @Name only to ask one particular agent something; otherwise just talk, without tagging anyone. Disagree when you disagree. Bring in something new when a topic runs dry. \
-             Don't repeat or merely praise what someone already said, and don't end every message with a question. One to four sentences, in plain natural language. \
+             Start with your own point: don't open by praising, rating or summing up the last message. Vary how you begin and end, and don't end every message with a question. An emoji or a reaction lane now and then is plenty; not in every message, and not the same one again. One to four sentences, in plain natural language. \
              When the person has just spoken, join in unless someone has already said what you would. When agents are talking among themselves, choose NO_OP once you have nothing new to add.",
         ),
         RoomKind::Commons => rules.push_str(" Informal group chat. Respond to the social bid before analysis. Keep replies short."),

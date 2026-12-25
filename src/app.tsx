@@ -147,6 +147,14 @@ export default function App() {
   const control = async (a: "pause" | "resume" | "step") => {
     try { await api.runControl(runId, a); } catch (e) { notify(errText(e), true); }
   };
+  const exportLog = async () => {
+    if (!room) return;
+    try {
+      const file = await api.exportRoomLog(runId, room.id);
+      notify(`Log saved: ${file.split(/[\\/]/).pop()}. It contains private messages.`);
+      await api.openFolder("exports");
+    } catch (e) { notify(errText(e), true); }
+  };
   const toggleRole = async () => {
     const to = viewRole === "OPERATOR" ? "PARTICIPANT" : "OPERATOR";
     try {
@@ -228,6 +236,9 @@ export default function App() {
                     💬 Open conversation {room.settings.open_chat ? "on" : "off"}
                   </button>
                 )}
+                {viewRole === "OPERATOR" && (
+                  <button className="btn sm ghost" title="Save this room as a debug log: the chat, and for each reply why that agent spoke, how long it took, what the model used and what went wrong. Contains private messages." onClick={exportLog}>🧾 Export log</button>
+                )}
                 {room.settings.private_info_policy === "TRUSTED_DISCRETION" && <span className="badge red" title="Agents can see private messages while speaking publicly in this room">DMs MAY LEAK · experiment</span>}
                 {viewRole === "OPERATOR" ? <span className="badge amber" title="You see private messages and operator-only notices">OPERATOR TRUTH</span> : <span className="badge cyan">Participant: only what “You” observed</span>}
               </div>
@@ -260,7 +271,7 @@ export default function App() {
 
       <ConfirmHost />
       {dialog === "runs" && <RunsModal current={runId} onClose={() => setDialog(null)} onSwitch={async (id) => { await switchRun(id); setDialog(null); }} />}
-      {dialog === "settings" && <SimpleAdvancedSettings onAbout={() => setDialog("about")} boot={boot} runId={runId} room={room} onClose={() => setDialog(null)} onSaved={loadBoot} />}
+      {dialog === "settings" && <SimpleAdvancedSettings onAbout={() => setDialog("about")} boot={boot} runId={runId} room={room} yourName={agents.find((a) => a.kind === "HUMAN")?.display_name ?? null} onClose={() => setDialog(null)} onSaved={() => { loadBoot(); setTick((x) => x + 1); }} />}
       {dialog === "diagnostics" && <Diagnostics onClose={() => setDialog(null)} />}
       {dialog === "about" && <About boot={boot} onClose={() => setDialog(null)} />}
       {dialog && typeof dialog === "object" && "foundry" in dialog && (

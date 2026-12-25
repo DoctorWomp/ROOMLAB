@@ -89,7 +89,9 @@ export interface Boot {
   notice?: string | null; portable: boolean; view_role: ViewRole; webview_version?: string | null; secret_set: boolean;
 }
 
-export interface ModelInfo { id: string; loaded?: boolean | null; vision?: boolean | null }
+export interface ModelInfo { id: string; loaded?: boolean | null; vision?: boolean | null; context?: number | null }
+/** A reply you are still waiting for because no model answered. */
+export interface LostTurn { job_id: string; agent_id: string; agent_name: string; room_id: string; why: string }
 export interface ProviderHealth { ok: boolean; base_url: string; is_loopback: boolean; models: ModelInfo[]; diagnosis: string; latency_ms?: number | null }
 
 export interface RuntimeStatus {
@@ -97,7 +99,7 @@ export interface RuntimeStatus {
     run_id: string; run_name: string; session_type: string; mode: string; contaminated: boolean; paused: boolean;
     identities_active: number; identities_dormant: number; children_active: number; queued_jobs: number; running_jobs: number;
     failed_jobs: number; spawn_pending_approval: number; used_turns: number; budget_turns: number; used_output_tokens: number;
-    budget_output_tokens: number; last_seq: number; sim_time_ms: number; errors: number;
+    budget_output_tokens: number; last_seq: number; sim_time_ms: number; errors: number; lost_turns: LostTurn[];
   };
   provider_kind: ProviderKind; model_id?: string | null; endpoint: string; endpoint_loopback: boolean;
   model_loaded?: boolean | null; provider_reachable?: boolean | null; concurrency: number; view_role: ViewRole;

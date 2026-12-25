@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.0-beta.6 — 2026-12-25
+From a long test chat with Agent-X, Agent-Y, Agent-Z and a deliberately rude Agent-C.
+- **Fixed:** choosing another model in Settings didn't take effect when the server lists only the model it has loaded. The list showed the new one while the old one was saved.
+- **Fixed:** a reply was given up after a fixed time even while the model was still writing it. Now only silence counts.
+- **Fixed:** one failed reply cancelled every other agent's turn and lost your question. The others now go on, and **Try again** above the chat brings back what was missed.
+- **Fixed:** text boxes in Settings and other dialogs lost the focus every few seconds.
+- **Fixed:** an agent's icon could not be chosen reliably. There is now a list to pick from, and the Windows emoji panel works.
+- **Fixed:** when you wrote while agents were talking among themselves, a reply to the old topic still appeared after your message.
+- **Fixed:** a reaction lane typed into the message lost its emoji and left only arrows. It becomes a real reaction lane.
+- **Added:** Export log saves a room as a debug log: the chat, and what was behind each reply.
+- **Added:** choose the name agents call you by, in Settings.
+- **Added:** Settings says when the chosen model isn't the one the server has, and when it reserves far more context than RoomLab uses.
+- **Changed:** Settings has one Save button for everything. Before, the model had its own, and the one at the bottom left it out.
+- **Changed:** Agent-X, Agent-Y and Agent-Z start with SOMA expression on (Standard). Existing ones keep their setting.
+- **Changed:** a model that uses all its room for hidden thinking gets more by itself instead of staying silent.
+- **Changed:** agents are asked to start with their own point rather than praise for the last one.
+
 ## 0.1.0-beta.5.1 — 2026-12-25
 - **Added:** an About section at the top of Settings shows the version and which copy of RoomLab is running.
 - **Fixed:** a new sandbox sometimes opened in the open chat instead of Commons.
