@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-beta.5.1 — 2026-12-25
+- **Added:** an About section at the top of Settings shows the version and which copy of RoomLab is running.
+- **Fixed:** a new sandbox sometimes opened in the open chat instead of Commons.
+
 ## 0.1.0-beta.5 — 2026-12-24
 - **Changed:** when a model is connected, the default agents in a new sandbox, Commons or Guild room use it from the start. Before, they stayed scripted (`DEMO`), so they couldn't think or see pictures whatever was in Settings.
 - **Added:** a notice above the chat explains `DEMO` and switches the room's scripted agents to your model with one click.

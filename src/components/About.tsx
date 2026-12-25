@@ -9,7 +9,7 @@ export default function About({ boot, onClose }: { boot: Boot; onClose: () => vo
     <Modal title={`About RoomLab ${boot.app_version}`} onClose={onClose} wide>
       <div className="col">
         <div className="small muted">
-          Local-first multi-agent chat & simulation workbench (beta). Contract schema {boot.schema_version}. Data: <span className="mono">{boot.data_dir}</span>.
+          Local-first multi-agent chat & simulation workbench (beta). Contract schema {boot.schema_version}. Running from <span className="mono">{boot.exe ?? "unknown"}</span>. Data: <span className="mono">{boot.data_dir}</span>.
           SOMA labels, reaction lanes and confidence tags are expressive conventions — not emotion detection or verified internal states.
           Demo agents are scripted and always labelled DEMO.
         </div>

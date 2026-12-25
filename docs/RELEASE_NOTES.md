@@ -1,4 +1,11 @@
-# RoomLab 0.1.0-beta.5 — release notes
+# RoomLab 0.1.0-beta.5.1 — release notes
+
+- Settings now starts with an About section: the version, and the folder RoomLab is running from.
+- A new sandbox always opens in Commons. In beta.5 it sometimes opened in the open chat.
+
+Update the same way as described for beta.2 below. The database format is unchanged since beta.5.
+
+# 0.1.0-beta.5
 
 - With a model connected, the default agents in new sandboxes think, see pictures and read files. Before, they stayed scripted (`DEMO`).
   In existing chats, a button above the chat switches them to your model.

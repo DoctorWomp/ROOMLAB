@@ -124,7 +124,14 @@ async function main() {
     await page.locator(".banner.demo", { hasText: "Lumen, Moth and Sable play fixed lines" }).waitFor({ timeout: 5000 });
     await shot(page, "02d_demo_explained");
     await page.getByRole("button", { name: "Connect a model" }).click();
-    await page.getByRole("dialog", { name: "Settings" }).waitFor({ timeout: 5000 });
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await settings.waitFor({ timeout: 5000 });
+    const { version } = JSON.parse(fs.readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
+    const about = await settings.locator(".card").first().innerText();
+    await shot(page, "02f_settings_about");
+    await settings.getByRole("button", { name: "More about RoomLab" }).click();
+    await page.getByRole("dialog", { name: `About RoomLab ${version}` }).waitFor({ timeout: 5000 });
+    record("Settings shows the version and where RoomLab runs from", about.split("\n")[0] === `RoomLab ${version}` && about.toLowerCase().includes("roomlab.exe"), about.replace(/\s+/g, " "));
     await page.getByRole("button", { name: "Close dialog" }).click();
     record("DEMO and silence are explained in the chat", true);
   } catch (e) { record("DEMO and silence are explained in the chat", false, String(e)); }

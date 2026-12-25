@@ -1,4 +1,4 @@
-# Known limitations (0.1.0-beta.5)
+# Known limitations (0.1.0-beta.5.1)
 
 ## Not validated
 - **Clean-machine test (T61/T63 manual):** the portable build was launched and GUI-tested on the

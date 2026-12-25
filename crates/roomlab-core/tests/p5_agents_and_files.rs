@@ -122,6 +122,18 @@ async fn silence_is_visible() {
 
 // ───────────── open chat ─────────────
 
+#[test]
+fn a_new_sandbox_always_opens_in_commons() {
+    // The two rooms are often made in the same millisecond, which left their order to chance.
+    let env = engine();
+    for _ in 0..40 {
+        let run = env.e.new_sandbox("Sandbox").unwrap();
+        env.e.tx(|c| Ok(c.execute("UPDATE rooms SET created_at='2026-12-25T00:00:00.000Z' WHERE run_id=?1", [&run])?)).unwrap();
+        let names: Vec<String> = env.e.read(|c| room::list_rooms(c, &run)).unwrap().into_iter().map(|r| r.name).collect();
+        assert_eq!(names, ["commons", "open-chat"]);
+    }
+}
+
 #[tokio::test]
 async fn agents_in_an_open_chat_answer_each_other_but_not_forever() {
     let (env, run, stub) = connected(vec![say("I like that.")]).await;

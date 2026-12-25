@@ -85,7 +85,7 @@ export interface Settings {
 }
 
 export interface Boot {
-  app_version: string; schema_version: string; settings: Settings; data_dir: string; exports_dir: string;
+  app_version: string; exe?: string | null; schema_version: string; settings: Settings; data_dir: string; exports_dir: string;
   notice?: string | null; portable: boolean; view_role: ViewRole; webview_version?: string | null; secret_set: boolean;
 }
 

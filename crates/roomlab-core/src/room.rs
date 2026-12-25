@@ -199,7 +199,11 @@ pub fn members(conn: &Connection, run_id: &str, room_id: &str) -> Result<Vec<Mem
 }
 
 pub fn list_rooms(conn: &Connection, run_id: &str) -> Result<Vec<RoomInfo>> {
-    let mut st = conn.prepare("SELECT id, kind, name, settings_json, rule_revision FROM rooms WHERE run_id=?1 AND archived=0 ORDER BY created_at, id")?;
+    // Rooms made together can share a timestamp; the order their first members joined in still tells them apart.
+    let mut st = conn.prepare(
+        "SELECT id, kind, name, settings_json, rule_revision FROM rooms WHERE run_id=?1 AND archived=0
+         ORDER BY created_at, (SELECT MIN(joined_seq) FROM memberships m WHERE m.run_id=rooms.run_id AND m.room_id=rooms.id), id",
+    )?;
     let rows = st
         .query_map(params![run_id], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, i64>(4)?))

@@ -1,5 +1,11 @@
 # RoomLab test report
 
+## 0.1.0-beta.5.1 — 2026-12-25 (version shown in Settings)
+
+Rust core **156 passed, 0 failed**; frontend unit **12 passed**; GUI smoke **27/27 checks passed**. An earlier smoke run failed and
+showed that a new sandbox could open in the wrong room when both rooms were made in the same millisecond; that is fixed. The tests
+with Gemma were not repeated, because nothing about agents or the model changed since beta.5.
+
 ## 0.1.0-beta.5 — 2026-12-24 (default agents on the model, open chat, text files)
 
 | Suite | Result |

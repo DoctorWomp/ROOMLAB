@@ -69,6 +69,7 @@ fn bootstrap(state: State<'_, AppState>) -> R<Value> {
     let s = e.settings();
     Ok(json!({
         "app_version": APP_VERSION,
+        "exe": std::env::current_exe().ok().map(|p| p.display().to_string()),
         "schema_version": SCHEMA_VERSION,
         "settings": s,
         "data_dir": e.paths.data.display().to_string(),

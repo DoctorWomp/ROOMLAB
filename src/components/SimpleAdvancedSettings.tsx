@@ -5,7 +5,7 @@ import type { Boot, ProviderConfig, ProviderHealth, RoomInfo, RoomSettings } fro
 import { Modal, useNotify, useRun } from "./ui";
 
 // Simple vs Advanced is progressive disclosure only; it never changes privileges (§3.2).
-export default function SimpleAdvancedSettings({ boot, runId, room, onClose, onSaved }: { boot: Boot; runId: string; room: RoomInfo | null; onClose: () => void; onSaved: () => void }) {
+export default function SimpleAdvancedSettings({ boot, runId, room, onClose, onSaved, onAbout }: { boot: Boot; runId: string; room: RoomInfo | null; onClose: () => void; onSaved: () => void; onAbout: () => void }) {
   const notify = useNotify();
   const run = useRun();
   const s = boot.settings;
@@ -51,6 +51,14 @@ export default function SimpleAdvancedSettings({ boot, runId, room, onClose, onS
   return (
     <Modal title="Settings" onClose={onClose} wide>
       <div className="col">
+        <h3>About</h3>
+        <div className="card row">
+          <div className="grow">
+            <b>RoomLab {boot.app_version}</b>
+            {boot.exe && <div className="small muted">Running from <span className="mono">{boot.exe}</span></div>}
+          </div>
+          <button className="btn sm" onClick={onAbout}>More about RoomLab</button>
+        </div>
         <div className="row">
           <div className="tabs">
             <button className={`tab ${!adv ? "sel" : ""}`} onClick={() => setMode("SIMPLE")}>Simple</button>

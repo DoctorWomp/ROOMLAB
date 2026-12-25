@@ -260,7 +260,7 @@ export default function App() {
 
       <ConfirmHost />
       {dialog === "runs" && <RunsModal current={runId} onClose={() => setDialog(null)} onSwitch={async (id) => { await switchRun(id); setDialog(null); }} />}
-      {dialog === "settings" && <SimpleAdvancedSettings boot={boot} runId={runId} room={room} onClose={() => setDialog(null)} onSaved={loadBoot} />}
+      {dialog === "settings" && <SimpleAdvancedSettings onAbout={() => setDialog("about")} boot={boot} runId={runId} room={room} onClose={() => setDialog(null)} onSaved={loadBoot} />}
       {dialog === "diagnostics" && <Diagnostics onClose={() => setDialog(null)} />}
       {dialog === "about" && <About boot={boot} onClose={() => setDialog(null)} />}
       {dialog && typeof dialog === "object" && "foundry" in dialog && (
