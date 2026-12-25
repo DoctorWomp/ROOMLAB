@@ -1,4 +1,16 @@
-# RoomLab 0.1.0-beta.4 — release notes
+# RoomLab 0.1.0-beta.4.1 — release notes
+
+**Update recommended:** beta.4 had several ways for private messages or pictures to reach the wrong people.
+
+- An unsent private message and its picture stay in the room you wrote them in.
+- A private message is never sent to everyone because its recipient left.
+- Taking back a privacy permission also stops replies that are already being written.
+- Cancel works at every stage of a reply.
+- An agent you ask directly has to answer, say that it won't, or be reported as silent.
+
+The full list is in the changelog. Update the same way as described for beta.2 below. The database format is unchanged.
+
+# 0.1.0-beta.4
 
 - Every message you address to an agent gets its own reply. Correct answers are no longer dropped over a malformed reaction.
 - 🧠 Thinking button next to Send: on is more careful, off is several times faster. Each reply shows its time and mode.
