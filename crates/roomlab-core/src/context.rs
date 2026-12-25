@@ -18,7 +18,7 @@ use crate::scheduler::Job;
 use crate::soma;
 use crate::world;
 
-pub const TEMPLATE_VERSION: &str = "roomlab-context-v4";
+pub const TEMPLATE_VERSION: &str = "roomlab-context-v5";
 pub const RECENT_OBSERVATIONS: usize = 30;
 /// Pictures sent with one turn. Older ones are only mentioned.
 pub const MAX_PICTURES: usize = 4;
@@ -54,6 +54,8 @@ pub struct CompiledPrompt {
     /// Attachments this audience may see on this turn, oldest first. Only ids; whether they are
     /// really sent depends on the model.
     pub pictures: Vec<String>,
+    /// Everything up to this event was taken into account.
+    pub built_seq: i64,
 }
 
 /// How the prompt refers to a message's pictures. `shown` lists the ones sent with the turn, or is
@@ -236,8 +238,15 @@ fn compile(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, job: 
     let mut lines: Vec<String> = vec![];
     let mut withheld = 0;
     let mut seen_pictures: Vec<(bool, String)> = vec![]; // newest first; true = belongs to the trigger
-    // Usually one message; a merged turn has several, oldest first.
-    let trigger_ids: Vec<&String> = job.map(|j| j.merged.iter().chain(&j.trigger_message_id).collect()).unwrap_or_default();
+    // Usually one message; a merged turn has several, oldest first. The same filter applies: being
+    // the reason for a turn doesn't make a message fit for that turn's audience.
+    let mut triggers: Vec<comms::MessageView> = vec![];
+    for id in job.map(|j| j.merged.iter().chain(&j.trigger_message_id).collect::<Vec<_>>()).unwrap_or_default() {
+        match comms::get_message(conn, run_id, id) {
+            Ok(m) if comms::observed(conn, run_id, agent_id, id)? && gate.allows_message(&m.record)? => triggers.push(m),
+            _ => withheld += 1,
+        }
+    }
     for (kind, data, seq) in &rows {
         if lines.len() >= RECENT_OBSERVATIONS {
             break;
@@ -248,7 +257,7 @@ fn compile(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, job: 
                 Some(m) => {
                     let ok = gate.allows_message(&m.record)?;
                     if ok {
-                        let current = trigger_ids.contains(&&m.record.message_id);
+                        let current = triggers.iter().any(|t| t.record.message_id == m.record.message_id);
                         for id in m.record.attachments.iter().rev() {
                             match seen_pictures.iter_mut().find(|p| &p.1 == id) {
                                 Some(p) => p.0 |= current,
@@ -260,7 +269,7 @@ fn compile(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, job: 
                 }
                 None => false,
             },
-            "ACTION_RESULT" => gate.allows_action_result(&data),
+            "ACTION_RESULT" => gate.allows_action_result(agent_id, &data)?,
             _ => true,
         };
         if !allowed {
@@ -270,6 +279,12 @@ fn compile(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, job: 
         }
     }
     lines.reverse();
+    // A question that waited a long time may have scrolled out of the recent messages. Its pictures still count.
+    for id in triggers.iter().rev().flat_map(|t| t.record.attachments.iter().rev()) {
+        if !seen_pictures.iter().any(|p| &p.1 == id) {
+            seen_pictures.push((true, id.clone()));
+        }
+    }
     // The trigger's own pictures first, then the most recent; sent in chat order.
     let mut order: Vec<usize> = (0..seen_pictures.len()).collect();
     order.sort_by_key(|i| (!seen_pictures[*i].0, *i));
@@ -280,9 +295,8 @@ fn compile(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, job: 
     segments.push(Segment { label: "RECENT (delivered to you)".into(), text: if lines.is_empty() { "(nothing yet)".into() } else { lines.join("\n") } });
 
     // 6. Relevant authorized retrieval.
-    let waiting: Vec<(String, String)> = trigger_ids
-        .iter()
-        .filter_map(|m| comms::get_message(conn, run_id, m).ok())
+    let waiting: Vec<(String, String)> = triggers
+        .into_iter()
         .map(|m| (format!("{} said: {}{}", m.author_name, m.record.text, picture_note(&m.record.attachments, shown)), m.record.text))
         .collect();
     let mut refs = vec![];
@@ -311,6 +325,9 @@ fn compile(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, job: 
         _ => "Decide your next action.".into(),
     };
     if let Some(j) = job.filter(|j| j.priority == crate::scheduler::PRIO_HUMAN_DIRECT) {
+        if room_info.kind != RoomKind::Story && !waiting.is_empty() {
+            trig.push_str("\nThis was said to you directly, so silence isn't an answer here. If you can't or won't answer, say so.");
+        }
         if crate::scheduler::other_questions(conn, run_id, j)? > 0 {
             trig.push_str("\nOther messages to you will each get their own turn, so answer only this one now.");
         }
@@ -332,5 +349,6 @@ fn compile(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, job: 
         audience: audience.tag(),
         withheld,
         pictures,
+        built_seq: crate::events::current_seq(conn, run_id)?,
     })
 }

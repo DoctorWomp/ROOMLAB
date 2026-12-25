@@ -4,7 +4,7 @@
 
 - **Top bar:** run menu (runs, scenario pack, import), current room, inference mode badge
   (`DEMO MODE` / `LOCAL · <model>` / `REMOTE · <model>`), **Run / Pause / Step**, **Cancel gen**
-  (cancels the generation currently streaming; nothing is committed), **Fork**, **Observatory**,
+  (stops every reply under way, at any stage; nothing from them is saved), **Fork**, **Observatory**,
   **Operator / Participant view**, Settings, Diagnostics, About.
 - **Left:** rooms (＋ to create from a template), members of the current room with status
   (green active, amber dormant), `DEMO` (scripted) or `L1 · model` badges, sub-agents nested under
@@ -25,6 +25,11 @@ agent whose model can see gets the picture itself; others only learn that one is
 same privacy rule as text. Settings → Inference → *Pictures*: **Auto** sends them only to a model on this
 computer that reports it can see, **Always send** covers remote or unknown servers, **Never send** turns it off.
 
+Each room keeps its own unsent text, pictures and recipient until you send them or close RoomLab. If the person you were
+writing to privately has left, the message can't be sent until you choose who should get it.
+
+An agent you ask directly has to answer, or say that it won't. If it stays silent twice, a notice tells you.
+
 ## Private messages and notes
 
 A direct message gets a private reply. When an agent speaks to the room, it can't see your DMs, its private
@@ -32,6 +37,9 @@ notes or a worker's report. To release something, use **Share with room** on the
 or tick **OK to use in public** on a note (click the agent → Knowledge). Story characters still remember their own
 fictional secrets. For experiments, Settings → Advanced → current room → *Private information in public* can be
 set to **Trusted discretion**; the room then shows a red "DMs MAY LEAK" label.
+If you switch back to blocking, or take back permission for a note, a reply already being written is thrown away and written again.
+
+A worker that answers only to its parent can't be messaged privately, because its reply goes to the parent. Message the parent.
 
 ## Agents
 

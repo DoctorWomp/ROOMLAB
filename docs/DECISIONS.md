@@ -97,3 +97,27 @@ picture replies alone were fine. Cancel stops every reply being written at that 
 reject fields they don't know. A server that refuses is asked again without the switch, the operator is told, and the
 reply is labelled as it was really made. An agent can override the setting, which allows side-by-side comparison. In a
 controlled trial, a change is journaled as an intervention.
+
+**ADR-020 Permission is checked again when it is used.** An independent review of beta.4 found places where a check made
+earlier was trusted later. The rule now: whatever reaches a prompt or the room is checked at that moment, not when it was
+first read, queued or typed.
+- The messages that caused a turn pass the same filter as all others. Stored tool results are checked again for every
+  document they contain, including its version.
+- An agent's action carries the point in the log its prompt was built from. If "private information in public" was
+  tightened for that room, or a note's permission taken back, after that point, a public action is refused. The turn goes
+  back in the queue and its text is not reused. Loosening a rule or changing another room outdates nothing. A reply to the
+  user is not outdated either, since the user may hear all of it.
+- What an agent looked up on a public turn while a room was in TRUSTED_DISCRETION is marked, and disappears when blocking returns.
+- A member that posts only to its parent can't be messaged privately by anyone else, because its answer would carry the message along.
+- A picture belongs to one room and one message until it is deliberately shared.
+- An action taken in private keeps only arguments that name existing things if the room can see its result.
+What this does not cover: a model that paraphrases something it was allowed to see. Checking the text itself is planned for v0.3.
+
+**ADR-021 Cancel wins until a reply is saved.** Cancel takes the same lock as a commit. Once it returns, nothing from a
+turn already under way can be posted. A turn notes the cancel counter when it is claimed, every wait can be interrupted,
+and the counter is compared again inside the transaction that commits.
+
+**ADR-022 Silence doesn't settle a direct question.** Agents may stay silent among themselves. When the user addresses one,
+in any room but Story, silence gets one more try, and a refusal in words is accepted. If it stays silent the turn is
+recorded as failed (NO_ANSWER) and the user gets a notice. A question's turn is never merged with anything but another
+question, and a turn that follows a tool still owes the answer.

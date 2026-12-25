@@ -10,7 +10,7 @@ use serde_json::Value;
 use crate::auth;
 use crate::comms;
 use crate::contracts::*;
-use crate::error::Result;
+use crate::error::{CoreError, Result};
 use crate::knowledge::{self, Resource};
 use crate::room;
 
@@ -45,6 +45,13 @@ pub fn resolve(conn: &Connection, run_id: &str, room_id: &str, agent_id: &str, p
     let reachable = matches!(auth::load_agent(conn, run_id, id)?, Some(a) if a.status != AgentStatus::Archived)
         && auth::membership(conn, run_id, room_id, id)?.is_some();
     Ok(Audience::Private(if reachable { id.to_string() } else { crate::HUMAN_ID.to_string() }))
+}
+
+/// The tag for what a turn worked on. In a room with the filter lifted, a room turn may rest on
+/// private material, so it isn't tagged as an ordinary room turn.
+pub fn turn_tag(conn: &Connection, run_id: &str, room_id: &str, audience: &Audience) -> Result<String> {
+    let lifted = *audience == Audience::Room && room::room_settings(conn, run_id, room_id)?.private_info_policy == PrivateInfoPolicy::TrustedDiscretion;
+    Ok(if lifted { "ROOM_TRUSTED".into() } else { audience.tag() })
 }
 
 /// The filter for one turn.
@@ -95,11 +102,28 @@ impl<'a> Gate<'a> {
     }
 
     /// Tool results and rejections carry the audience of the turn that produced them. Rows from
-    /// before that was recorded have no tag and stay private.
-    pub fn allows_action_result(&self, data: &Value) -> bool {
-        let from_turn = data.get("tool").is_some() || data.get("rejected").is_some();
+    /// before that was recorded have no tag and stay private. Documents in a result are checked again
+    /// each time: permission may have been taken back, or the text replaced, since the agent read it.
+    pub fn allows_action_result(&self, agent_id: &str, data: &Value) -> Result<bool> {
+        if data.get("tool").is_none() && data.get("rejected").is_none() {
+            return Ok(true);
+        }
         let tag = data.get("turn").and_then(|t| t.as_str()).unwrap_or("");
-        !from_turn || self.unrestricted() || tag == "ROOM" || tag == self.audience.tag()
+        if !(self.unrestricted() || tag == "ROOM" || tag == self.audience.tag()) {
+            return Ok(false);
+        }
+        let Some(result) = data.get("result") else { return Ok(true) };
+        let hits = result.get("hits").and_then(|h| h.as_array()).into_iter().flatten();
+        let read = (data["tool"] == "READ_RESOURCE").then_some(result);
+        for source in hits.chain(read) {
+            let id = source.get("id").and_then(|i| i.as_str()).unwrap_or("");
+            match knowledge::read_resource(self.conn, self.run_id, &auth::Principal::Identity(agent_id.into()), id) {
+                Ok(r) if source.get("version").and_then(|v| v.as_i64()) == Some(r.version) && self.allows_resource(&r)? => {}
+                Ok(_) | Err(CoreError::Rejected { .. }) => return Ok(false),
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(true)
     }
 
     /// Assumes the reader is already authorized for `r`; this only asks whether the audience is.

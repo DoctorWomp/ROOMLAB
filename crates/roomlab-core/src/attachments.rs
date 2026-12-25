@@ -116,7 +116,7 @@ pub fn data_url(conn: &Connection, dir: &std::path::Path, run_id: &str, id: &str
         let ok: Option<i64> = conn
             .query_row(
                 "SELECT 1 FROM messages m JOIN observations o ON o.run_id=m.run_id AND o.observer_id=?3 AND o.kind='MESSAGE' AND json_extract(o.data_json,'$.message_id')=m.message_id
-                 WHERE m.run_id=?1 AND m.attachments_json LIKE '%' || ?2 || '%' LIMIT 1",
+                 WHERE m.run_id=?1 AND EXISTS (SELECT 1 FROM json_each(m.attachments_json) a WHERE a.value=?2) LIMIT 1",
                 params![run_id, id, v],
                 |r| r.get(0),
             )

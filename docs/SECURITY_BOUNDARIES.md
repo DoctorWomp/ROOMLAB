@@ -7,6 +7,9 @@
 | Knowledge ACL deny-by-default, filtered inside SQL | `knowledge.rs` `AUTH_SQL` | T28, T29, T38 |
 | DM replies stay private; public prompts carry no private material | `audience.rs` (Gate), `scheduler.rs` `private_with`, `actions.rs` `keep_private` | `p1_private_audience.rs` |
 | Pictures follow the same rule; copies sent to a model lose hidden data (EXIF/GPS); remote servers get them only on *Always send* | `context.rs` `compile`, `attachments.rs` `for_model`, `runner.rs` `can_see` | `p2_pictures.rs` |
+| Permission taken back while a reply is being written stops that reply | `actions.rs` `outdated`, `runner.rs` requeue, `audience.rs` `allows_action_result` | `p4_review.rs`, `p4_runner.rs` |
+| A picture stays with its room and message until shared; an unsent message stays in its room | `comms.rs` `check_attachments`, `src/lib/drafts.ts` | `p4_review.rs`, `drafts.test.ts`, GUI smoke |
+| After Cancel nothing from a turn under way is committed | `lib.rs` `request_cancel`, `actions.rs` `submit_action` | `p4_runner.rs` |
 | Unauthorized == nonexistent | `knowledge::read_resource` | T38 |
 | World truth / sealed keys never to agents | `KnowledgeKind::WorldTruth`, `HiddenTestKey` + `Sealed/OperatorOnly` excluded from `AUTH_SQL` | T29, T42, T49 |
 | Narrator cannot add facts | `narrative::validate_grounding`; deterministic renderer receives observable facts only | T43 |
@@ -32,5 +35,7 @@
 
 ## Limits of the private-information rule
 - An agent's persona, directive and starting beliefs are always in its prompt. Don't put secrets there.
+- The rule controls what an agent is shown, not what it makes of it. A model may still guess, or paraphrase something it
+  was allowed to see. The text of a reply is not checked before it is posted.
 - Sharing can't be undone: agents that already saw a shared message may repeat it.
 - Whispers sent in Story rooms before this change were stored as nearby speech and are not reclassified.

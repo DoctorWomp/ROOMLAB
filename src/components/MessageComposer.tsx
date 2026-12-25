@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import type { RoomInfo, Thinking } from "../lib/schemas";
+import { afterSending, blocked, draftKey, updateDraft, useDraft } from "../lib/drafts";
 import { mentionQuery } from "../lib/text";
 import { useRun } from "./ui";
 
@@ -13,29 +14,28 @@ const toB64 = (buf: ArrayBuffer) => {
 
 export default function MessageComposer({ runId, room, disabledReason, thinking, onThinking }: { runId: string; room: RoomInfo; disabledReason: string | null; thinking: Thinking | null; onThinking: () => void }) {
   const run = useRun();
-  const [text, setText] = useState("");
-  const [to, setTo] = useState<string>("");
-  const [atts, setAtts] = useState<{ id: string; name: string }[]>([]);
+  const key = draftKey(runId, room.id);
+  const draft = useDraft(key);
+  const { text, to, atts } = draft;
+  const setText = (t: string) => updateDraft(key, () => ({ text: t }));
   const [caret, setCaret] = useState(0);
   const [sel, setSel] = useState(0);
-  const [sending, setSending] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const others = room.members.filter((m) => m.kind !== "HUMAN" && m.status !== "ARCHIVED");
+  // A worker's replies go to its parent, so it can't hold a private conversation with you.
+  const reachable = others.filter((m) => m.post_scope !== "PARENT_ONLY");
   const q = mentionQuery(text, caret);
   const suggestions = useMemo(() => (q === null ? [] : others.filter((m) => m.display_name.toLowerCase().startsWith(q.toLowerCase())).slice(0, 6)), [q, others]);
 
-  const reason = disabledReason ?? (sending ? "Sending…" : !text.trim() && !atts.length ? "Type a message" : null);
+  const reason = disabledReason ?? blocked(draft, reachable.map((m) => m.agent_id));
 
   const send = async () => {
     if (reason) return;
-    setSending(true);
+    updateDraft(key, () => ({ sending: true }));
     const ok = await run(() => api.postMessage(runId, room.id, text, to ? "DIRECT" : "ROOM_MEMBERS", to ? [to] : [], atts.map((a) => a.id)));
-    setSending(false);
-    if (ok) {
-      setText("");
-      setAtts([]);
-    }
+    // The recipient stays chosen for the next message in this room.
+    updateDraft(key, (d) => (ok ? afterSending(d, draft) : { sending: false }));
   };
 
   const pick = (name: string) => {
@@ -49,9 +49,9 @@ export default function MessageComposer({ runId, room, disabledReason, thinking,
   const onFile = async (f: File | undefined) => {
     if (!f) return;
     if (f.size > 8 * 1024 * 1024) return run(() => Promise.reject("Image too large (max 8 MB)"));
-    const data = toB64(await f.arrayBuffer());
-    const r = await run(() => api.attachImage(runId, room.id, f.name, data));
-    if (r) setAtts((a) => [...a, { id: r.id, name: `${f.name} (${r.width}×${r.height})` }]);
+    updateDraft(key, (d) => ({ uploading: d.uploading + 1 }));
+    const r = await run(async () => api.attachImage(runId, room.id, f.name, toB64(await f.arrayBuffer())));
+    updateDraft(key, (d) => ({ uploading: d.uploading - 1, atts: r ? [...d.atts, { id: r.id, name: `${f.name} (${r.width}×${r.height})` }] : d.atts }));
   };
 
   return (
@@ -67,7 +67,7 @@ export default function MessageComposer({ runId, room, disabledReason, thinking,
       )}
       {atts.length > 0 && (
         <div className="row small" style={{ marginBottom: 6 }}>
-          {atts.map((a) => <span key={a.id} className="badge outline">🖼 {a.name} <button className="btn ghost sm" onClick={() => setAtts(atts.filter((x) => x.id !== a.id))} aria-label="Remove attachment">✕</button></span>)}
+          {atts.map((a) => <span key={a.id} className="badge outline">🖼 {a.name} <button className="btn ghost sm" onClick={() => updateDraft(key, (d) => ({ atts: d.atts.filter((x) => x.id !== a.id) }))} aria-label="Remove attachment">✕</button></span>)}
           <span className="faint">Agents whose model can see get the picture. Others are only told that one is attached.</span>
         </div>
       )}
@@ -94,9 +94,10 @@ export default function MessageComposer({ runId, room, disabledReason, thinking,
           }}
           aria-label="Message"
         />
-        <select value={to} onChange={(e) => setTo(e.target.value)} aria-label="Visibility" title="Visibility" disabled={!!disabledReason}>
+        <select value={to} onChange={(e) => { const id = e.target.value; updateDraft(key, () => ({ to: id, toName: others.find((m) => m.agent_id === id)?.display_name ?? "" })); }} aria-label="Visibility" title="Visibility" disabled={!!disabledReason}>
           <option value="">{room.kind === "STORY" ? "📍 Nearby" : "👥 Everyone"}</option>
-          {others.map((m) => <option key={m.agent_id} value={m.agent_id}>🔒 Direct → {m.display_name}</option>)}
+          {to && !reachable.some((m) => m.agent_id === to) && <option value={to}>⚠ {draft.toName || to} (not here)</option>}
+          {reachable.map((m) => <option key={m.agent_id} value={m.agent_id}>🔒 Direct → {m.display_name}</option>)}
         </select>
         {thinking && (
           <button
@@ -110,7 +111,7 @@ export default function MessageComposer({ runId, room, disabledReason, thinking,
         )}
         <button className="btn primary" onClick={send} disabled={!!reason} title={reason ?? "Send (Enter). Shift+Enter for a new line."}>Send ➤</button>
       </div>
-      {disabledReason && <div className="why">{disabledReason}</div>}
+      {(disabledReason || (to && !reachable.some((m) => m.agent_id === to))) && <div className="why">{reason}</div>}
     </div>
   );
 }

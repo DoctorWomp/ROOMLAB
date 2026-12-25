@@ -2,7 +2,7 @@
 //! writes an observation row per recipient. Agents never read the `messages` table
 //! directly — the context builder only joins messages through the reader's observations.
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -33,6 +33,43 @@ pub struct PostSpec {
     pub system_origin: Option<OriginKind>,
     /// Restrict audience to these identities (Story: same-location listeners).
     pub audience_limit: Option<Vec<String>>,
+    /// The operator is deliberately showing a private message's pictures to the room.
+    pub sharing: bool,
+}
+
+/// A private message must reach everyone it is for, or it isn't sent.
+fn check_recipients(conn: &Connection, run_id: &str, room_id: &str, author: &str, to: &[String]) -> Result<()> {
+    if to.is_empty() {
+        return reject(ReasonCode::TargetUnknown, "a private message needs someone to receive it");
+    }
+    for id in to {
+        let a = auth::load_agent(conn, run_id, id)?.filter(|a| a.status != AgentStatus::Archived);
+        let (Some(a), Some(m)) = (a, auth::membership(conn, run_id, room_id, id)?) else {
+            return reject(ReasonCode::TargetUnknown, format!("{} isn't in this room, so the message wasn't sent", crate::agent::display_name(conn, run_id, id)));
+        };
+        // Its reply would go to its parent, taking this message along.
+        if m.post_scope == "PARENT_ONLY" && a.parent_agent_id.as_deref() != Some(author) {
+            let parent = a.parent_agent_id.map(|p| crate::agent::display_name(conn, run_id, &p)).unwrap_or_default();
+            return reject(ReasonCode::AclDenied, format!("{} only answers {parent}, so it can't have a private conversation with you. Message {parent} instead.", a.display_name));
+        }
+    }
+    Ok(())
+}
+
+/// A picture belongs to the room it was uploaded in and to one message. Showing it to more people
+/// takes a deliberate share or a new upload.
+fn check_attachments(conn: &Connection, run_id: &str, spec: &PostSpec) -> Result<()> {
+    for id in &spec.attachments {
+        let room: Option<String> = conn.query_row("SELECT room_id FROM attachments WHERE run_id=?1 AND id=?2", params![run_id, id], |r| r.get(0)).optional()?;
+        if room.as_deref() != Some(&spec.room_id) {
+            return reject(ReasonCode::TargetUnknown, "that picture wasn't added in this room; attach it again");
+        }
+        let used: i64 = conn.query_row("SELECT COUNT(*) FROM messages m, json_each(m.attachments_json) a WHERE m.run_id=?1 AND a.value=?2", params![run_id, id], |r| r.get(0))?;
+        if used > 0 && !spec.sharing {
+            return reject(ReasonCode::AclDenied, "that picture was already sent with another message; attach it again");
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -60,6 +97,7 @@ pub fn post(conn: &Connection, run_id: &str, spec: PostSpec) -> Result<Posted> {
     if text.trim().is_empty() && spec.attachments.is_empty() {
         return reject(ReasonCode::InvalidSchema, "empty message");
     }
+    check_attachments(conn, run_id, &spec)?;
     let settings = room::room_settings(conn, run_id, &spec.room_id)?;
     let members = room::member_ids(conn, run_id, &spec.room_id)?;
 
@@ -86,6 +124,10 @@ pub fn post(conn: &Connection, run_id: &str, spec: PostSpec) -> Result<Posted> {
                 let parent = a.parent_agent_id.clone().ok_or_else(|| CoreError::Invalid("child without parent".into()))?;
                 vis = AudienceScope::ParentOnly;
                 rec = vec![parent];
+            }
+            rec.retain(|r| r != &spec.author_id);
+            if vis == AudienceScope::Direct {
+                check_recipients(conn, run_id, &spec.room_id, &spec.author_id, &rec)?;
             }
             (kind, vis, rec)
         }
@@ -213,26 +255,36 @@ pub fn observed(conn: &Connection, run_id: &str, observer: &str, message_id: &st
     Ok(n > 0)
 }
 
-/// Resolve `@Name` / `@id` mentions against room members (display names may contain spaces only via id).
+/// Resolve `@Name` / `@id` mentions against room members, plus `@all` and `@everyone` ("*").
+/// Whole words only, and the longest name wins: `@Allie` isn't `@all`, `@Agent-X2` isn't `@Agent-X`.
 pub fn parse_mentions(conn: &Connection, run_id: &str, room_id: &str, text: &str) -> Result<Vec<String>> {
-    let members = room::members(conn, run_id, room_id)?;
-    let lower = text.to_lowercase();
-    let mut out = vec![];
-    for m in members {
-        let by_name = format!("@{}", m.display_name.to_lowercase());
-        let by_id = format!("@{}", m.agent_id.to_lowercase());
-        let hit = |needle: &str| {
-            lower.match_indices(needle).any(|(i, _)| {
-                let end = i + needle.len();
-                lower[end..].chars().next().map(|c| !c.is_alphanumeric() && c != '_').unwrap_or(true)
-            })
-        };
-        if hit(&by_name) || hit(&by_id) {
-            out.push(m.agent_id);
-        }
+    let mut names: Vec<(String, String)> = ["everyone", "all"].iter().map(|n| (n.to_string(), "*".into())).collect();
+    for m in room::members(conn, run_id, room_id)? {
+        names.push((m.display_name.to_lowercase(), m.agent_id.clone()));
+        names.push((m.agent_id.to_lowercase(), m.agent_id));
     }
-    if lower.contains("@everyone") || lower.contains("@all") {
-        out.push("*".into());
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let ends = |rest: &str| {
+        let mut next = rest.chars();
+        match next.next() {
+            Some('-') => !next.next().is_some_and(word),
+            c => !c.is_some_and(word),
+        }
+    };
+    let lower = text.to_lowercase();
+    let mut out: Vec<String> = vec![];
+    for (i, _) in lower.match_indices('@') {
+        if lower[..i].chars().next_back().is_some_and(word) {
+            continue; // an e-mail address
+        }
+        let rest = &lower[i + 1..];
+        let hits = || names.iter().filter(|(n, _)| !n.is_empty() && rest.strip_prefix(n.as_str()).is_some_and(ends));
+        let longest = hits().map(|(n, _)| n.len()).max().unwrap_or(0);
+        for (_, id) in hits().filter(|(n, _)| n.len() == longest) {
+            if !out.contains(id) {
+                out.push(id.clone());
+            }
+        }
     }
     Ok(out)
 }

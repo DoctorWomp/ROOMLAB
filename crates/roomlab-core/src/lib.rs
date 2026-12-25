@@ -218,8 +218,14 @@ impl Engine {
         }
     }
 
+    /// Once this returns, no turn already under way can post or change anything.
     pub fn request_cancel(&self) {
+        let _nothing_commits_meanwhile = self.conn();
         self.cancel_epoch.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub(crate) fn cancelled_since(&self, epoch: u64) -> bool {
+        self.cancel_epoch.load(Ordering::SeqCst) != epoch
     }
 
     /// Quick switch for comparing replies. Also retries servers that refused the request before.

@@ -122,6 +122,10 @@ pub fn room_settings(conn: &Connection, run_id: &str, room_id: &str) -> Result<R
 }
 
 pub fn set_room_settings(conn: &Connection, run_id: &str, room_id: &str, s: &RoomSettings) -> Result<()> {
+    if room_settings(conn, run_id, room_id)?.private_info_policy != s.private_info_policy {
+        // Replies already being written under the old rule are checked against this.
+        events::append(conn, run_id, NewEvent::new(EventType::SettingsChanged, OriginKind::Human, crate::HUMAN_ID, AudienceScope::OperatorOnly, json!({"private_info": s.private_info_policy})).room(room_id))?;
+    }
     conn.execute(
         "UPDATE rooms SET settings_json=?3, rule_revision = rule_revision + 1 WHERE run_id=?1 AND id=?2",
         params![run_id, room_id, serde_json::to_string(s)?],

@@ -88,6 +88,8 @@ pub struct StubLog {
     pub refuse_pictures: Arc<Mutex<Refusal>>,
     /// Reject requests that ask to skip thinking.
     pub refuse_no_thinking: Arc<std::sync::atomic::AtomicBool>,
+    /// Hold back answers from this chat call on (counted from 1; 0 = none) until it is set to 0.
+    pub hold_from: Arc<AtomicUsize>,
     current: Arc<AtomicUsize>,
     calls: Arc<AtomicUsize>,
 }
@@ -194,6 +196,9 @@ pub async fn start_stub(replies: Vec<String>, chunk_delay_ms: u64) -> Stub {
                 let text = replies.get(idx).or(replies.last()).cloned().unwrap_or_default();
                 let cur = log.current.fetch_add(1, Ordering::SeqCst) + 1;
                 log.max_concurrent.fetch_max(cur, Ordering::SeqCst);
+                while (1..=idx + 1).contains(&log.hold_from.load(Ordering::SeqCst)) {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
                 if body.contains("\"stream\":false") {
                     let j = serde_json::json!({"model": "stub-model", "choices": [{"message": {"role": "assistant", "content": text}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 50, "completion_tokens": 10}}).to_string();
                     let resp = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{j}", j.len());

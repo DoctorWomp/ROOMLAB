@@ -31,6 +31,10 @@ pub struct ActionContext {
     pub trigger_event_id: Option<String>,
     /// Set when the turn answers a private message.
     pub private_with: Option<String>,
+    /// The human's messages this turn has to answer, oldest first.
+    pub questions: Vec<String>,
+    /// Set for model turns: refuse to commit if Cancel was pressed since.
+    pub cancel_epoch: Option<u64>,
 }
 
 pub fn new_request(run_id: &str, agent_id: &str, based_on: i64, action: ActionKind) -> ActionRequest {
@@ -51,7 +55,9 @@ pub fn new_request(run_id: &str, agent_id: &str, based_on: i64, action: ActionKi
 impl Engine {
     /// Validate + apply an action. Rejections are journaled and returned as `accepted=false`.
     pub fn submit_action(&self, run_id: &str, req: &ActionRequest, ctx: &ActionContext) -> Result<ActionResult> {
-        match self.tx(|c| apply_in_tx(c, run_id, req, ctx)) {
+        // Checked while holding the database, as Cancel does, so a cancelled turn can't slip in after it.
+        let apply = |c: &Connection| if ctx.cancel_epoch.is_some_and(|e| self.cancelled_since(e)) { Err(CoreError::Cancelled) } else { apply_in_tx(c, run_id, req, ctx) };
+        match self.tx(apply) {
             Ok(r) => Ok(r),
             Err(CoreError::Rejected { code, message }) => self.tx(|c| record_rejection(c, run_id, req, ctx, code, &message)),
             Err(e) => Err(e),
@@ -102,9 +108,29 @@ fn keep_private(conn: &Connection, run_id: &str, room_id: &str, req: &mut Action
         ActionKind::UpdateTask if text_of(req).is_some() || req.args.contains_key("note") => {
             return reject(ReasonCode::AclDenied, "a task note is visible to the room, so it can't be written from a private conversation");
         }
-        _ => {}
+        // Everyone nearby sees the creature, so its name can't come from a private conversation.
+        // The place has to be a real one, so it carries nothing.
+        ActionKind::Summon => req.args.retain(|k, _| k == "target"),
+        // Only the person this turn is with sees the text of these.
+        ActionKind::Speak | ActionKind::Ask | ActionKind::ReportProgress | ActionKind::ReportFinal | ActionKind::AskParent => {}
+        // Only the agent sees the result, or the arguments name things that already exist.
+        ActionKind::Tool | ActionKind::NoOp | ActionKind::Wait | ActionKind::UpdateTask => {}
+        ActionKind::Look | ActionKind::Inspect | ActionKind::Move | ActionKind::Take | ActionKind::Drop | ActionKind::Use => {}
     }
     Ok(())
+}
+
+/// Has a permission been taken back since this reply was started? Its text may rest on material the
+/// audience may no longer hear. Granting more, or changing another room, doesn't matter.
+pub fn outdated(conn: &Connection, run_id: &str, room_id: &str, since: i64) -> Result<bool> {
+    let n: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM events WHERE run_id=?1 AND seq>?2 AND (
+           (event_type='ACL_CHANGED' AND (json_extract(payload_json,'$.public_ok')=0 OR json_extract(payload_json,'$.granted')=0))
+           OR (event_type='SETTINGS_CHANGED' AND room_id=?3 AND json_extract(payload_json,'$.private_info')='BLOCK'))",
+        rusqlite::params![run_id, since, room_id],
+        |r| r.get(0),
+    )?;
+    Ok(n > 0)
 }
 
 fn text_of(req: &ActionRequest) -> Option<String> {
@@ -131,6 +157,10 @@ pub fn apply_in_tx(conn: &Connection, run_id: &str, req: &ActionRequest, ctx: &A
     auth::require_capability(conn, run_id, &actor.id, req.action)?;
     let kind = room::room_kind(conn, run_id, &ctx.room_id)?;
     let audience = if actor.kind == AgentKind::Human { Audience::Room } else { audience::resolve(conn, run_id, &ctx.room_id, &actor.id, ctx.private_with.as_deref())? };
+    // The human may hear anything the agent knows, so a reply to them can't be outdated this way.
+    if actor.kind != AgentKind::Human && audience != Audience::Private(crate::HUMAN_ID.into()) && outdated(conn, run_id, &ctx.room_id, req.based_on_event_seq)? {
+        return reject(ReasonCode::StaleState, "a privacy permission was taken back while this was being written");
+    }
     let is_demo = ctx.is_demo || (actor.cognition == Cognition::L0Scripted && actor.kind != AgentKind::Human);
 
     // SOMA expression policy shapes permitted output for every author (T45).
@@ -237,19 +267,22 @@ pub fn apply_in_tx(conn: &Connection, run_id: &str, req: &ActionRequest, ctx: &A
             })?;
             ev_ids.push(p.event_id.clone());
             let sim = events::sim_time(conn, run_id)?;
-            comms::record_observation(conn, run_id, &actor.id, Some(&ctx.room_id), &p.event_id, ObsChannel::System, ObsKind::ActionResult, json!({"tool": out.tool, "result": out.result, "turn": audience.tag()}), ObsStatus::Observed, "tool_broker_v1", sim, None, p.seq)?;
+            comms::record_observation(conn, run_id, &actor.id, Some(&ctx.room_id), &p.event_id, ObsChannel::System, ObsKind::ActionResult, json!({"tool": out.tool, "result": out.result, "turn": audience::turn_tag(conn, run_id, &ctx.room_id, &audience)?}), ObsStatus::Observed, "tool_broker_v1", sim, None, p.seq)?;
             if actor.kind != AgentKind::Human {
                 // Give the agent a turn to use the result (bounded by chain depth and budgets).
-                scheduler::enqueue(conn, run_id, EnqueueSpec {
+                let next = scheduler::enqueue(conn, run_id, EnqueueSpec {
                     agent_id: &actor.id,
                     room_id: &ctx.room_id,
                     trigger_event_id: &p.event_id,
-                    trigger_message_id: None,
+                    trigger_message_id: ctx.questions.last().map(|q| q.as_str()),
                     priority: scheduler::PRIO_TASK,
                     chain_depth: ctx.chain_depth + 1,
-                    reason: "tool result",
+                    reason: scheduler::TOOL_RESULT,
                     private_with: ctx.private_with.as_deref(),
                 })?;
+                if let Some(job) = next {
+                    scheduler::carry_questions(conn, run_id, &job, &ctx.questions)?;
+                }
             }
             detail = out.summary;
         }
@@ -412,7 +445,7 @@ pub fn record_rejection(conn: &Connection, run_id: &str, req: &ActionRequest, ct
             let sim = events::sim_time(conn, run_id)?;
             let audience = audience::resolve(conn, run_id, &ctx.room_id, &a.id, ctx.private_with.as_deref())?;
             comms::record_observation(conn, run_id, &a.id, Some(&ctx.room_id), &ev.event_id, ObsChannel::System, ObsKind::ActionResult,
-                json!({"rejected": req.action, "reason_code": code, "reason": message, "turn": audience.tag()}), ObsStatus::Observed, "action_gate_v1", sim, None, ev.seq)?;
+                json!({"rejected": req.action, "reason_code": code, "reason": message, "turn": audience::turn_tag(conn, run_id, &ctx.room_id, &audience)?}), ObsStatus::Observed, "action_gate_v1", sim, None, ev.seq)?;
             let audience = if a.kind == AgentKind::Human { vec![a.id.clone()] } else { vec![] };
             comms::post(conn, run_id, PostSpec {
                 room_id: ctx.room_id.clone(),

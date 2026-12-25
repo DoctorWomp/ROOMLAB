@@ -185,6 +185,7 @@ impl Engine {
                 text: format!("{head}{body}"),
                 visibility: Some(AudienceScope::RoomMembers),
                 attachments: r.attachments.clone(),
+                sharing: true,
                 parents: vec![r.source_event_id.clone()],
                 ..Default::default()
             })?;

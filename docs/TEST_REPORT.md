@@ -1,5 +1,50 @@
 # RoomLab test report
 
+## 0.1.0-beta.4.1 — 2026-12-24 (repairs after the independent review of beta.4)
+
+| Suite | Result |
+|---|---|
+| Rust core + integration | **137 passed, 0 failed** |
+| Frontend unit | **12 passed** |
+| GUI smoke on the built `RoomLab.exe` (demo) | **24/24 checks passed**, now including an unsent private message while switching rooms |
+| The review's 18 audit checks, `p4_review.rs` | 17 adopted and passing (12 failed on beta.4, one of them the check left out). One was changed: a private message to a worker is now refused. Left out: agent C's chance to join in (CT-01), planned for v0.3 |
+| The review's runner checks | rebuilt over real HTTP in `p4_runner.rs`, with more cases |
+| New code broken on purpose in eighteen ways | each caught by `p4_review.rs` or `p4_runner.rs` |
+| GUI with Gemma 4 26B in LM Studio, `real_model.mjs` | **12/12 checks passed** |
+
+### Speed and quality with Gemma 4 26B (`compare_thinking.rs`)
+
+LM Studio, 32,768-token context, half of the model on the graphics card (LM Studio's offload setting 0.5), RTX 4070 Ti SUPER. Speed before,
+between and after the tests: 23 to 31 tokens per second. Graphics memory peaked at 15.3 of 16.4 GB. Time runs from sending
+the question to the delivered answer.
+
+**Four agents answering one message.** Three samples per cell. All four agents answered in all 18.
+
+| At once | Thinking off, median (all samples) | Thinking on, median (all samples) |
+|---|---|---|
+| 1 | 11.7 s (10.6, 11.7, 12.2) | 127 s (125, 127, 143) |
+| 2 | 8.9 s (8.4, 8.9, 9.7) | 119 s (84, 119, 132) |
+| 4 | 5.7 s (5.7, 5.7, 5.8) | 90 s (74, 90, 95) |
+
+With thinking off, answering together is clearly faster. With thinking on, four at once is faster than one; two at once varies
+too much to say.
+
+**Thinking on or off.** 14 questions with checkable answers, each asked twice of a fresh agent, taking turns at going first.
+
+| | right: text | right: pictures | median time: text | median time: pictures |
+|---|---|---|---|---|
+| Thinking on | 20/20 | 7/8 | 31.8 s | 25.1 s |
+| Thinking off | 17/20 | 6/8 | 2.9 s | 4.8 s |
+
+Thinking off missed following turns twice, counting letters once and counting circles twice. The one miss with thinking on
+gave no reply: it used up its thinking allowance, and RoomLab reported it as unanswered. The test program's own count was lower:
+its answer key said "thu", so it rejected "Thursday" four times, and it left two correct replies to be checked by hand. Both
+were settled by reading the replies and the picture; the key is fixed. This is a small sample: a tendency, not a score.
+
+**An earlier attempt crashed.** With the model loaded at a 160,000-token context, 15.9 of 16.4 GB was in use and the model wrote 11 to
+15 tokens per second. During the first thinking-on sample the NVIDIA driver reset (Windows event nvlddmkm 153) and LM Studio
+lost the model. The likely cause is the load with memory that full; it isn't proven. Its timings are not used.
+
 ## 0.1.0-beta.4 — 2026-12-24 (window fit, thinking switch, several agents at once, every question answered)
 
 | Suite | Result |
@@ -23,18 +68,15 @@ With thinking off, the misses were counting letters, following turns, and counti
 was an empty reply: it used up its thinking allowance. The "on" half ran just before the retry message was improved. That
 change only affects refused actions. This is a small sample: read it as a tendency, not a score.
 
-Four agents answering one message (one run each, measured before picture replies were made to run alone):
-
-| At once | Thinking off | Thinking on |
-|---|---|---|
-| 1 | 12.9 s | 125 s |
-| 2 | 9.7 s | 100 s |
-| 3 | 8.4 s | 81 s |
-| 4 | 7.2 s | 68 s |
+**Withdrawn:** a table here gave times for four agents answering one message, 1 to 4 at a time. It came from an early
+build in which 30 of 56 questions in the same run got no reply, and the test never checked that all four agents had
+answered. Don't use those numbers. The test now counts delivered answers only, and fails if anyone is missing. See the
+0.1.0-beta.4.1 section above for the new measurements.
 
 A picture reply next to a text reply stalled LM Studio for minutes in 2 of 2 attempts, with 15.9 of 16.4 GB of graphics
 memory in use. After picture replies were made to run alone, the same step finished every time (18 s and 48 s in two runs). That memory was the cause is
-likely but not proven.
+likely but not proven. Later the server also slowed to less than one word per second with a single reply running, so
+running picture replies alone lowers the risk but doesn't remove it.
 
 ## 0.1.0-beta.3 — 2026-12-24 (pictures)
 

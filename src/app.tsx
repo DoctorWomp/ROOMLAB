@@ -219,7 +219,7 @@ export default function App() {
               <div className="split">
                 <div className="left">
                   <ChatTimeline runId={runId} room={room} tick={tick} drafts={Object.values(drafts).filter((d) => d.room_id === room.id)} onInspect={setInspect} />
-                  <MessageComposer runId={runId} room={room} disabledReason={isPlayback ? "Playback runs are read-only" : room.settings.read_only ? "Room is read-only" : null} thinking={provider.provider_kind === "DEMO" ? null : provider.thinking ?? "ON"} onThinking={loadBoot} />
+                  <MessageComposer key={room.id} runId={runId} room={room} disabledReason={isPlayback ? "Playback runs are read-only" : room.settings.read_only ? "Room is read-only" : null} thinking={provider.provider_kind === "DEMO" ? null : provider.thinking ?? "ON"} onThinking={loadBoot} />
                 </div>
                 {room.kind !== "COMMONS" && roomTab === "panel" && (
                   <div className="right">

@@ -22,6 +22,8 @@ pub const PRIO_HUMAN_DIRECT: i64 = 0;
 pub const PRIO_TASK: i64 = 1;
 pub const PRIO_GROUP: i64 = 2;
 pub const PRIO_AMBIENT: i64 = 3;
+/// Why an agent gets a turn after using a tool.
+pub const TOOL_RESULT: &str = "tool result";
 /// Default job deadline: queued work older than this becomes STALE rather than running late.
 pub const JOB_DEADLINE_MS: i64 = 10 * 60 * 1000;
 /// Questions from the human wait much longer: a late answer beats a silently dropped question.
@@ -178,7 +180,8 @@ pub fn enqueue(conn: &Connection, run_id: &str, s: EnqueueSpec) -> Result<Option
         }
     }
     // Merge offers of the same kind, for the same room and audience. Casual offers (group turns and
-    // agents mentioning each other) count as one kind. A question from the human isn't merged until the agent owes MAX_QUESTIONS.
+    // agents mentioning each other) count as one kind. A question from the human isn't merged until the agent owes MAX_QUESTIONS,
+    // and then only with another question: nothing else may take over a turn that owes the human an answer.
     let question = s.priority == PRIO_HUMAN_DIRECT && s.trigger_message_id.is_some();
     let owed: i64 = if question {
         conn.query_row(
@@ -194,8 +197,8 @@ pub fn enqueue(conn: &Connection, run_id: &str, s: EnqueueSpec) -> Result<Option
     } else {
         conn.query_row(
             "SELECT job_id, priority, trigger_message_id, merged_json FROM jobs WHERE run_id=?1 AND agent_id=?2 AND status='QUEUED' AND room_id=?3 AND private_with IS ?4
-               AND (reason=?5 OR (priority>=?6 AND ?7>=?6)) ORDER BY enqueued_seq DESC LIMIT 1",
-            params![run_id, s.agent_id, s.room_id, s.private_with, s.reason, PRIO_GROUP, s.priority],
+               AND (reason=?5 OR (priority>=?6 AND ?7>=?6)) AND (priority=?8)=?9 ORDER BY enqueued_seq DESC LIMIT 1",
+            params![run_id, s.agent_id, s.room_id, s.private_with, s.reason, PRIO_GROUP, s.priority, PRIO_HUMAN_DIRECT, s.priority == PRIO_HUMAN_DIRECT],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()?
@@ -237,6 +240,20 @@ pub fn enqueue(conn: &Connection, run_id: &str, s: EnqueueSpec) -> Result<Option
     )?;
     log_turn(conn, run_id, s.agent_id, room, trig, TurnOutcome::Queued, s.reason)?;
     Ok(Some(job_id))
+}
+
+/// A turn that follows a tool still owes the answers its first turn did.
+pub fn carry_questions(conn: &Connection, run_id: &str, job_id: &str, questions: &[String]) -> Result<()> {
+    let (last, merged): (Option<String>, String) =
+        conn.query_row("SELECT trigger_message_id, merged_json FROM jobs WHERE run_id=?1 AND job_id=?2", params![run_id, job_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    let mut merged: Vec<String> = serde_json::from_str(&merged)?;
+    for q in questions {
+        if !merged.contains(q) && last.as_ref() != Some(q) {
+            merged.push(q.clone());
+        }
+    }
+    conn.execute("UPDATE jobs SET merged_json=?3 WHERE run_id=?1 AND job_id=?2", params![run_id, job_id, serde_json::to_string(&merged)?])?;
+    Ok(())
 }
 
 /// Cheap eligibility after a message is delivered. Returns queued job ids.
@@ -324,6 +341,14 @@ fn row_job(r: &rusqlite::Row) -> rusqlite::Result<Job> {
     })
 }
 
+impl Job {
+    /// The human's messages this turn has to answer, oldest first. Empty for any other kind of turn.
+    pub fn questions(&self) -> Vec<String> {
+        let owes = self.priority == PRIO_HUMAN_DIRECT || self.reason == TOOL_RESULT;
+        if owes { self.merged.iter().chain(&self.trigger_message_id).cloned().collect() } else { vec![] }
+    }
+}
+
 /// Other questions already waiting for the same agent, room and audience. Each has its own turn.
 pub fn other_questions(conn: &Connection, run_id: &str, job: &Job) -> Result<i64> {
     Ok(conn.query_row(
@@ -363,6 +388,10 @@ pub fn claim(conn: &Connection, run_id: &str, lane: Lane) -> Result<Option<Job>>
     // Turns already under way will use the budget too.
     let running: i64 = conn.query_row("SELECT COUNT(*) FROM jobs WHERE run_id=?1 AND status='RUNNING'", params![run_id], |r| r.get(0))?;
     if b.turns_left() <= running {
+        return Ok(None);
+    }
+    // One step at a time, however often it is pressed. The rest wait for this turn to end.
+    if paused != 0 && running > 0 {
         return Ok(None);
     }
     if b.tokens_left() == 0 {

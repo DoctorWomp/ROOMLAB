@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.0-beta.4.1 — 2026-12-24
+Repairs after an independent review of beta.4.
+- **Fixed (privacy):** switching rooms with an unsent private message kept its picture and recipient in the message box, so they could go out in the other room. Each room now keeps its own unsent message.
+- **Fixed (privacy):** if the person you were writing to privately left the room, the message could go to everyone. It is no longer sent, and you are told why.
+- **Fixed (privacy):** the name of a summoned creature could carry words from a private chat into the room. In private, only the place can be chosen.
+- **Fixed (privacy):** a worker that answers only to its parent passed on your private message to that parent. You can no longer message such a worker privately; message its parent.
+- **Fixed (privacy):** taking back "OK to use in public" on a note did not remove it from what an agent had already looked up.
+- **Fixed (privacy):** a reply being written when you switched a room back to blocking, or took back permission for a note, was still posted. It is now thrown away and written again.
+- **Fixed (privacy):** `@Allie` counted as `@all`, and `@Agent-X2` as `@Agent-X`. Names are now matched as whole words.
+- **Fixed (privacy):** a picture sent with one message could be attached to another by its id. Use "Share with room" or attach it again.
+- **Fixed:** Cancel now works at every stage: before the first word arrives, while waiting for the model, during a second attempt, and up to the moment a reply is saved.
+- **Fixed:** an agent that stayed silent when you asked it directly counted as having answered. It is asked once more, and if it still says nothing you get a notice.
+- **Fixed:** after eight waiting questions, a message from another agent could take over the last question's turn.
+- **Fixed:** Step could start a second turn while one was still running.
+- **Fixed:** a reply that waited for the model answered the chat as it was before the wait. A question's own picture could also drop out after 30 newer messages.
+
 ## 0.1.0-beta.4 — 2026-12-24
 - **Fixed:** when you sent an agent several messages before it could reply, only the last one was answered. Now each gets its own reply, in order.
 - **Fixed:** questions waiting longer than 10 minutes, for example while paused, were dropped without a word.

@@ -17,6 +17,9 @@ pub enum CoreError {
     Invalid(String),
     #[error("provider error: {0}")]
     Provider(String),
+    /// The operator pressed Cancel. Nothing from the turn may be kept.
+    #[error("cancelled by the operator")]
+    Cancelled,
     #[error("forbidden: {0}")]
     Forbidden(String),
 }

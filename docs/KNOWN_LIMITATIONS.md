@@ -1,4 +1,4 @@
-# Known limitations (0.1.0-beta.4)
+# Known limitations (0.1.0-beta.4.1)
 
 ## Not validated
 - **Clean-machine test (T61/T63 manual):** the portable build was launched and GUI-tested on the
@@ -23,8 +23,12 @@
   button was not exercised by the automated GUI tests.
 - **Cloud endpoints:** opt-in with explicit acknowledgement, keys in memory only (re-enter each
   session). No cost estimation (shows raw tokens, "cost unknown"). Not tested against a real cloud API.
-- **Thinking models:** require the Reasoning allowance setting. With thinking on, Gemma 4 26B takes about 25 s per text
-  reply on this machine; with it off, about 6 s, with more mistakes (see TEST_REPORT).
+- **Thinking models:** require the Reasoning allowance setting. With thinking on, Gemma 4 26B takes about 30 s per text
+  reply on this machine; with it off, about 3 s, with more mistakes (see TEST_REPORT).
+- **A model that nearly fills the graphics card can stall or crash.** With Gemma 4 26B loaded at a 160,000-token context,
+  15.9 of 16.4 GB was in use. Replies sometimes slowed to a crawl, and once the graphics driver reset during a load test.
+  A 32,768-token context with half of the model on the card left more room, was about twice as fast, and ran the same
+  tests without trouble. RoomLab does not measure graphics memory.
 - **Pictures slow down later replies too.** An agent keeps seeing a picture while it is among its recent messages, and
   the model reads it again for each reply.
 - **Story:** one bundled world (Forgotten Keep). Combat/trade/probabilistic encounters are not
@@ -38,6 +42,8 @@
 - **Only the active run advances.** Queued turns in other runs wait until you switch to that run.
 - **Agents replying at the same time don't see each other's reply.** Each one answers what was in the room when its turn
   started. Set "Agents replying at once" to 1 if they should build on each other.
+- **Cancel stops RoomLab from waiting and from saving anything.** It closes the connection; whether the model server stops
+  computing at once is up to that server.
 - **If the model server fails, waiting questions are cancelled**, not kept for later. The notice says how many.
 
 - **A model may wrongly deny a private chat.** In a test with Gemma 4, asked publicly "did I tell you anything about Friday?", the agent said no. Nothing leaked, but the answer was false: the agent had been told and could not see it on a public turn. Asked "what did I DM you?", it answered properly.

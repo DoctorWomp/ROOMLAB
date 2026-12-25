@@ -122,6 +122,30 @@ async function main() {
     record(`T03 create ${kind} room`, true);
   }
 
+  // A private message with a picture, not sent yet, must stay in its own room.
+  {
+    const nav = (name) => page.locator(".nav-item", { hasText: name }).click();
+    const who = page.getByRole("combobox", { name: "Visibility" });
+    const pic = page.locator(".composer .badge", { hasText: "private.png" });
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+    await nav("commons");
+    await who.selectOption({ label: "🔒 Direct → Lumen" });
+    await box.fill("for Lumen only");
+    await page.locator(".composer input[type=file]").setInputFiles({ name: "private.png", mimeType: "image/png", buffer: png });
+    await pic.waitFor({ timeout: 10000 });
+    await nav("guild");
+    await page.locator(".room-head .title", { hasText: "guild" }).waitFor();
+    const elsewhere = [await box.inputValue(), await who.inputValue(), await pic.count()];
+    await nav("commons");
+    await page.locator(".room-head .title", { hasText: "commons" }).waitFor();
+    const back = [await box.inputValue(), await who.inputValue(), await pic.count()];
+    await shot(page, "02c_draft_kept_per_room");
+    record("Unsent private message and picture stay in their room", JSON.stringify([elsewhere, back]) === JSON.stringify([["", "", 0], ["for Lumen only", "lumen", 1]]), JSON.stringify([elsewhere, back]));
+    await pic.getByRole("button").click();
+    await box.fill("");
+    await who.selectOption("");
+  }
+
   // Story: world panel, advance ticks, move.
   await page.locator(".nav-item", { hasText: "keep" }).click();
   await page.getByRole("tab", { name: "World" }).click();
