@@ -1,5 +1,23 @@
 # RoomLab test report
 
+## 0.1.0-beta.7 — 2026-12-25 (what a reply saw, blind answers, shuffled order, copied passages)
+
+| Suite | Result |
+|---|---|
+| Rust core + integration | **197 passed, 0 failed** (22 new in `p7_independent_answers.rs`, 2 in `copycheck.rs`) |
+| Frontend unit | **15 passed** |
+| GUI smoke on the built `RoomLab.exe` (demo) | **27/27 checks passed** |
+| GUI with a stand-in model server, `steady_chat.mjs` / `independent.mjs` (new) | **9/9** and **7/7 checks passed** |
+| GUI with Gemma 4 E4B in LM Studio: five questions, three blind and two not | everyone answered each one, and each receipt was right |
+| New code broken on purpose in 32 ways | all caught. Two were missed at first and one proved nothing, so the tests were improved |
+
+**What the real model showed.** In the first run one agent stayed silent: Gemma sent an empty confidence label, twice, and RoomLab
+threw its reply away. That is fixed. The same run showed that two settings changed quickly could undo each other, also fixed.
+Blind answers were independent but not always different: to "most overrated invention" all three said smartphones.
+
+**Not tested:** whether blind answers or the shuffled order make a discussion better. Five questions are far too few to tell. No
+real model copied a passage during these runs, so the second try was only tested with the stand-in server. Gemma 4 26B was not used.
+
 ## 0.1.0-beta.6 — 2026-12-25 (agents that stopped answering, model switching, debug log)
 
 | Suite | Result |

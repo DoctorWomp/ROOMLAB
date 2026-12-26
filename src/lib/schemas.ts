@@ -27,6 +27,8 @@ export interface MessageView {
   source_event_id: string; render_status: "DRAFT" | "FINAL"; reaction_lane?: ReactionLane | null;
   confidence?: Confidence | null; is_demo: boolean; model_id?: string | null; seq: number;
   author_name: string; author_icon: string; recipient_names: string[]; private: boolean; chain_depth: number;
+  /** Written, but not shown until everyone has answered. */
+  held: boolean;
   made?: { ms: number; thinking: Thinking; thinking_tokens?: number | null } | null;
 }
 
@@ -41,6 +43,7 @@ export interface RoomSettings {
   child_max_output_tokens: number; plain_text_as_speak: boolean; narrative_resolution: "MINIMAL" | "BALANCED" | "CINEMATIC";
   unavailable_policy: string; org_mode: "MANUAL" | "ASSISTED" | "SELF_ORGANIZING"; default_model_route: string;
   soma_enabled: boolean; read_only: boolean; private_info_policy: "BLOCK" | "TRUSTED_DISCRETION"; open_chat: boolean;
+  blind_first: boolean; shuffle_order: boolean; copy_check: boolean;
 }
 
 export interface RoomInfo { id: string; kind: RoomKind; name: string; settings: RoomSettings; rule_revision: number; members: MemberInfo[] }
@@ -120,7 +123,22 @@ export interface EventEnvelope {
   payload: Record<string, unknown>; parent_event_ids: string[];
 }
 
-export interface DraftUpdate { run_id: string; job_id: string; agent_id: string; agent_name: string; room_id: string; text: string; done: boolean }
+export interface DraftUpdate { run_id: string; job_id: string; agent_id: string; agent_name: string; room_id: string; text: string; done: boolean; held: boolean }
+
+export interface SawFile { id: string; name: string; shown: number; total: number }
+export interface SawPicture { id: string; name: string; status: string }
+export interface CopiedFrom { message_id: string; author_id: string; words: number; outcome: string }
+export interface Receipt {
+  audience: string; template: string; rule_revision: number;
+  saw: { messages: string[]; items: number; files: SawFile[]; notes: { id: string; title: string; version: number }[]; blind: boolean };
+  pictures: SawPicture[];
+  sent: { why: string; at_ms: number; max_tokens: number; fingerprint: string; result: string | null }[];
+  copied: CopiedFrom | null;
+}
+export interface ReplyReceipt {
+  receipt: Receipt | null; model: string | null; requested_model: string | null; started_ms: number | null; ms: number | null;
+  prompt_tokens: number | null; sampling: unknown; seen: { message_id: string; seq: number; author: string; start: string }[]; earlier: number;
+}
 export interface ActionResult { request_id: string; accepted: boolean; executed: boolean; reason_code: string; result_event_ids: string[]; resolved_at_seq: number; detail?: string | null }
 
 export interface OrgEdge { id: string; room_id: string; from_id: string; to_id: string; relation: string }

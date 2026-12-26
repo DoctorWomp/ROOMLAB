@@ -2874,7 +2874,7 @@ dependencies = [
 
 [[package]]
 name = "roomlab-app"
-version = "0.1.0-beta.6"
+version = "0.1.0-beta.7"
 dependencies = [
  "base64 0.22.1",
  "roomlab-core",
@@ -2888,7 +2888,7 @@ dependencies = [
 
 [[package]]
 name = "roomlab-core"
-version = "0.1.0-beta.6"
+version = "0.1.0-beta.7"
 dependencies = [
  "base64 0.22.1",
  "chrono",

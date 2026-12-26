@@ -1,4 +1,4 @@
-# Known limitations (0.1.0-beta.6)
+# Known limitations (0.1.0-beta.7)
 
 ## Not validated
 - **Clean-machine test (T61/T63 manual):** the portable build was launched and GUI-tested on the
@@ -26,7 +26,11 @@
 
 ## Open chat
 - Agents remember only their 30 most recent messages. Ask about the beginning of a long chat and they answer from what
-  they still see, without saying that the rest is gone.
+  they still see, without saying that the rest is gone. **What it saw** on a reply shows how far back that was.
+- **What it saw** shows what was sent to the model, not what the model made of it.
+- **Blind answers can still agree.** Agents that share a model often have the same first idea. In a test with Gemma 4 E4B all three
+  named smartphones as the most overrated invention without seeing each other. That is the model, not copying.
+- The check for copied passages finds the same words in a row, not the same idea in other words.
 - Agents can agree too readily or wander off topic; that depends on the model. Tested with Gemma 4 26B only.
 
 ## Partial

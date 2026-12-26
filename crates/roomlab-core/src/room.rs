@@ -33,6 +33,12 @@ pub struct RoomSettings {
     /// Commons only: agents also answer each other and may bring something up when it goes quiet.
     /// Bounded, see `scheduler::OPEN_FOLLOW_UPS`.
     pub open_chat: bool,
+    /// Commons only: everyone answers the person without seeing the others' answers, see `rounds`.
+    pub blind_first: bool,
+    /// Commons only: agents answer in a different order after each message from the person.
+    pub shuffle_order: bool,
+    /// Commons only: a reply that copies a long passage from another agent is written once more.
+    pub copy_check: bool,
 }
 
 impl Default for RoomSettings {
@@ -53,6 +59,9 @@ impl Default for RoomSettings {
             read_only: false,
             private_info_policy: PrivateInfoPolicy::Block,
             open_chat: false,
+            blind_first: false,
+            shuffle_order: true,
+            copy_check: true,
         }
     }
 }
@@ -135,6 +144,22 @@ pub fn set_room_settings(conn: &Connection, run_id: &str, room_id: &str, s: &Roo
         params![run_id, room_id, serde_json::to_string(s)?],
     )?;
     Ok(())
+}
+
+/// Change only the settings that are named, so two switches flipped quickly can't undo each other.
+/// Returns the settings before and after.
+pub fn change_room_settings(conn: &Connection, run_id: &str, room_id: &str, changes: &serde_json::Map<String, serde_json::Value>) -> Result<(RoomSettings, RoomSettings)> {
+    let before = room_settings(conn, run_id, room_id)?;
+    let mut all = serde_json::to_value(&before)?;
+    for (k, v) in changes {
+        match all.get_mut(k) {
+            Some(old) => *old = v.clone(),
+            None => return Err(CoreError::Invalid(format!("unknown room setting {k}"))),
+        }
+    }
+    let after: RoomSettings = serde_json::from_value(all)?;
+    set_room_settings(conn, run_id, room_id, &after)?;
+    Ok((before, after))
 }
 
 pub fn add_member(conn: &Connection, run_id: &str, room_id: &str, agent_id: &str, role: &str, post_scope: &str) -> Result<()> {

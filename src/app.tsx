@@ -4,6 +4,7 @@ import type { AgentSummary, Boot, DraftUpdate, RoomInfo, RuntimeStatus as RS, Sp
 import { ConfirmHost, confirmAction, NotifyCtx, roomIcon } from "./components/ui";
 import FirstRun from "./components/FirstRun";
 import RoomNavigator from "./components/RoomNavigator";
+import AnswerSettings from "./components/AnswerSettings";
 import ChatTimeline from "./components/ChatTimeline";
 import MessageComposer from "./components/MessageComposer";
 import Inspector from "./components/Inspector";
@@ -20,7 +21,7 @@ import AgentFoundry from "./components/AgentFoundry";
 import RoomNotice from "./components/RoomNotice";
 
 type View = "room" | "observatory";
-type Dialog = null | "runs" | "settings" | "diagnostics" | "about" | { foundry: string | null };
+type Dialog = null | "answers" | "runs" | "settings" | "diagnostics" | "about" | { foundry: string | null };
 
 export default function App() {
   const [boot, setBoot] = useState<Boot | null>(null);
@@ -231,9 +232,14 @@ export default function App() {
                     className={`btn sm ${room.settings.open_chat ? "cyan" : ""}`}
                     aria-pressed={room.settings.open_chat}
                     title="On: agents also answer each other, one at a time, and may bring something up when it goes quiet. They stop after a few turns until you write again. Off: they only answer you."
-                    onClick={async () => { try { await api.updateRoomSettings(runId, room.id, { ...room.settings, open_chat: !room.settings.open_chat }); } catch (e) { notify(errText(e), true); } }}
+                    onClick={async () => { try { await api.updateRoomSettings(runId, room.id, { open_chat: !room.settings.open_chat }); } catch (e) { notify(errText(e), true); } }}
                   >
                     💬 Open conversation {room.settings.open_chat ? "on" : "off"}
+                  </button>
+                )}
+                {room.kind === "COMMONS" && !isPlayback && viewRole === "OPERATOR" && (
+                  <button className={`btn sm ${room.settings.blind_first ? "cyan" : ""}`} title="Blind first answers, the speaking order, and copied passages" onClick={() => setDialog("answers")}>
+                    🎭 {room.settings.blind_first ? "Blind first answers on" : "How they answer"}
                   </button>
                 )}
                 {viewRole === "OPERATOR" && (
@@ -245,7 +251,7 @@ export default function App() {
               {!isPlayback && <RoomNotice runId={runId} room={room} provider={provider} status={status} operator={viewRole === "OPERATOR"} onSettings={() => setDialog("settings")} />}
               <div className="split">
                 <div className="left">
-                  <ChatTimeline runId={runId} room={room} tick={tick} drafts={Object.values(drafts).filter((d) => d.room_id === room.id)} onInspect={setInspect} />
+                  <ChatTimeline runId={runId} room={room} tick={tick} drafts={Object.values(drafts).filter((d) => d.room_id === room.id)} operator={viewRole === "OPERATOR"} onInspect={setInspect} />
                   <MessageComposer key={room.id} runId={runId} room={room} disabledReason={isPlayback ? "Playback runs are read-only" : room.settings.read_only ? "Room is read-only" : null} thinking={provider.provider_kind === "DEMO" ? null : provider.thinking ?? "ON"} onThinking={loadBoot} />
                 </div>
                 {room.kind !== "COMMONS" && roomTab === "panel" && (
@@ -270,6 +276,7 @@ export default function App() {
       </div>
 
       <ConfirmHost />
+      {dialog === "answers" && room && <AnswerSettings runId={runId} room={room} onClose={() => setDialog(null)} />}
       {dialog === "runs" && <RunsModal current={runId} onClose={() => setDialog(null)} onSwitch={async (id) => { await switchRun(id); setDialog(null); }} />}
       {dialog === "settings" && <SimpleAdvancedSettings onAbout={() => setDialog("about")} boot={boot} runId={runId} room={room} yourName={agents.find((a) => a.kind === "HUMAN")?.display_name ?? null} onClose={() => setDialog(null)} onSaved={() => { loadBoot(); setTick((x) => x + 1); }} />}
       {dialog === "diagnostics" && <Diagnostics onClose={() => setDialog(null)} />}

@@ -28,6 +28,8 @@ export default function SimpleAdvancedSettings({ boot, runId, room, yourName, on
   const [key, setKey] = useState("");
   const [health, setHealth] = useState<ProviderHealth | null>(null);
   const [rs, setRs] = useState<RoomSettings | null>(room?.settings ?? null);
+  // As they were when this dialog opened: only what is changed here is saved.
+  const [rsWas, setRsWas] = useState(rs);
   const [exe, setExe] = useState(s.managed_llama_exe ?? "");
   const [gguf, setGguf] = useState(s.managed_model_path ?? "");
   const [ctx, setCtx] = useState(4096);
@@ -41,7 +43,7 @@ export default function SimpleAdvancedSettings({ boot, runId, room, yourName, on
   const general = { settings_mode: mode, spawn_mode: spawnMode, max_children: maxChildren, soma_default: soma, demo_turn_delay_ms: delay, reduced_motion: motion, pause_cancels_inflight: pauseCancels };
   const provChanged = !same(prov, s.provider) || key !== "";
   const generalChanged = (Object.keys(general) as (keyof typeof general)[]).some((k) => general[k] !== s[k]);
-  const roomChanged = adv && !!room && !!rs && !same(rs, room.settings);
+  const roomChanged = adv && !!room && !!rs && !!rsWas && !same(rs, rsWas);
   const nameChanged = yourName !== null && name.trim() !== yourName;
   const changed = provChanged || generalChanged || roomChanged || nameChanged;
 
@@ -66,7 +68,10 @@ export default function SimpleAdvancedSettings({ boot, runId, room, yourName, on
         setKey("");
       }
       if (generalChanged) await api.saveSettings(general);
-      if (roomChanged) await api.updateRoomSettings(runId, room!.id, rs!);
+      if (roomChanged) {
+        await api.updateRoomSettings(runId, room!.id, Object.fromEntries(Object.entries(rs!).filter(([k, v]) => v !== rsWas![k as keyof RoomSettings])));
+        setRsWas(rs);
+      }
       const uses = !provChanged ? "" : prov.provider_kind === "DEMO" ? " No model is connected: only scripted agents talk." : ` The agents now use ${prov.model_id ?? "no model"}.`;
       const msg = `Saved.${uses}${again ? ` ${again} missed ${again > 1 ? "replies are" : "reply is"} being asked for again.` : ""}`;
       setSaved(msg);

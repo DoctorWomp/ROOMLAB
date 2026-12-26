@@ -270,6 +270,13 @@ fn export_room_log(state: State<'_, AppState>, run_id: String, room_id: String) 
     eng(&state).export_room_log(&run_id, &room_id).map(|p| p.display().to_string()).map_err(e2s)
 }
 
+#[tauri::command(rename_all = "snake_case")]
+fn reply_receipt(state: State<'_, AppState>, run_id: String, message_id: String) -> R<roomlab_core::receipt::ReplyReceipt> {
+    ident(&run_id)?;
+    ident(&message_id)?;
+    eng(&state).reply_receipt(&run_id, &message_id).map_err(e2s)
+}
+
 fn switch_thinking(e: &Engine, before: ThinkingMode, now: ThinkingMode) -> R<()> {
     e.set_thinking(now).map_err(e2s)?;
     match e.settings().active_run_id {
@@ -514,14 +521,13 @@ fn chose_silence(state: State<'_, AppState>, run_id: String, room_id: String) ->
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn update_room_settings(app: AppHandle, state: State<'_, AppState>, run_id: String, room_id: String, settings: RoomSettings) -> R<()> {
+fn update_room_settings(app: AppHandle, state: State<'_, AppState>, run_id: String, room_id: String, changes: serde_json::Map<String, serde_json::Value>) -> R<()> {
     ident(&run_id)?;
     ident(&room_id)?;
     let e = eng(&state);
     e.require_operator().map_err(e2s)?;
-    let before = e.read(|c| room::room_settings(c, &run_id, &room_id)).map_err(e2s)?;
     e.tx(|c| {
-        room::set_room_settings(c, &run_id, &room_id, &settings)?;
+        let (before, settings) = room::change_room_settings(c, &run_id, &room_id, &changes)?;
         roomlab_core::world::set_resolution(c, &run_id, &room_id, settings.narrative_resolution)?;
         experiments::record_intervention(c, &run_id, HUMAN_ID, &format!("room settings changed ({room_id})"), &serde_json::to_value(&before)?, &serde_json::to_value(&settings)?, false)?;
         Ok(())
@@ -1087,7 +1093,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Syn
         list_spawns, decide_spawn, stop_child, operator_spawn, org_graph, org_edit, human_action,
         story_view, story_tick,
         crucible_start, crucible_cases, crucible_export, intent_seal, intent_reveal,
-        list_events, knowledge_matrix, world_truth, export_run, export_room_log, import_run, playback, director_edit, compiled_prompt,
+        list_events, knowledge_matrix, world_truth, export_run, export_room_log, reply_receipt, import_run, playback, director_edit, compiled_prompt,
         share_message, set_note_public, knowledge_add, knowledge_list, knowledge_search_as, acl_grant,
         diagnostics, open_folder
     ]

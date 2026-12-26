@@ -150,3 +150,20 @@ speaks to the room, such turns are dropped, also while being written. Answers to
 **ADR-028 The room log tells the operator everything RoomLab knows, and nothing it doesn't keep.** It has private messages and
 instructions, because problems often lie there, so it needs the operator view and says so in the file. Hidden thinking is
 counted but was never stored, so it can't be shown.
+
+**ADR-029 A receipt is written when the request goes out.** What an agent was given is recorded at the moment of sending and never
+worked out later from the current state, because files, members and settings change. It has references and numbers, not a second
+copy of the texts. It says what was sent, not what the model paid attention to, and the screen says so too.
+
+**ADR-030 Blind answers are stored at once and only withheld.** Keeping them in memory until everyone is done would lose them if
+the app stops. So they are committed as usual, and left out of the other agents' prompts, the chat and the drafts until no turn of
+the round is waiting or running. Reactions are decided at that moment. A round whose last turn failed or was cancelled still shows
+its answers but sets nothing off. A failed turn that is asked again stays blind only if no answer was shown yet.
+
+**ADR-031 Shuffled, not rotated.** With a rotating order the same agent still always follows the same one. The order comes from the
+run's seed and the message, so a repeated run repeats it.
+
+**ADR-032 Copying is measured in words in a row, and gets one second try.** Twenty identical words are no coincidence, and the test
+is cheap, explainable and the same every time. Quotes, files and the person's own words don't count. The result of the second try
+is posted whatever it is, and the receipt says what happened, so an agent is never silenced by the check. Similar ideas in
+different words are not detected.

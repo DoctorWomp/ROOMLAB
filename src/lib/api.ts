@@ -39,7 +39,7 @@ export const api = {
   createOpenChat: (run_id: string, name: string) => call<string>("create_open_chat", { run_id, name }),
   setRoomModel: (run_id: string, room_id: string, on: boolean) => call<string[]>("set_room_model", { run_id, room_id, on }),
   choseSilence: (run_id: string, room_id: string) => call<string[]>("chose_silence", { run_id, room_id }),
-  updateRoomSettings: (run_id: string, room_id: string, settings: S.RoomSettings) => call<void>("update_room_settings", { run_id, room_id, settings }),
+  updateRoomSettings: (run_id: string, room_id: string, changes: Partial<S.RoomSettings>) => call<void>("update_room_settings", { run_id, room_id, changes }),
   listMessages: (run_id: string, room_id: string, limit = 400) => call<S.MessageView[]>("list_messages", { run_id, room_id, limit }),
   postMessage: (run_id: string, room_id: string, text: string, visibility: "ROOM_MEMBERS" | "DIRECT", recipients: string[], attachments: string[]) =>
     call<S.MessageView>("post_message", { run_id, room_id, text, visibility, recipients, attachments }),
@@ -98,6 +98,7 @@ export const api = {
 
   diagnostics: () => call<Record<string, any>>("diagnostics"),
   exportRoomLog: (run_id: string, room_id: string) => call<string>("export_room_log", { run_id, room_id }),
+  replyReceipt: (run_id: string, message_id: string) => call<S.ReplyReceipt>("reply_receipt", { run_id, message_id }),
   openFolder: (which: "data" | "exports" | "logs") => call<void>("open_folder", { which }),
 };
 

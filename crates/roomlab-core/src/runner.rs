@@ -19,13 +19,16 @@ use crate::auth;
 use crate::comms::{self, PostSpec};
 use crate::context::{self, ChatMsg};
 use crate::contracts::*;
+use crate::copycheck;
 use crate::crucible;
 use crate::demo::{self, DemoInput};
 use crate::error::{CoreError, Result};
 use crate::events::{self, NewEvent};
-use crate::ids::{estimate_tokens, new_id, now_ms};
+use crate::ids::{estimate_tokens, new_id, now_ms, sha256_hex};
 use crate::providers::{self, openai_compat};
+use crate::receipt::{self, CopiedFrom, Receipt, SawPicture, Sent};
 use crate::room;
+use crate::rounds;
 use crate::scheduler::{self, Job, Lane};
 use crate::spawn;
 use crate::Engine;
@@ -39,6 +42,8 @@ pub struct DraftUpdate {
     pub room_id: String,
     pub text: String,
     pub done: bool,
+    /// Being written blind: that it is under way is no secret, the words are.
+    pub held: bool,
     /// Set while drafting a private reply, so a view that may not see it can skip it.
     pub private_with: Option<String>,
 }
@@ -69,6 +74,23 @@ pub struct JobReport {
     pub model_id: Option<String>,
     pub accepted: Vec<bool>,
     pub detail: String,
+}
+
+/// The receipt of the reply being written, and where it is kept.
+struct Note<'a> {
+    run_id: &'a str,
+    request_id: &'a str,
+    pictures: &'a [String],
+    receipt: Receipt,
+}
+
+/// The words an outcome would post.
+fn spoken(p: &ParseOutcome) -> Option<&str> {
+    match p {
+        ParseOutcome::Action(a) if matches!(a.action, ActionKind::Speak | ActionKind::Ask) => a.message_text.as_deref(),
+        ParseOutcome::PlainSpeech(t) => Some(t),
+        _ => None,
+    }
 }
 
 impl Engine {
@@ -234,7 +256,7 @@ impl Engine {
         if let Err(e) = &done {
             // Never leave a turn marked as running: it would hold up its agent, and its whole room in Story.
             let _ = self.tx(|c| scheduler::finish(c, run_id, &job.job_id, "FAILED", &format!("INTERNAL_ERROR: {e}")));
-            on_draft(DraftUpdate { run_id: run_id.into(), job_id: job.job_id.clone(), agent_id: job.agent_id.clone(), agent_name: String::new(), room_id: job.room_id.clone(), text: String::new(), done: true, private_with: job.private_with.clone() });
+            on_draft(DraftUpdate { run_id: run_id.into(), job_id: job.job_id.clone(), agent_id: job.agent_id.clone(), agent_name: String::new(), room_id: job.room_id.clone(), text: String::new(), done: true, held: false, private_with: job.private_with.clone() });
         }
         done.map(Some)
     }
@@ -303,15 +325,31 @@ impl Engine {
 
     /// Ask once more after a reply that couldn't be used. None if the server didn't answer.
     #[allow(clippy::too_many_arguments)]
-    async fn ask_again(&self, turn: Turn<'_>, target: &providers::Target, first: &openai_compat::GenRequest, job: &Job, res: &mut openai_compat::GenResult, problem: &str, plain_ok: bool) -> Result<Option<ParseOutcome>> {
+    async fn ask_again(&self, turn: Turn<'_>, target: &providers::Target, first: &openai_compat::GenRequest, limit: i64, res: &mut openai_compat::GenResult, problem: &str, plain_ok: bool, note: &mut Note<'_>) -> Result<Option<ParseOutcome>> {
         let mut again = first.clone();
-        again.max_tokens = job.token_ceiling.min(300) + target.reasoning_allowance;
+        again.max_tokens = limit + target.reasoning_allowance;
         again.messages.push(ChatMsg { role: "assistant".into(), content: res.text.chars().take(2000).collect() });
         again.messages.push(ChatMsg { role: "user".into(), content: format!("That reply {problem}. Reply again with ONLY one JSON object of the required shape.") });
-        let Ok(r2) = self.unless_cancelled(turn, openai_compat::chat_once(&target.endpoint, &again)).await? else { return Ok(None) };
+        self.sending(note, &again, format!("asked again, because the reply {}", problem.split(" (“").next().unwrap_or(problem)))?;
+        let r2 = match self.unless_cancelled(turn, openai_compat::chat_once(&target.endpoint, &again)).await? {
+            Ok(r) => r,
+            Err(e) => {
+                note.receipt.ended(format!("failed: {e}"));
+                return Ok(None);
+            }
+        };
+        note.receipt.ended("answered");
         res.usage.completion_tokens = Some(res.usage.completion_tokens.unwrap_or(0) + r2.usage.completion_tokens.unwrap_or_else(|| estimate_tokens(&r2.text)));
         res.text = format!("{}\n--- repair ---\n{}", res.text, r2.text);
         Ok(Some(actions::parse_model_output(&r2.text, plain_ok)))
+    }
+
+    /// Write down a request that is about to go out.
+    fn sending(&self, note: &mut Note<'_>, gen: &openai_compat::GenRequest, why: impl Into<String>) -> Result<()> {
+        let pictures: &[String] = if gen.pictures.is_empty() { &[] } else { note.pictures };
+        let whole = json!([gen.model, gen.messages, pictures, gen.no_thinking, gen.max_tokens, gen.temperature]).to_string();
+        note.receipt.sent.push(Sent { why: why.into(), at_ms: now_ms(), max_tokens: gen.max_tokens, fingerprint: sha256_hex(whole.as_bytes())[..16].to_string(), result: None });
+        self.tx(|c| receipt::save(c, note.run_id, note.request_id, &note.receipt))
     }
 
     async fn run_model_job(&self, run_id: &str, job: &Job, agent: &auth::AgentRow, epoch: u64, on_draft: &mut (dyn FnMut(DraftUpdate) + Send)) -> Result<JobReport> {
@@ -404,15 +442,26 @@ impl Engine {
             Ok(())
         })?;
         let mut gen = openai_compat::GenRequest { model: target.model_id.clone(), messages: prompt.messages.clone(), pictures, no_thinking, max_tokens, temperature: target.temperature };
-        let base = DraftUpdate { run_id: run_id.into(), job_id: job.job_id.clone(), agent_id: agent.id.clone(), agent_name: agent.display_name.clone(), room_id: job.room_id.clone(), text: String::new(), done: false, private_with };
+        let held = private_with.is_none() && self.read(|c| rounds::open_since(c, run_id, &job.room_id))?.is_some();
+        let base = DraftUpdate { run_id: run_id.into(), job_id: job.job_id.clone(), agent_id: agent.id.clone(), agent_name: agent.display_name.clone(), room_id: job.room_id.clone(), text: String::new(), done: false, held, private_with };
+        let mut note = Note { run_id, request_id: &preq_id, pictures: &picture_ids, receipt: Receipt::new(&prompt) };
+        note.receipt.pictures = self.read(|c| {
+            prompt.pictures.iter().map(|id| {
+                let name = c.query_row("SELECT original_name FROM attachments WHERE run_id=?1 AND id=?2", params![run_id, id], |r| r.get(0))?;
+                let status = if picture_ids.contains(id) { "SENT" } else if sees { "UNREADABLE" } else { "CANNOT_SEE" };
+                Ok(SawPicture { id: id.clone(), name, status: status.into() })
+            }).collect::<Result<_>>()
+        })?;
+        let mut why = "first try";
         let mut refused: Option<String> = None;
         let mut thinking_refused: Option<String> = None;
         let mut spent = 0;
         let res = loop {
+            self.sending(&mut note, &gen, why)?;
             let mut acc = String::new();
             let mut cb = |d: &str| {
                 acc.push_str(d);
-                on_draft(DraftUpdate { text: acc.clone(), ..base.clone() });
+                on_draft(DraftUpdate { text: if held { String::new() } else { acc.clone() }, ..base.clone() });
             };
             // Dropping the request closes the connection, so Cancel also works before the first word arrives.
             match self.unless_cancelled(turn, openai_compat::chat_stream(&target.endpoint, &gen, &cancelled, &mut cb)).await.and_then(|r| r) {
@@ -424,19 +473,27 @@ impl Engine {
                     gen.max_tokens = job.token_ceiling + THINKING_ROOM;
                     sampling["max_tokens"] = json!(gen.max_tokens);
                     sampling["reasoning_allowance"] = json!(THINKING_ROOM);
+                    note.receipt.ended("used up its limit thinking, without an answer");
+                    why = "again, with more room to think";
                 }
                 // Not every server knows how to skip thinking.
                 Err(e) if gen.no_thinking && openai_compat::is_refusal(&e) && (gen.pictures.is_empty() || mentions_thinking(&e)) => {
                     thinking_refused = Some(e.to_string());
+                    note.receipt.ended(format!("refused: {e}"));
+                    why = "again, without asking it to skip thinking";
                     gen.no_thinking = false;
                 }
                 // The server may dislike only the picture. Ask once more without it, telling the agent
                 // it can't see, instead of failing the turn and everyone queued behind it.
                 Err(e) if !gen.pictures.is_empty() && openai_compat::is_refusal(&e) => {
                     refused = Some(e.to_string());
+                    note.receipt.ended(format!("refused: {e}"));
+                    why = "again, without the pictures";
                     gen.pictures.clear();
                     prompt = self.read(|c| context::build_turn(c, run_id, &agent.id, &job.room_id, job, None, file_chars))?;
                     gen.messages = prompt.messages.clone();
+                    note.receipt.saw = prompt.saw.clone();
+                    note.receipt.pictures.iter_mut().filter(|p| p.status == "SENT").for_each(|p| p.status = "REFUSED".into());
                 }
                 other => break other,
             }
@@ -446,7 +503,9 @@ impl Engine {
             Ok(r) => r,
             Err(CoreError::Cancelled) => return Err(CoreError::Cancelled),
             Err(e) => {
+                note.receipt.ended(format!("failed: {e}"));
                 self.tx(|c| {
+                    receipt::save(c, run_id, &preq_id, &note.receipt)?;
                     c.execute("UPDATE provider_requests SET status='FAILED', error=?3, wall_end_ms=?4 WHERE run_id=?1 AND id=?2", params![run_id, preq_id, e.to_string(), now_ms()])?;
                     Ok(())
                 })?;
@@ -458,6 +517,7 @@ impl Engine {
         if res.cancelled {
             return Err(CoreError::Cancelled);
         }
+        note.receipt.ended(if ran_out(&res) { "used up its limit thinking, without an answer" } else { "answered" });
         self.failures.store(0, Ordering::SeqCst);
         if spent > 0 {
             res.usage.completion_tokens = Some(spent + res.usage.completion_tokens.unwrap_or_else(|| estimate_tokens(&res.text)));
@@ -539,8 +599,38 @@ impl Engine {
         let mut repaired = false;
         if let Some(problem) = problem {
             repaired = true;
-            if let Some(p) = self.ask_again(turn, &target, &gen, job, &mut res, &problem, plain_ok).await? {
+            if let Some(p) = self.ask_again(turn, &target, &gen, job.token_ceiling.min(300), &mut res, &problem, plain_ok, &mut note).await? {
                 parsed = p;
+            }
+        }
+        // An agent that takes over another's words adds nothing and looks like agreement. One rewrite;
+        // whatever comes of it is written down.
+        let check = self.read(|c| Ok(room::room_kind(c, run_id, &job.room_id)? == RoomKind::Commons && room::room_settings(c, run_id, &job.room_id)?.copy_check))?;
+        if let Some(text) = spoken(&parsed).filter(|_| check) {
+            let (theirs, given) = self.read(|c| receipt::echo_sources(c, run_id, &agent.id, &prompt.saw))?;
+            let texts: Vec<String> = theirs.iter().map(|m| m.record.text.clone()).collect();
+            if let Some(copy) = copycheck::find(text, &texts, &given) {
+                let from = &theirs[copy.source];
+                let mut outcome = "KEPT";
+                if !repaired {
+                    repaired = true;
+                    let problem = format!(
+                        "repeats {} words in a row from {} (“{}…”). Say something of your own, in your own words. If you were asked to quote it, put it in quotation marks and say whose words they are. If you have nothing to add, choose NO_OP",
+                        copy.words, from.author_name, copy.start
+                    );
+                    if let Some(p) = self.ask_again(turn, &target, &gen, job.token_ceiling, &mut res, &problem, plain_ok, &mut note).await? {
+                        outcome = match spoken(&p) {
+                            Some(t) if copycheck::find(t, &texts, &given).is_some() => "STILL_COPIED",
+                            Some(_) => "REWRITTEN",
+                            None if !owes_answer && matches!(&p, ParseOutcome::Action(_)) && silent(&p) => "SILENT",
+                            None => "KEPT",
+                        };
+                        if outcome != "KEPT" {
+                            parsed = p;
+                        }
+                    }
+                }
+                note.receipt.copied = Some(CopiedFrom { message_id: from.record.message_id.clone(), author_id: from.record.author_id.clone(), words: copy.words as i64, outcome: outcome.into() });
             }
         }
         let resolved_model = res.model.clone().unwrap_or_else(|| target.model_id.clone());
@@ -571,7 +661,7 @@ impl Engine {
         let unusable = result.as_ref().filter(|r| !r.accepted && (r.reason_code == ReasonCode::InvalidSchema || r.reason_code == ReasonCode::TargetUnknown && (owes_answer || used_tool))).map(|r| r.detail.clone().unwrap_or_default());
         if let Some(why) = unusable.filter(|_| !repaired) {
             repaired = true;
-            if let Some(p) = self.ask_again(turn, &target, &gen, job, &mut res, &format!("could not be carried out ({why}). Don't try the same action again: use what you were given above, work it out yourself and answer in words with SPEAK"), plain_ok).await? {
+            if let Some(p) = self.ask_again(turn, &target, &gen, job.token_ceiling.min(300), &mut res, &format!("could not be carried out ({why}). Don't try the same action again: use what you were given above, work it out yourself and answer in words with SPEAK"), plain_ok, &mut note).await? {
                 said_nothing = silent(&p);
                 (result, parse_status) = execute(p, &res.text)?;
             }
@@ -581,6 +671,7 @@ impl Engine {
         let usage_measured = res.usage.completion_tokens.is_some();
         self.tx(|c| {
             scheduler::charge(c, run_id, &agent.id, prompt_tokens, out_tokens, false)?;
+            receipt::save(c, run_id, &preq_id, &note.receipt)?;
             let committed = result.as_ref().and_then(|r| r.result_event_ids.first().cloned());
             c.execute(
                 "UPDATE provider_requests SET resolved_model=?3, usage_json=?4, wall_end_ms=?5, first_token_ms=?6, status=?7, committed_event_id=?8, repair_attempted=?9, sampling_json=?10 WHERE run_id=?1 AND id=?2",

@@ -92,6 +92,20 @@ the run contaminated.
 Events (filterable, expandable JSON), Who knows what, Manifest, Playback (slider; no model calls),
 Metrics (measured p50/p95 from real calls only), Export/Import, Director (journaled interventions).
 
+## How agents answer, and what they saw
+
+**🎭 How they answer** at the top of a Commons room has three switches. They count from your next message.
+- **Answer blind first** (off): everyone answers you without seeing what the others say. You see that they have answered, and the
+  answers appear together when the last one is in. With Open conversation on they then discuss them. If you add something in the
+  meantime, those who are still to answer see it. A question to one agent is answered as usual.
+- **Shuffle who goes first** (on): a new order for each of your messages.
+- **Catch copied passages** (on): a reply that repeats 20 or more words in a row from another agent gets one try in its own words.
+  That reply takes about twice as long.
+
+**What it saw**, on every reply from a model (operator view), shows what that agent had in front of it: the model, the messages and
+how many had dropped out of view, how much of each file, which pictures, and why it was asked more than once. If an agent seems to
+have forgotten something, look here first. It shows what was sent, not what the model paid attention to.
+
 ## Debug log of a room
 
 **🧾 Export log** at the top of a room saves what was said and what was behind it, and opens the folder. Two files: `.md` to

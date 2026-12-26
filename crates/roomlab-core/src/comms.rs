@@ -326,6 +326,9 @@ pub struct MessageView {
     /// Not visible to every room member.
     pub private: bool,
     pub chain_depth: i64,
+    /// Written, but not shown until everyone has answered. The text is left out.
+    #[serde(default)]
+    pub held: bool,
     /// How a model reply was made, for comparing settings.
     pub made: Option<Made>,
 }
@@ -373,6 +376,7 @@ fn load_messages(conn: &Connection, run_id: &str, sql: &str, p: &[&dyn rusqlite:
             recipient_names: names,
             private: !matches!(visibility, AudienceScope::RoomMembers | AudienceScope::Public),
             chain_depth: depth,
+            held: false,
             made: match made {
                 (Some(ms), Some(t), thinking_tokens) => Some(Made { ms, thinking: parse_enum(&t)?, thinking_tokens }),
                 _ => None,
@@ -428,6 +432,14 @@ pub fn list_messages(conn: &Connection, run_id: &str, room_id: &str, viewer: Opt
         )?,
     };
     v.reverse();
+    let blind = crate::rounds::open_since(conn, run_id, room_id)?;
+    for m in v.iter_mut().filter(|m| crate::rounds::withheld(blind, None, &m.record)) {
+        m.held = true;
+        m.record.text.clear();
+        m.record.attachments.clear();
+        m.record.reaction_lane = None;
+        m.record.confidence = None;
+    }
     Ok(v)
 }
 

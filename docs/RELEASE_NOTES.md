@@ -1,4 +1,13 @@
-# RoomLab 0.1.0-beta.6 — release notes
+# RoomLab 0.1.0-beta.7 — release notes
+
+- **What it saw** on a reply shows what that agent had in front of it: messages, how much of each file, pictures, retries.
+- **🎭 How they answer** at the top of a Commons room has three switches: blind first answers (off), shuffled speaking order (on) and catching copied passages (on).
+- Replies are no longer lost over an empty confidence label.
+
+Update the same way as described for beta.2 below. The database is upgraded when RoomLab first starts; a copy of the old one
+is kept next to it. Older versions can't open the upgraded database.
+
+# 0.1.0-beta.6
 
 - Choosing another model in Settings now really switches to it, and frees a reply that was stuck on the old one.
 - When the model fails, the other agents go on. **Try again** above the chat brings back the replies you missed.

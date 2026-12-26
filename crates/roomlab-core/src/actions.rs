@@ -598,13 +598,22 @@ fn normalise(v: &mut Value) {
         if let Some(l) = lane_fix {
             o.insert("reaction_lane".into(), l);
         }
-        if matches!(o.get("reaction_lane"), Some(Value::Null)) {
+        // Both are only decoration. One that is empty or unknown must not cost the agent its reply.
+        if o.get("reaction_lane").is_some_and(|l| serde_json::from_value::<ReactionLane>(l.clone()).is_err()) {
             o.remove("reaction_lane");
+        }
+        if o.get("confidence").is_some_and(|c| serde_json::from_value::<Confidence>(c.clone()).is_err()) {
+            o.remove("confidence");
         }
         if matches!(o.get("args"), Some(Value::Null)) {
             o.remove("args");
         }
     }
+}
+
+/// Some models escape a paragraph break twice, which leaves `\n\n` as text. Left alone next to code.
+fn real_breaks(text: String) -> String {
+    if text.contains('`') { text } else { text.replace("\\n\\n", "\n\n") }
 }
 
 pub fn parse_model_output(raw: &str, plain_text_as_speak: bool) -> ParseOutcome {
@@ -621,12 +630,15 @@ pub fn parse_model_output(raw: &str, plain_text_as_speak: bool) -> ParseOutcome 
             };
             normalise(&mut v);
             match serde_json::from_value::<ModelAction>(v) {
-                Ok(a) => ParseOutcome::Action(a),
+                Ok(mut a) => {
+                    a.message_text = a.message_text.map(real_breaks);
+                    ParseOutcome::Action(a)
+                }
                 Err(e) => ParseOutcome::Invalid(format!("schema: {e}")),
             }
         }
         None if s.contains('{') => ParseOutcome::Invalid("unterminated JSON object".into()),
-        None if plain_text_as_speak => ParseOutcome::PlainSpeech(s.chars().take(comms::MAX_TEXT_CHARS).collect()),
+        None if plain_text_as_speak => ParseOutcome::PlainSpeech(real_breaks(s.chars().take(comms::MAX_TEXT_CHARS).collect())),
         None => ParseOutcome::Invalid("no JSON action object".into()),
     }
 }

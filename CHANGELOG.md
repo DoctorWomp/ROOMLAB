@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.0-beta.7 — 2026-12-25
+Agents that think for themselves, and a way to check what they were given.
+- **Added:** **What it saw** on every model reply: the model, how far back its messages went, how much of each file it was given, which pictures were sent, and every retry. Also in the debug log. Replies made before this version say "not recorded".
+- **Added:** **Blind first answers**, a switch per Commons room. Everyone answers you without seeing the others, the answers appear together, and then they can react.
+- **Added:** the speaking order is shuffled for each of your messages. Before, the same agent opened every time. Can be switched off.
+- **Added:** a reply that repeats 20 or more words in a row from another agent is written once more. Can be switched off.
+- **Fixed:** a good reply was thrown away when the model filled in an empty or unknown confidence label or reaction lane.
+- **Fixed:** two room settings changed quickly one after the other could undo each other.
+- **Fixed:** `\n\n` shown as text instead of a new paragraph.
+- **Changed:** agents give a confidence label only when they are unsure. COMMIT was on nearly every reply and meant nothing, so it is no longer shown in the chat.
+
 ## 0.1.0-beta.6 — 2026-12-25
 From a long test chat with Agent-X, Agent-Y, Agent-Z and a deliberately rude Agent-C.
 - **Fixed:** choosing another model in Settings didn't take effect when the server lists only the model it has loaded. The list showed the new one while the old one was saved.

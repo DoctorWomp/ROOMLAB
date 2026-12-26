@@ -103,8 +103,41 @@ pub fn collect(conn: &Connection, run_id: &str, room_id: &str, settings: &Settin
     }))
 }
 
+/// What the agent had in front of it.
+fn seen(receipt: &Value, seq_of: &HashMap<&str, i64>) -> String {
+    let none = vec![];
+    let list = |v: &'_ Value| v.as_array().cloned().unwrap_or_else(|| none.clone());
+    if receipt.is_null() {
+        return "\n>   saw: not recorded".into();
+    }
+    let saw = &receipt["saw"];
+    let messages = list(&saw["messages"]);
+    let mut out = format!("\n>   saw {} message(s)", messages.len());
+    if let Some(oldest) = messages.first().and_then(|m| seq_of.get(m.as_str()?)) {
+        out.push_str(&format!(" back to #{oldest}"));
+    }
+    for f in list(&saw["files"]) {
+        let (shown, total) = (n(&f, "shown").unwrap_or(0), n(&f, "total").unwrap_or(0));
+        out.push_str(&format!(" · {}: {}", s(&f, "name"), if shown == total { "all of it".into() } else { format!("{}%", shown * 100 / total.max(1)) }));
+    }
+    for p in list(&receipt["pictures"]) {
+        out.push_str(&format!(" · picture {}: {}", s(&p, "name"), s(&p, "status").to_lowercase().replace('_', " ")));
+    }
+    if saw["blind"] == true {
+        out.push_str(" · blind: the others' answers were withheld");
+    }
+    if list(&receipt["sent"]).len() > 1 {
+        let why: Vec<String> = list(&receipt["sent"]).iter().map(|x| s(x, "why").to_string()).collect();
+        out.push_str(&format!("\n>   sent {} times: {}", why.len(), why.join("; ")));
+    }
+    if let Some(m) = receipt["copied"]["message_id"].as_str() {
+        out.push_str(&format!("\n>   first copied {} words from #{} ({})", receipt["copied"]["words"], seq_of.get(m).copied().unwrap_or(0), s(&receipt["copied"], "outcome").to_lowercase().replace('_', " ")));
+    }
+    out
+}
+
 /// What the request to the model looked like, in one or two lines.
-fn mechanics(turn: &Value, req: Option<&Value>, done: Option<&Value>) -> String {
+fn mechanics(turn: &Value, req: Option<&Value>, done: Option<&Value>, seq_of: &HashMap<&str, i64>) -> String {
     let mut out = format!("turn: {}", s(turn, "reason"));
     let waited = n(turn, "started_wall_ms").or(n(turn, "finished_wall_ms")).zip(n(turn, "enqueued_wall_ms")).map(|(a, b)| (a - b).max(0));
     out.push_str(&format!(" · queued {}", secs(waited)));
@@ -130,6 +163,7 @@ fn mechanics(turn: &Value, req: Option<&Value>, done: Option<&Value>) -> String 
     if let Some(e) = r["error"].as_str() {
         out.push_str(&format!(" · error: {e}"));
     }
+    out.push_str(&seen(&r["receipt"], seq_of));
     out
 }
 
@@ -164,9 +198,10 @@ pub fn render(log: &Value) -> String {
         request.insert(s(r, "job_id"), r);
     }
     let finished: HashMap<&str, &Value> = events.iter().filter(|e| s(e, "event_type") == "INFERENCE_COMPLETED").map(|e| (s(&e["payload"], "provider_request_id"), e)).collect();
+    let seq_of: HashMap<&str, i64> = messages.iter().map(|m| (s(m, "message_id"), n(m, "seq").unwrap_or(0))).collect();
     let mech = |t: &Value| {
         let r = request.get(s(t, "job_id")).copied();
-        mechanics(t, r, r.and_then(|r| finished.get(s(r, "id")).copied()))
+        mechanics(t, r, r.and_then(|r| finished.get(s(r, "id")).copied()), &seq_of)
     };
 
     o.push_str("\n## Numbers per agent\n\n| Agent | Turns | Spoke | Silent | Failed | Dropped | Median wait | Median model time | Median read | Written | Hidden thinking |\n|---|---|---|---|---|---|---|---|---|---|---|\n");

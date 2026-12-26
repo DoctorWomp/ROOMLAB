@@ -36,7 +36,9 @@ fn said(e: &Engine, run: &str, g: &str) -> Vec<(String, String)> {
 }
 
 fn lost(e: &Engine, run: &str) -> Vec<String> {
-    e.read(|c| scheduler::lost_turns(c, run)).unwrap().into_iter().map(|t| t.agent_id).collect()
+    let mut v: Vec<String> = e.read(|c| scheduler::lost_turns(c, run)).unwrap().into_iter().map(|t| t.agent_id).collect();
+    v.sort();
+    v
 }
 
 fn models(stub: &Stub) -> Vec<String> {
@@ -86,7 +88,8 @@ async fn one_failed_reply_does_not_cost_the_others_their_turn() {
     post(&env.e, &run, &g, "hello everyone");
     drain(&env.e, &run).await;
     let who: Vec<String> = said(&env.e, &run, &g).into_iter().map(|m| m.0).collect();
-    assert!(who.contains(&"agent_y".to_string()) && who.contains(&"agent_z".to_string()), "{who:?}");
+    let failed: String = env.e.read(|c| Ok(c.query_row("SELECT agent_id FROM jobs WHERE run_id=?1 AND status='FAILED'", [&run], |r| r.get(0))?)).unwrap();
+    assert!(["agent_x", "agent_y", "agent_z"].iter().all(|a| failed == *a || who.contains(&a.to_string())), "{who:?}, {failed} failed");
     assert_eq!(count(&env.e, "SELECT COUNT(*) FROM jobs WHERE run_id=?1 AND status='CANCELLED'", &run), 0);
 }
 
@@ -132,7 +135,7 @@ async fn an_old_failure_is_forgotten_once_the_agent_has_answered_later() {
     env.e.process_next(&run, &mut |_| {}).await.unwrap();
     assert_eq!(lost(&env.e, &run), ["agent_x"]);
     // Being silent in some other turn doesn't answer it.
-    env.e.tx(|c| Ok(c.execute("INSERT INTO jobs SELECT run_id, 'job_quiet', agent_id, room_id, trigger_event_id, trigger_message_id, observation_cursor, revision, 2, token_ceiling, 'DONE', chain_depth, 'conversation', enqueued_seq+1, enqueued_wall_ms, started_wall_ms, finished_wall_ms+1, 'ACTION; NO_OP', deadline_wall_ms, private_with, merged_json FROM jobs WHERE run_id=?1 AND status='FAILED'", [&run])?)).unwrap();
+    env.e.tx(|c| Ok(c.execute("INSERT INTO jobs(run_id, job_id, agent_id, room_id, trigger_event_id, trigger_message_id, observation_cursor, revision, priority, token_ceiling, status, chain_depth, reason, enqueued_seq, enqueued_wall_ms, started_wall_ms, finished_wall_ms, outcome, deadline_wall_ms, private_with, merged_json) SELECT run_id, 'job_quiet', agent_id, room_id, trigger_event_id, trigger_message_id, observation_cursor, revision, 2, token_ceiling, 'DONE', chain_depth, 'conversation', enqueued_seq+1, enqueued_wall_ms, started_wall_ms, finished_wall_ms+1, 'ACTION; NO_OP', deadline_wall_ms, private_with, merged_json FROM jobs WHERE run_id=?1 AND status='FAILED'", [&run])?)).unwrap();
     assert_eq!(lost(&env.e, &run), ["agent_x"]);
     post(&env.e, &run, &g, "@Agent-X second question");
     env.e.process_next(&run, &mut |_| {}).await.unwrap();

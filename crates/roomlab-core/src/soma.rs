@@ -14,7 +14,7 @@ pub const SOMA_BRIEF: &str = "SOMA v0.5 expression brief (optional convention, n
 - Swatches: 🟡 warm · 🔵 calm · 🟣 considered · 🟠 caution/friction · 🔴 stop/boundary · ⚪ neutral.
 - A reaction lane is an ordered expressive trajectory of 3–5 states (e.g. 🤨 → 💡). It goes only in the reaction_lane field, never in message_text.
 - Reactions are outward communications, not verified private feelings.
-- When interpretation is genuinely uncertain, say so: confidence COMMIT | LEAN | HELD_OPEN. HELD_OPEN is a valid answer.";
+- When you are genuinely uncertain, say so with confidence LEAN or HELD_OPEN (both are valid answers). Otherwise leave confidence out.";
 
 pub fn max_emoji(mode: SomaMode) -> usize {
     match mode {

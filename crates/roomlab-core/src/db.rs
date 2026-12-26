@@ -8,7 +8,18 @@ use crate::error::Result;
 use crate::ids::now_utc;
 
 /// Ordered, forward-only migrations. Never edit a shipped migration; append a new one.
-pub const MIGRATIONS: &[(i64, &str)] = &[(1, MIGRATION_1), (2, MIGRATION_2), (3, MIGRATION_3), (4, MIGRATION_4)];
+pub const MIGRATIONS: &[(i64, &str)] = &[(1, MIGRATION_1), (2, MIGRATION_2), (3, MIGRATION_3), (4, MIGRATION_4), (5, MIGRATION_5)];
+
+/// What each reply was given, turns that answer without seeing the others, and shuffled turn order.
+const MIGRATION_5: &str = r#"
+ALTER TABLE provider_requests ADD COLUMN receipt_json TEXT;
+ALTER TABLE jobs ADD COLUMN blind_since INTEGER;
+ALTER TABLE jobs ADD COLUMN shuffled INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE blind_rounds (
+  run_id TEXT NOT NULL, room_id TEXT NOT NULL, began_seq INTEGER NOT NULL, ended_seq INTEGER,
+  PRIMARY KEY (run_id, room_id, began_seq)
+);
+"#;
 
 /// Text files keep their contents here, so they are part of every backup.
 const MIGRATION_4: &str = "ALTER TABLE attachments ADD COLUMN body TEXT;";

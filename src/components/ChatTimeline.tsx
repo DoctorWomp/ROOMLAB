@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, errText } from "../lib/api";
 import type { DraftUpdate, MessageView, RoomInfo, ShownAttachment } from "../lib/schemas";
 import { madeLabel, RichText } from "../lib/text";
+import ReplyReceipt from "./ReplyReceipt";
 import { confirmAction, KindTag, useRun } from "./ui";
 
 function Attachment({ runId, id }: { runId: string; id: string }) {
@@ -22,12 +23,11 @@ function Attachment({ runId, id }: { runId: string; id: string }) {
   );
 }
 
-const confClass = (c?: string | null) => (c === "HELD_OPEN" ? "amber" : c === "COMMIT" ? "green" : "cyan");
-
-export default function ChatTimeline({ runId, room, tick, drafts, onInspect }: { runId: string; room: RoomInfo; tick: number; drafts: DraftUpdate[]; onInspect: (id: string) => void }) {
+export default function ChatTimeline({ runId, room, tick, drafts, operator, onInspect }: { runId: string; room: RoomInfo; tick: number; drafts: DraftUpdate[]; operator: boolean; onInspect: (id: string) => void }) {
   const [msgs, setMsgs] = useState<MessageView[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [quiet, setQuiet] = useState<string[]>([]);
+  const [receipt, setReceipt] = useState<MessageView | null>(null);
   const run = useRun();
   const [filter, setFilter] = useState("");
   const [kind, setKind] = useState("ALL");
@@ -77,7 +77,7 @@ export default function ChatTimeline({ runId, room, tick, drafts, onInspect }: {
                   {m.is_demo && <span className="badge amber" title="Produced by a deterministic scripted policy, not a model">DEMO</span>}
                   {m.model_id && <span className="badge cyan" title="Model that produced this message">{m.model_id}</span>}
                   {m.made && <span className="badge outline" title="Time from sending the request to the last word, without waiting in the queue">{madeLabel(m.made)}</span>}
-                  {m.confidence && <span className={`badge ${confClass(m.confidence)}`} title="Communication label, not a calibrated probability">{m.confidence}</span>}
+                  {m.confidence && m.confidence !== "COMMIT" && <span className={`badge ${m.confidence === "HELD_OPEN" ? "amber" : "cyan"}`} title="The model’s own word for how sure it is, not a measurement">{m.confidence}</span>}
                   {m.private && <span className="badge outline" title={`Visibility: ${m.visibility}`}>🔒 {m.visibility === "OPERATOR_ONLY" ? "operator only" : `→ ${m.recipient_names.join(", ") || "limited audience"}`}</span>}
                   {(m.visibility === "DIRECT" || m.visibility === "PARENT_ONLY") && room.kind !== "STORY" && (
                     <button
@@ -88,9 +88,10 @@ export default function ChatTimeline({ runId, room, tick, drafts, onInspect }: {
                       Share with room
                     </button>
                   )}
+                  {operator && m.model_id && !m.held && <button className="btn ghost sm" title="Which messages, files and pictures this agent had in front of it when it wrote this" onClick={() => setReceipt(m)}>What it saw</button>}
                   <span className="faint small">#{m.seq}</span>
                 </div>
-                <div className="body"><RichText text={m.text} /></div>
+                {m.held ? <div className="body faint">Has answered. Shown when everyone has.</div> : <div className="body"><RichText text={m.text} /></div>}
                 {m.reaction_lane && (
                   <div className="lane" title="Reaction lane: an outward expressive trajectory, not a verified feeling">
                     <span className="owner">{m.reaction_lane.owner === "CHARACTER" ? `Character: ${m.reaction_lane.owner_name}` : m.reaction_lane.owner === "READER_HYPOTHETICAL" ? "Reader (hypothetical)" : "SOMA (expression)"}</span>
@@ -109,12 +110,13 @@ export default function ChatTimeline({ runId, room, tick, drafts, onInspect }: {
           <article key={d.job_id} className="msg draft" aria-label={`${d.agent_name} is drafting`}>
             <div className="avatar">✍</div>
             <div>
-              <div className="head"><span className="name">{d.agent_name}</span><span className="badge cyan pulse">streaming · unvalidated draft</span></div>
-              <div className="body mono small">{d.text || "…"}</div>
+              <div className="head"><span className="name">{d.agent_name}</span><span className="badge cyan pulse">{d.held ? "answering" : "streaming · unvalidated draft"}</span></div>
+              <div className="body mono small">{d.held ? "Shown when everyone has answered." : d.text || "…"}</div>
             </div>
           </article>
         ))}
       </div>
+      {receipt && <ReplyReceipt runId={runId} message={receipt} onClose={() => setReceipt(null)} />}
     </>
   );
 }

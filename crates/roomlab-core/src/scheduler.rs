@@ -3,6 +3,8 @@
 //! - One RUNNING job per agent. A message the human addressed to an agent always gets its own turn;
 //!   other offers of the same kind are merged, and the merged turn is shown every message.
 //! - Several agents may use the model at once, except where turn order matters (see `claim`).
+//! - After each message from the human, agents in a Commons room answer in a new order (`shuffle`).
+//! - With blind first answers on, they answer without seeing each other (`rounds`).
 //! - In an open chat room agents also answer each other, one at a time and only so often (`listeners`).
 //! - Priority with fairness aging; chain-depth cap stops agent↔agent ping-pong (T17).
 //! - Run budgets are checked before work is queued and charged after (T25).
@@ -16,8 +18,9 @@ use crate::comms::{self, Posted};
 use crate::contracts::*;
 use crate::error::Result;
 use crate::events::{self, NewEvent};
-use crate::ids::{new_id, now_ms};
+use crate::ids::{new_id, now_ms, sha256_hex};
 use crate::room;
+use crate::rounds;
 
 pub const PRIO_HUMAN_DIRECT: i64 = 0;
 pub const PRIO_TASK: i64 = 1;
@@ -79,6 +82,9 @@ pub struct Job {
     pub enqueued_seq: i64,
     pub enqueued_wall_ms: i64,
     pub deadline_wall_ms: i64,
+    /// Answers without seeing what other agents said after this event.
+    #[serde(default)]
+    pub blind_since: Option<i64>,
 }
 
 pub fn log_turn(conn: &Connection, run_id: &str, agent_id: &str, room_id: Option<&str>, trigger: Option<&str>, outcome: TurnOutcome, detail: &str) -> Result<()> {
@@ -240,10 +246,12 @@ pub fn enqueue(conn: &Connection, run_id: &str, s: EnqueueSpec) -> Result<Option
         .unwrap_or(1);
     let job_id = new_id("job");
     let now = now_ms();
+    // A public turn that comes up during a blind round, such as one that uses a tool's result, is part of it.
+    let blind = if s.private_with.is_none() && agent.parent_agent_id.is_none() { rounds::open_since(conn, run_id, s.room_id)? } else { None };
     conn.execute(
-        "INSERT INTO jobs(run_id, job_id, agent_id, room_id, trigger_event_id, trigger_message_id, observation_cursor, revision, priority, token_ceiling, status, chain_depth, reason, enqueued_seq, enqueued_wall_ms, deadline_wall_ms, private_with)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'QUEUED',?11,?12,?13,?14,?15,?16)",
-        params![run_id, job_id, s.agent_id, s.room_id, s.trigger_event_id, s.trigger_message_id, seq, revision, s.priority, token_ceiling, s.chain_depth, s.reason, seq, now, now + if question { QUESTION_DEADLINE_MS } else { JOB_DEADLINE_MS }, s.private_with],
+        "INSERT INTO jobs(run_id, job_id, agent_id, room_id, trigger_event_id, trigger_message_id, observation_cursor, revision, priority, token_ceiling, status, chain_depth, reason, enqueued_seq, enqueued_wall_ms, deadline_wall_ms, private_with, blind_since)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'QUEUED',?11,?12,?13,?14,?15,?16,?17)",
+        params![run_id, job_id, s.agent_id, s.room_id, s.trigger_event_id, s.trigger_message_id, seq, revision, s.priority, token_ceiling, s.chain_depth, s.reason, seq, now, now + if question { QUESTION_DEADLINE_MS } else { JOB_DEADLINE_MS }, s.private_with, blind],
     )?;
     events::append(
         conn,
@@ -379,6 +387,14 @@ pub fn offer_opener(conn: &Connection, run_id: &str, now: i64) -> Result<Option<
     Ok(None)
 }
 
+/// Whose turn comes first after this message. Without it the same agent always opens and the same one
+/// always gets to sum up. Decided by the run's seed, so a repeated run repeats it.
+fn shuffle(conn: &Connection, run_id: &str, seq: i64, agents: &mut [String]) -> Result<()> {
+    let seed: i64 = conn.query_row("SELECT seed FROM experiment_runs WHERE id=?1", [run_id], |r| r.get(0))?;
+    agents.sort_by_cached_key(|a| sha256_hex(format!("{seed}/{seq}/{a}").as_bytes()));
+    Ok(())
+}
+
 /// Cheap eligibility after a message is delivered. Returns queued job ids.
 pub fn on_message(conn: &Connection, run_id: &str, posted: &Posted) -> Result<Vec<String>> {
     let m = &posted.message;
@@ -394,7 +410,12 @@ pub fn on_message(conn: &Connection, run_id: &str, posted: &Posted) -> Result<Ve
     // A private message gets a private answer. In Story, a familiar's report is part of the fiction.
     let direct = matches!(m.visibility, AudienceScope::Direct | AudienceScope::ParentOnly);
     let private_with = (direct && !(kind == RoomKind::Story && m.visibility == AudienceScope::ParentOnly)).then_some(m.author_id.as_str());
-    let open = kind == RoomKind::Commons && !direct && room::room_settings(conn, run_id, &m.room_id)?.open_chat;
+    let public_commons = kind == RoomKind::Commons && !direct;
+    if public_commons && !author_is_human && rounds::open_since(conn, run_id, &m.room_id)?.is_some() {
+        return Ok(vec![]); // nobody has seen it yet; `rounds::settle` comes back to it
+    }
+    let settings = room::room_settings(conn, run_id, &m.room_id)?;
+    let open = public_commons && settings.open_chat;
     let next = if open && m.author_kind == OriginKind::Agent { Some(listeners(conn, run_id, m, &mentions)?) } else { None };
     // Naming someone asks them. Everyone else would only use up the model's time.
     let someone_named = author_is_human && mentions.iter().any(|x| x != crate::HUMAN_ID);
@@ -406,7 +427,12 @@ pub fn on_message(conn: &Connection, run_id: &str, posted: &Posted) -> Result<Ve
         )?;
     }
     let mut jobs = vec![];
-    for rid in &posted.delivered_to {
+    let mut listeners = posted.delivered_to.clone();
+    let shuffled = public_commons && author_is_human && settings.shuffle_order;
+    if shuffled {
+        shuffle(conn, run_id, m.seq, &mut listeners)?;
+    }
+    for rid in &listeners {
         if rid == &m.author_id {
             continue;
         }
@@ -454,6 +480,14 @@ pub fn on_message(conn: &Connection, run_id: &str, posted: &Posted) -> Result<Ve
         })? {
             jobs.push(j);
         }
+    }
+    if shuffled {
+        for j in &jobs {
+            conn.execute("UPDATE jobs SET shuffled=1 WHERE run_id=?1 AND job_id=?2", params![run_id, j])?;
+        }
+    }
+    if public_commons && author_is_human && (settings.blind_first || rounds::open_since(conn, run_id, &m.room_id)?.is_some()) {
+        rounds::begin(conn, run_id, &m.room_id, m.seq, &jobs)?;
     }
     Ok(jobs)
 }
@@ -510,6 +544,7 @@ pub fn retry_lost(conn: &Connection, run_id: &str) -> Result<i64> {
             "UPDATE jobs SET status='QUEUED', outcome=NULL, started_wall_ms=NULL, finished_wall_ms=NULL, enqueued_wall_ms=?3, deadline_wall_ms=?4 WHERE run_id=?1 AND job_id=?2",
             params![run_id, t.job_id, now, now + QUESTION_DEADLINE_MS],
         )?;
+        rounds::resume(conn, run_id, &t.room_id, &t.job_id)?;
         events::append(conn, run_id, NewEvent::new(EventType::JobQueued, OriginKind::System, "scheduler", AudienceScope::OperatorOnly, json!({"job_id": t.job_id, "agent_id": t.agent_id, "reason": "tried again after the model failed"})).room(&t.room_id))?;
     }
     Ok(lost.len() as i64)
@@ -534,6 +569,7 @@ fn row_job(r: &rusqlite::Row) -> rusqlite::Result<Job> {
         enqueued_seq: r.get("enqueued_seq")?,
         enqueued_wall_ms: r.get("enqueued_wall_ms")?,
         deadline_wall_ms: r.get("deadline_wall_ms")?,
+        blind_since: r.get("blind_since")?,
     })
 }
 
@@ -562,6 +598,8 @@ pub fn claim_next(conn: &Connection, run_id: &str) -> Result<Option<Job>> {
 /// One agent never has two turns at once. Story, Crucible and open chat rooms run one turn at a time
 /// because each depends on the last, and controlled trials do so everywhere to stay repeatable.
 pub fn claim(conn: &Connection, run_id: &str, lane: Lane) -> Result<Option<Job>> {
+    // Turns can also end by being cancelled or by waiting too long.
+    rounds::settle(conn, run_id)?;
     let (paused, step_tokens): (i64, i64) = conn.query_row(
         "SELECT paused, step_tokens FROM experiment_runs WHERE id=?1",
         params![run_id],
@@ -612,7 +650,7 @@ pub fn claim(conn: &Connection, run_id: &str, lane: Lane) -> Result<Option<Job>>
          WHERE j.run_id=?1 AND j.status='QUEUED'
            AND NOT EXISTS (SELECT 1 FROM jobs k WHERE k.run_id=j.run_id AND k.status='RUNNING'
                            AND (k.agent_id=j.agent_id OR (k.room_id=j.room_id AND {IN_ORDER})))
-         ORDER BY (j.priority * 20 - MIN(?2 - j.enqueued_seq, 240) + MIN(COALESCE(u.calls,0) + COALESCE(u.demo_turns,0), 10)) ASC, j.enqueued_seq ASC",
+         ORDER BY (j.priority * 20 - MIN(?2 - j.enqueued_seq, 240) + CASE WHEN j.shuffled THEN 10 ELSE MIN(COALESCE(u.calls,0) + COALESCE(u.demo_turns,0), 10) END) ASC, j.enqueued_seq ASC",
     ))?;
     let mut rows = st.query(params![run_id, cur])?;
     let mut waiting_rooms: Vec<String> = vec![];
@@ -658,7 +696,7 @@ pub fn finish(conn: &Connection, run_id: &str, job_id: &str, status: &str, outco
         run_id,
         NewEvent::new(EventType::JobFinished, OriginKind::System, "scheduler", AudienceScope::OperatorOnly, json!({"job_id": job_id, "status": status, "outcome": outcome})),
     )?;
-    Ok(())
+    rounds::settle(conn, run_id)
 }
 
 pub fn set_paused(conn: &Connection, run_id: &str, paused: bool) -> Result<()> {

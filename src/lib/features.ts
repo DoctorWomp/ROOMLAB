@@ -13,6 +13,7 @@ export const FEATURES: { area: string; feature: string; state: FeatureState; not
   { area: "Inference", feature: "Cloud endpoints", state: "PARTIAL", note: "Opt-in with explicit acknowledgement; keys held in memory only" },
   { area: "Knowledge", feature: "Agent-private notes, room docs, ACL-filtered FTS5 search", state: "TESTED", note: "T28, T36–T38" },
   { area: "Knowledge", feature: "Private information blocked from public turns; share per message or note", state: "TESTED", note: "P1 tests; optional experiment mode lifts it" },
+  { area: "Rooms", feature: "Blind first answers, shuffled order, copied passages caught, what a reply saw", state: "TESTED", note: "P7 tests; real check with Gemma 4. The second try after copying only with a stand-in model" },
   { area: "Scheduler", feature: "Event-driven turns, pause/step/resume, budgets, loop caps", state: "TESTED", note: "T15–T18, T25" },
   { area: "Spawn", feature: "One-level task worker with approval, caps, TTL, archive", state: "TESTED", note: "T30–T35" },
   { area: "Spawn", feature: "Agent-spawned room participants, recursive spawning", state: "FUTURE", note: "Blocked by design in this beta" },
