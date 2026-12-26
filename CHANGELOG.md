@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-beta.7.2 — 2026-12-26
+- **Added:** in Story rooms, typing "go to the great hall" moves you there. The line under the message box says what Enter will do. Put it in quotes to say it aloud.
+- **Fixed:** the Story map in participant view showed every place, hidden ones too. It now shows only the places you have been and the ways you saw from there.
+- **Fixed:** trying to go to a hidden place, inspecting a hidden object, or sending a familiar to one was refused differently from a made-up name, which gave away that it exists.
+
 ## 0.1.0-beta.7.1 — 2026-12-26
 - **Added:** every message shows when it was posted, with the date if that wasn't today. Point at it for the full date. Messages from before this version have it too.
 - **Added:** rooms can be deleted: right-click a room, or use ⋯ next to it. A deleted room goes to **Deleted rooms** under the list, where you can restore it with its messages and members, or delete it for good.

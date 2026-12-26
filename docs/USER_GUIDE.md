@@ -74,7 +74,8 @@ Suspend makes an agent dormant (no compute; it still receives messages and wakes
   synthesizes; the coordinator requests a **Counterexample Scout** sub-agent which needs your
   approval (left panel or Org & tasks). The scout gets only the handed-off brief, reports privately to
   its parent and is archived. Share its report with the room to have the team discuss it. Only you can mark a task VERIFIED.
-- **Story:** World tab → map, your surroundings, Move/Look/Inspect/Take/Drop/Use. **Advance world
+- **Story:** World tab → map, your surroundings, Move/Look/Inspect/Take/Drop/Use. You can also type a move, such as "go to the
+  great hall"; put it in quotes to say it aloud. In participant view the map shows only the places you have seen. **Advance world
   tick** gives every character a turn. The world engine decides outcomes; the narrator only adds
   atmosphere. Characters perceive only their location (try Inspect → "the room" in the Cellar).
 - **Crucible:** Cases tab → submit a proposal; steelman → skeptic → mediator take turns; export the

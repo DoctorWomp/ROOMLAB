@@ -328,9 +328,10 @@ impl Engine {
         self.read(|c| {
             let w = world::world_for_room(c, run_id, room_id)?;
             let view = world::view_for(c, run_id, &w.world_id, HUMAN_ID).ok();
-            let locations = world::locations(c, run_id, &w.world_id)?;
-            let mut out = json!({"world": w, "view": view, "locations": locations});
+            let known = world::known_map(c, run_id, &w.world_id, HUMAN_ID)?;
+            let mut out = json!({"world": w, "view": view, "locations": known.places, "ways": known.ways});
             if self.view_role() == ViewRole::Operator {
+                out["locations"] = json!(world::locations(c, run_id, &w.world_id)?);
                 out["truth"] = serde_json::to_value(world::truth(c, run_id, room_id)?)?;
             }
             Ok(out)

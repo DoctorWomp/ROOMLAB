@@ -395,7 +395,7 @@ fn resolve_target(conn: &Connection, run_id: &str, wid: &str, loc: &str, actor: 
             if held || visible_to(&e, actor) {
                 return Ok(e);
             }
-            return reject(ReasonCode::NotVisible, format!("you cannot perceive '{target}' here"));
+            break; // The same answer as for something that doesn't exist.
         }
     }
     reject(ReasonCode::TargetUnknown, format!("nothing called '{target}' is here"))
@@ -488,8 +488,9 @@ pub fn apply(conn: &Connection, run_id: &str, actor: &AgentRow, req: &ActionRequ
         }
         ActionKind::Move => {
             let to_raw = arg(req, "to").or(arg(req, "target")).ok_or_else(|| CoreError::Rejected { code: ReasonCode::InvalidSchema, message: "MOVE requires args.to".into() })?;
-            let to = resolve_location(conn, run_id, wid, to_raw)?.ok_or_else(|| CoreError::Rejected { code: ReasonCode::TargetUnknown, message: format!("no place called '{to_raw}'") })?;
+            let to = resolve_location(conn, run_id, wid, to_raw)?.unwrap_or_default();
             let exits = exits_for(conn, run_id, wid, &loc, &actor.id)?;
+            // The same answer whether or not the place exists, or guessing names would reveal hidden ones.
             let Some(exit) = exits.iter().find(|e| e.to == to) else {
                 return reject(ReasonCode::WorldRuleDenied, format!("there is no known way from here to '{to_raw}'"));
             };
@@ -789,8 +790,9 @@ fn summon(conn: &Connection, run_id: &str, w: &WorldRef, actor: &AgentRow, loc: 
     }
     let name = arg(req, "name").unwrap_or("Ash").chars().filter(|c| c.is_alphanumeric() || *c == ' ').take(24).collect::<String>();
     let name = if name.trim().is_empty() { "Ash".to_string() } else { name.trim().to_string() };
+    let known = known_map(conn, run_id, wid, &actor.id)?.places;
     let target = match arg(req, "target") {
-        Some(t) => resolve_location(conn, run_id, wid, t)?.ok_or_else(|| CoreError::Rejected { code: ReasonCode::TargetUnknown, message: format!("unknown place '{t}'") })?,
+        Some(t) => resolve_location(conn, run_id, wid, t)?.filter(|l| known.iter().any(|(k, _)| k == l)).ok_or_else(|| CoreError::Rejected { code: ReasonCode::TargetUnknown, message: format!("unknown place '{t}'") })?,
         None => loc.to_string(),
     };
     let active: i64 = conn.query_row(
@@ -980,6 +982,44 @@ pub fn locations(conn: &Connection, run_id: &str, wid: &str) -> Result<Vec<(Stri
     let mut st = conn.prepare("SELECT id, name FROM locations WHERE run_id=?1 AND world_id=?2 ORDER BY id")?;
     let v = st.query_map(params![run_id, wid], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(v)
+}
+
+/// The part of the map one character has seen: where it has been, and the ways out it knows from there.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct KnownMap {
+    pub places: Vec<(String, String)>,
+    pub ways: Vec<Way>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Way {
+    pub from: String,
+    pub to: String,
+    pub hidden: bool,
+}
+
+pub fn known_map(conn: &Connection, run_id: &str, wid: &str, viewer: &str) -> Result<KnownMap> {
+    let mut st = conn.prepare(
+        "SELECT l.id, l.name, MIN(o.seq) AS first FROM locations l
+         JOIN observations o ON o.run_id=l.run_id AND o.observer_id=?3 AND o.kind='LOCATION_VIEW' AND json_extract(o.data_json,'$.location_id')=l.id
+         WHERE l.run_id=?1 AND l.world_id=?2 AND o.room_id=(SELECT room_id FROM worlds WHERE run_id=?1 AND world_id=?2) GROUP BY l.id ORDER BY first",
+    )?;
+    let mut been: Vec<(String, String)> = st.query_map(params![run_id, wid, viewer], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+    if let Some(here) = char_location(conn, run_id, wid, viewer)?.filter(|h| !been.iter().any(|b| &b.0 == h)) {
+        let name = loc_row(conn, run_id, wid, &here)?.0;
+        been.push((here, name));
+    }
+    let mut map = KnownMap::default();
+    for (id, name) in been {
+        let exits = exits_for(conn, run_id, wid, &id, viewer)?;
+        for place in std::iter::once((id.clone(), name)).chain(exits.iter().map(|e| (e.to.clone(), e.name.clone()))) {
+            if !map.places.contains(&place) {
+                map.places.push(place);
+            }
+        }
+        map.ways.extend(exits.into_iter().map(|e| Way { from: id.clone(), to: e.to, hidden: e.secret }));
+    }
+    Ok(map)
 }
 
 /// Presentation-only change; journaled by the caller as an intervention.

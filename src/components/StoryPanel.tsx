@@ -26,8 +26,8 @@ export default function StoryPanel({ runId, room, tick, viewRole }: { runId: str
     const r = await run(() => api.humanAction(runId, room.id, a, args));
     if (r) setLast(r.accepted ? `✔ ${a} accepted — ${r.detail ?? ""}` : `✖ ${a} rejected — ${r.reason_code}: ${r.detail ?? ""}`);
   };
-  const edges: { from: string; to: string; hidden: boolean }[] = truth ? truth.edges.map((e: any) => ({ from: e.from, to: e.to, hidden: e.hidden })) : [];
-  const known = new Set(view?.exits.map((e) => e.to) ?? []);
+  // Participants get only the places and ways their character has seen.
+  const edges: { from: string; to: string; hidden: boolean }[] = truth?.edges ?? s.ways;
 
   return (
     <div className="col">
@@ -40,14 +40,12 @@ export default function StoryPanel({ runId, room, tick, viewRole }: { runId: str
       </div>
       {viewRole === "OPERATOR" && <div className="banner truth" style={{ borderRadius: 6 }}>OPERATOR TRUTH — full map, hidden passages and every entity. Characters never receive this.</div>}
       <svg className="map" viewBox="0 0 470 300" role="img" aria-label="World map">
-        {(viewRole === "OPERATOR" ? edges : (view?.exits ?? []).map((e) => ({ from: view!.location_id, to: e.to, hidden: e.secret }))).map((e, i) => {
+        {edges.map((e, i) => {
           const a = pos(e.from, locs.findIndex((l) => l[0] === e.from)), b = pos(e.to, locs.findIndex((l) => l[0] === e.to));
           return <line key={i} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} className={e.hidden ? "secret" : ""} />;
         })}
         {locs.map(([id, name], i) => {
           const [x, y] = pos(id, i);
-          const visibleToMe = viewRole === "OPERATOR" || id === view?.location_id || known.has(id) || !edges.length;
-          if (!visibleToMe && id === "crypt") return null;
           const ents = truth?.entities.filter((e: any) => e.location_id === id && e.kind !== "SOUND") ?? [];
           return (
             <g key={id} className={`loc ${id === view?.location_id ? "here" : ""}`}>

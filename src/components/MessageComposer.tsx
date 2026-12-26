@@ -3,6 +3,7 @@ import { api } from "../lib/api";
 import type { RoomInfo, Thinking } from "../lib/schemas";
 import { afterSending, blocked, draftKey, getDraft, updateDraft, useDraft } from "../lib/drafts";
 import { mentionQuery } from "../lib/text";
+import { typedMove } from "../lib/move";
 import { useRun } from "./ui";
 
 const toB64 = (buf: ArrayBuffer) => {
@@ -16,7 +17,7 @@ const toB64 = (buf: ArrayBuffer) => {
 const MAX_FILES = 4;
 const ACCEPT = ".md,.markdown,.txt,image/png,image/jpeg,image/webp,image/gif";
 
-export default function MessageComposer({ runId, room, disabledReason, thinking, onThinking }: { runId: string; room: RoomInfo; disabledReason: string | null; thinking: Thinking | null; onThinking: () => void }) {
+export default function MessageComposer({ runId, room, tick, disabledReason, thinking, onThinking }: { runId: string; room: RoomInfo; tick: number; disabledReason: string | null; thinking: Thinking | null; onThinking: () => void }) {
   const run = useRun();
   const key = draftKey(runId, room.id);
   const draft = useDraft(key);
@@ -34,10 +35,25 @@ export default function MessageComposer({ runId, room, disabledReason, thinking,
 
   const reason = disabledReason ?? blocked(draft, reachable.map((m) => m.agent_id));
 
+  // In a Story room, typing "go to the library" moves you there. A whisper is always speech.
+  const story = room.kind === "STORY";
+  const [places, setPlaces] = useState<[string, string][]>([]);
+  const loadPlaces = async () => (await api.storyView(runId, room.id)).locations as [string, string][];
+  useEffect(() => { if (story) loadPlaces().then(setPlaces).catch(() => setPlaces([])); }, [runId, room.id, story, tick]);
+  const typed = story && !to && !disabledReason ? typedMove(text, places) : null;
+
+  const deliver = async () => {
+    const m = story && !to ? typedMove(text, await loadPlaces()) : null;
+    if (m?.does !== "move") return api.postMessage(runId, room.id, text, to ? "DIRECT" : "ROOM_MEMBERS", to ? [to] : [], atts.map((a) => a.id));
+    const r = await api.humanAction(runId, room.id, "MOVE", { to: m.to });
+    if (!r.accepted) throw `You didn't move: ${r.detail ?? r.reason_code}`;
+    return r;
+  };
+
   const send = async () => {
     if (reason) return;
     updateDraft(key, () => ({ sending: true }));
-    const ok = await run(() => api.postMessage(runId, room.id, text, to ? "DIRECT" : "ROOM_MEMBERS", to ? [to] : [], atts.map((a) => a.id)));
+    const ok = await run(deliver);
     // The recipient stays chosen for the next message in this room.
     updateDraft(key, (d) => (ok ? afterSending(d, draft) : { sending: false }));
   };
@@ -120,7 +136,7 @@ export default function MessageComposer({ runId, room, disabledReason, thinking,
           className="grow"
           rows={1}
           value={text}
-          placeholder={disabledReason ?? (room.kind === "STORY" ? `Say something in-world (only characters in your location hear you)…` : `Message #${room.name} — @mention to address someone…`)}
+          placeholder={disabledReason ?? (room.kind === "STORY" ? `Say something, or “go to …” to move. Only characters in your location hear you.` : `Message #${room.name} — @mention to address someone…`)}
           disabled={!!disabledReason}
           onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setSel(0); }}
           onKeyUp={(e) => setCaret(e.currentTarget.selectionStart)}
@@ -152,6 +168,7 @@ export default function MessageComposer({ runId, room, disabledReason, thinking,
         )}
         <button className="btn primary" onClick={send} disabled={!!reason} title={reason ?? "Send (Enter). Shift+Enter for a new line."}>Send ➤</button>
       </div>
+      {typed && <div className="why" role="status">{typed.does === "move" ? `Enter moves you to ${typed.name}. To say it aloud instead, put it in quotes.` : `Enter says this aloud. To move, type only “go to ${typed.name}”.`}</div>}
       {(disabledReason || (to && !reachable.some((m) => m.agent_id === to))) && <div className="why">{reason}</div>}
     </div>
   );

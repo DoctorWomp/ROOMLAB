@@ -1,4 +1,11 @@
-# RoomLab 0.1.0-beta.7.1 — release notes
+# RoomLab 0.1.0-beta.7.2 — release notes
+
+- Story rooms: type "go to the great hall" to move there.
+- Story map: participant view shows only the places you have seen. Hidden places are no longer given away.
+
+Update the same way as described for beta.2 below. The database doesn't change from beta.7.1.
+
+# 0.1.0-beta.7.1
 
 - Messages show when they were posted, older ones too.
 - Delete a room by right-clicking it, or with the ⋯ next to it. **Deleted rooms** under the list brings it back or deletes it for good.

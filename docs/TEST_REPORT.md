@@ -1,5 +1,17 @@
 # RoomLab test report
 
+## 0.1.0-beta.7.2 — 2026-12-26 (Story map and typed moves)
+
+| Suite | Result |
+|---|---|
+| Rust core + integration | **213 passed, 0 failed** (4 new in `p9_known_places.rs`) |
+| Frontend unit | **22 passed** (4 new) |
+| GUI smoke on the built `RoomLab.exe` (demo) | **27/27 checks passed** |
+| GUI `story.mjs` (new) / `rooms.mjs` / `steady_chat.mjs` / `independent.mjs` | **6/6**, **7/7**, **9/9** and **7/7 checks passed** |
+| New core code broken on purpose in 10 ways | 9 caught at first; a test was extended for the last one |
+
+**Not tested:** a real model in a Story room with this version.
+
 ## 0.1.0-beta.7.1 — 2026-12-26 (message times, deleting rooms, your name and icon)
 
 | Suite | Result |

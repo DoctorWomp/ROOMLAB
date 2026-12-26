@@ -1,4 +1,4 @@
-# Known limitations (0.1.0-beta.7.1)
+# Known limitations (0.1.0-beta.7.2)
 
 ## Not validated
 - **Clean-machine test (T61/T63 manual):** the portable build was launched and GUI-tested on the
@@ -23,6 +23,11 @@
 - A file is sent again on each turn while its message is among the agent's 30 most recent, which makes replies slower.
 - Exported runs and room logs contain neither files nor pictures. Backups and forks do.
 - Not available in Story rooms.
+
+## Story rooms
+- Only moving can be typed. Looking, taking and using things still need the World tab.
+- "Go to the library and look around" is said aloud, not done. The line under the message box warns you.
+- Sound doesn't travel between places, and nobody notices that a whisper happened.
 
 ## Deleted rooms
 - Deleting a room for good doesn't reach copies outside it: forks, exports, room logs, and the database copies kept from
