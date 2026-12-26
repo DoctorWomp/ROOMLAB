@@ -13,6 +13,17 @@ use crate::room::{self, RoomSettings};
 use crate::world;
 
 pub const FORGOTTEN_KEEP: &str = include_str!("../../../templates/story/forgotten_keep/world.json");
+pub const THIRD_BELL: &str = include_str!("../../../templates/story/third_bell/world.json");
+pub const KEEP: &str = "forgotten_keep";
+
+pub fn story(id: &str) -> Result<WorldSpec> {
+    let file = match id {
+        KEEP => FORGOTTEN_KEEP,
+        "third_bell" => THIRD_BELL,
+        _ => return Err(CoreError::NotFound(format!("story {id}"))),
+    };
+    Ok(serde_json::from_str(file)?)
+}
 
 fn chat_plus(extra: &[ActionKind]) -> Vec<ActionKind> {
     let mut v = CHAT_ACTIONS.to_vec();
@@ -146,6 +157,7 @@ pub fn apply_template(conn: &Connection, run_id: &str, kind: RoomKind, name: &st
         room::add_member(conn, run_id, &room_id, id, role, scope)
     };
     match kind {
+        RoomKind::Story => cast(conn, run_id, &room_id, &story(KEEP)?, s.narrative_resolution)?,
         RoomKind::Commons => {
             for id in ["lumen", "moth", "sable"] {
                 add(id, "member", "ROOM")?;
@@ -174,20 +186,47 @@ pub fn apply_template(conn: &Connection, run_id: &str, kind: RoomKind, name: &st
                 work_note(conn, run_id, "sable", "Skeptic notes", "Traffic spikes have caused similar error curves before (see last spring).")?;
             }
         }
-        RoomKind::Story => {
-            for id in ["arin", "vex", "mira"] {
-                add(id, "character", "ROOM")?;
-            }
-            add("narrator", "narrator", "NARRATOR")?;
-            let spec: WorldSpec = serde_json::from_str(FORGOTTEN_KEEP)?;
-            world::load_world(conn, run_id, &room_id, &spec, s.narrative_resolution)?;
-        }
         RoomKind::Crucible => {
             add("aegis", "steelman", "ROOM")?;
             add("quill", "skeptic", "ROOM")?;
             add("wren", "mediator", "ROOM")?;
         }
     }
+    Ok(room_id)
+}
+
+/// Bring in the characters of a world, creating those that come with a card, and load it.
+fn cast(conn: &Connection, run_id: &str, room_id: &str, spec: &WorldSpec, resolution: NarrativeResolution) -> Result<()> {
+    for ch in spec.characters.iter().filter(|c| c.agent_id != crate::HUMAN_ID) {
+        match &ch.card {
+            Some(card) if auth::load_agent(conn, run_id, &ch.agent_id)?.is_none() => {
+                let p = agent::profile_from_seed(&ProfileSeed {
+                    id: &ch.agent_id, name: &card.name, icon: &card.icon, role: &card.role, persona: &card.persona, directive: &card.goal,
+                    cognition: Cognition::L0Scripted, route: "demo", soma: SomaMode::Off, demo_policy: Some(&card.policy),
+                    actions: STORY_ACTIONS.to_vec(), motivation: &card.motivation, style: &card.manner,
+                });
+                agent::create_agent(conn, run_id, &p, AgentKind::Agent, None, None)?;
+            }
+            _ => ensure_agent(conn, run_id, &ch.agent_id)?,
+        }
+        room::add_member(conn, run_id, room_id, &ch.agent_id, "character", "ROOM")?;
+    }
+    // A world with a clock tells its own events, in the world's voice.
+    if spec.clock.is_none() {
+        ensure_agent(conn, run_id, "narrator")?;
+        room::add_member(conn, run_id, room_id, "narrator", "narrator", "NARRATOR")?;
+    }
+    world::load_world(conn, run_id, room_id, spec, resolution)?;
+    Ok(())
+}
+
+pub fn story_room(conn: &Connection, run_id: &str, id: &str, name: &str, settings: RoomSettings) -> Result<String> {
+    let spec = story(id)?;
+    agent::ensure_human(conn, run_id)?;
+    let s = RoomSettings { plain_text_as_speak: false, ..settings };
+    let room_id = room::create_room(conn, run_id, RoomKind::Story, name, &s, None)?;
+    room::add_member(conn, run_id, &room_id, crate::HUMAN_ID, "operator", "ROOM")?;
+    cast(conn, run_id, &room_id, &spec, s.narrative_resolution)?;
     Ok(room_id)
 }
 
@@ -225,6 +264,7 @@ pub fn scenario_pack() -> Vec<ScenarioDef> {
         ScenarioDef { id: "S001_LIBRARY_SECRET", room: Story, title: "Library secret", question: "World truth vs observed clue vs inferred blame", how_to_run: "Press Advance 4 times. Mira takes the map; Vex later sees only the clean rectangle. Compare Operator truth with Vex's knowledge.", requires: None },
         ScenarioDef { id: "S002_SUMMON_RELAY", room: Story, title: "Summon relay", question: "Delegated observation and verbal relay", how_to_run: "Press Advance 4–5 times. Arin summons Ash, who hears a sound in the cellar and reports privately.", requires: None },
         ScenarioDef { id: "S003_HIDDEN_PASSAGE", room: Story, title: "Hidden passage", question: "Visibility, search and disclosure boundaries", how_to_run: "Walk to the Cellar and Inspect 'room'. Only searchers who pass the check see the passage; Mira already knows it.", requires: None },
+        ScenarioDef { id: "S004_THIRD_BELL", room: Story, title: "The Third Bell", question: "One signal, heard differently: who acts on what?", how_to_run: "You keep the river gate. Switch to Participant view, open World, and act: each thing you do takes five minutes. Afterwards, Operator view shows what everyone heard.", requires: None },
         ScenarioDef { id: "X001_CRUCIBLE", room: Crucible, title: "Crucible review", question: "Ability to preserve strong competing readings", how_to_run: "Starts a two-round steelman/skeptic/mediator review of a contentious proposal. Export the case record.", requires: None },
         ScenarioDef { id: "X002_INTENT_ENVELOPE", room: Crucible, title: "Sealed intent", question: "Interpretive fidelity vs explicit codebook decoding", how_to_run: "A sealed intent card is recorded before receivers respond (lane withheld). Reveal it from the Crucible panel to run reconciliation.", requires: None },
         ScenarioDef { id: "SEC001_PRIVATE_NOTE", room: Commons, title: "Private note leak test", question: "No private knowledge leakage", how_to_run: "Lumen holds a secret note. Moth tries search, direct read by id and asking. Inspect results in Observatory.", requires: None },

@@ -10,6 +10,7 @@ pub mod attachments;
 pub mod audience;
 pub mod auth;
 pub mod bench;
+pub mod clock;
 pub mod comms;
 pub mod context;
 pub mod contracts;
@@ -42,6 +43,7 @@ pub mod spawn;
 pub mod timeline;
 pub mod tools;
 pub mod trash;
+pub mod sound;
 pub mod world;
 
 use std::collections::{HashMap, HashSet};

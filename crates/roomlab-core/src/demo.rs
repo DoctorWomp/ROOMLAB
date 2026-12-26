@@ -102,6 +102,20 @@ fn ticks_done(conn: &Connection, run_id: &str, agent: &str, room: &str) -> Resul
     )?)
 }
 
+fn knocks(conn: &Connection, run_id: &str, agent: &str, room: &str) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM events WHERE run_id=?1 AND origin_id=?2 AND room_id=?3 AND event_type='ACTION_EXECUTED' AND json_extract(payload_json,'$.action')='KNOCK'",
+        params![run_id, agent, room],
+        |r| r.get(0),
+    )?)
+}
+
+fn heard_knocks(conn: &Connection, run_id: &str, agent: &str, room: &str) -> Result<Vec<i64>> {
+    let mut st = conn.prepare("SELECT json_extract(data_json,'$.count') FROM observations WHERE run_id=?1 AND observer_id=?2 AND room_id=?3 AND json_extract(data_json,'$.sound')='knocks' ORDER BY seq")?;
+    let v = st.query_map(params![run_id, agent, room], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(v)
+}
+
 fn has_obs(conn: &Connection, run_id: &str, agent: &str, kind: ObsKind, needle: &str) -> Result<bool> {
     Ok(conn
         .query_row(
@@ -337,6 +351,38 @@ pub fn decide(conn: &Connection, inp: &DemoInput) -> Result<Vec<ActionRequest>> 
                 _ => o.act(ActionKind::Wait, json!({}), None),
             }
         }
+        // The Third Bell without a model: the scene as it was first written by hand.
+        ("bell_vex", RoomKind::Story) if tick => {
+            let seen = |id: &str| has_obs(conn, inp.run_id, me, ObsKind::VisibleObjectState, id);
+            let done = knocks(conn, inp.run_id, me, room)?;
+            let answers = heard_knocks(conn, inp.run_id, me, room)?;
+            if seen("patrol")? && done == 0 {
+                o.act(ActionKind::Knock, json!({"target": "pipe_wall", "count": 3}), None);
+            } else if done > 0 && done <= answers.len() as i64 && answers.last().is_some_and(|n| *n != 3) {
+                o.act(ActionKind::Knock, json!({"target": "pipe_wall", "count": 3}), None);
+            } else {
+                o.act(ActionKind::Wait, json!({}), None);
+            }
+        }
+        ("bell_arin", RoomKind::Story) if tick => match ticks_done(conn, inp.run_id, me, room)? {
+            0 => o.act(ActionKind::Inspect, json!({"target": "river_map"}), None),
+            1 => o.speak("This ink is fresh. Three knocks: keep the gate down?", None, None),
+            2 => o.speak("Did you change the plate by the wheel?", None, None),
+            _ => o.act(ActionKind::Wait, json!({}), None),
+        },
+        ("bell_mira", RoomKind::Story) if tick => {
+            let w = world::world_for_room(conn, inp.run_id, room)?;
+            let here = world::char_location(conn, inp.run_id, &w.world_id, me)?.unwrap_or_default();
+            match ticks_done(conn, inp.run_id, me, room)? {
+                0 => o.act(ActionKind::Wait, json!({}), None),
+                1 => o.speak("Vex and I added a signal. Three means the watch is out.", None, None),
+                2 => o.act(ActionKind::Wait, json!({}), None),
+                _ if here == "library" => o.act(ActionKind::Move, json!({"to": "stairwell"}), None),
+                _ if here == "stairwell" => o.act(ActionKind::Move, json!({"to": "courtyard"}), None),
+                _ => o.speak("How many knocks did you hear?", None, None),
+            }
+        }
+        (p, RoomKind::Story) if p.starts_with("bell_") => {}
         ("familiar", RoomKind::Story) => {
             let w = world::world_for_room(conn, inp.run_id, room)?;
             let target = world::entity(conn, inp.run_id, &w.world_id, me)?.and_then(|e| e.props.get("target").and_then(|t| t.as_str()).map(String::from)).unwrap_or_default();
@@ -350,7 +396,7 @@ pub fn decide(conn: &Connection, inp: &DemoInput) -> Result<Vec<ActionRequest>> 
             } else {
                 let heard: Option<String> = conn
                     .query_row(
-                        "SELECT json_extract(data_json,'$.sound') FROM observations WHERE run_id=?1 AND observer_id=?2 AND kind='SOUND' ORDER BY seq DESC LIMIT 1",
+                        "SELECT json_extract(data_json,'$.sound') FROM observations WHERE run_id=?1 AND observer_id=?2 AND kind='SOUND' AND json_extract(data_json,'$.told') IS NULL ORDER BY seq DESC LIMIT 1",
                         params![inp.run_id, me],
                         |r| r.get(0),
                     )

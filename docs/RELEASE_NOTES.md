@@ -1,4 +1,14 @@
-# RoomLab 0.1.0-beta.9 — release notes
+# RoomLab 0.1.0-beta.10 — release notes
+
+- New story, played live by your model: **＋** next to Rooms → *Story: The Third Bell*. Choose **Play as participant** before you begin.
+- Sound carries between rooms, and time passes with each thing you do. You can knock and shout.
+- When it is over, switch to operator view to see what everyone really heard.
+- Thinking off makes the turns much quicker.
+
+Update the same way as described for beta.2 below. The database is upgraded when RoomLab first starts; a copy of the old one is
+kept next to it. Don't open upgraded chats with an older version.
+
+# 0.1.0-beta.9
 
 - Agents find old messages that have to do with yours, and keep notes. Say "remember that …", or click an agent and open **Memory**.
 - They come back once to questions nobody answered.

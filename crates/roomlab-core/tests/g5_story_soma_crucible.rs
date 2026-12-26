@@ -151,7 +151,7 @@ async fn t44_scripted_summon_validated_observes_reports_expires() {
     let heard: String = env.e.read(|c| Ok(c.query_row("SELECT data_json FROM observations WHERE run_id=?1 AND observer_id=?2 AND kind='SOUND'", [&run, &fam], |r| r.get(0))?)).unwrap();
     assert!(heard.contains("scraping") && heard.contains("unknown") && !heard.contains("grate"));
     // … reported privately to Arin; Arin never got the familiar's raw sensor observation.
-    assert_eq!(count(&env.e, "SELECT COUNT(*) FROM observations WHERE run_id=?1 AND observer_id='arin' AND kind='SOUND'", &run), 0);
+    assert_eq!(count(&env.e, "SELECT COUNT(*) FROM observations WHERE run_id=?1 AND observer_id='arin' AND kind='SOUND' AND data_json LIKE '%scraping%'", &run), 0);
     let report: String = env.e.read(|c| Ok(c.query_row("SELECT text FROM messages WHERE run_id=?1 AND author_id=?2 AND visibility='PARENT_ONLY'", [&run, &fam], |r| r.get(0))?)).unwrap();
     assert!(report.contains("didn't see"));
     assert_eq!(count(&env.e, "SELECT COUNT(*) FROM observations o JOIN messages m ON m.run_id=o.run_id AND json_extract(o.data_json,'$.message_id')=m.message_id WHERE o.run_id=?1 AND m.visibility='PARENT_ONLY' AND o.observer_id IN ('vex','mira','human_01')", &run), 0);

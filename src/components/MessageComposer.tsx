@@ -58,6 +58,17 @@ export default function MessageComposer({ runId, room, tick, disabledReason, thi
     updateDraft(key, (d) => (ok ? afterSending(d, draft) : { sending: false }));
   };
 
+  const shout = async () => {
+    if (reason) return;
+    updateDraft(key, () => ({ sending: true }));
+    const ok = await run(async () => {
+      const r = await api.humanAction(runId, room.id, "SHOUT", {}, text);
+      if (!r.accepted) throw `You can't shout now: ${r.detail ?? r.reason_code}`;
+      return r;
+    });
+    updateDraft(key, (d) => (ok ? afterSending(d, draft) : { sending: false }));
+  };
+
   const pick = (name: string) => {
     const before = text.slice(0, caret).replace(/@[\p{L}\p{N}_-]*$/u, `@${name} `);
     const next = before + text.slice(caret);
@@ -166,6 +177,7 @@ export default function MessageComposer({ runId, room, tick, disabledReason, thi
             🧠 Thinking {thinking === "ON" ? "on" : "off"}
           </button>
         )}
+        {story && <button className="btn" onClick={shout} disabled={!!reason || !!to} title="Also understood one room away. Two rooms away they only hear that someone shouts.">📣 Shout</button>}
         <button className="btn primary" onClick={send} disabled={!!reason} title={reason ?? "Send (Enter). Shift+Enter for a new line."}>Send ➤</button>
       </div>
       {typed && <div className="why" role="status">{typed.does === "move" ? `Enter moves you to ${typed.name}. To say it aloud instead, put it in quotes.` : `Enter says this aloud. To move, type only “go to ${typed.name}”.`}</div>}

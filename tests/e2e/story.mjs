@@ -70,6 +70,39 @@ try {
   await page.getByRole("button", { name: /Participant view/ }).click();
   record("Back in operator view the whole map returns", await until(async () => (await names()).includes("Crypt")));
 
+  // The Third Bell: story time, sound between rooms, and an ending that depends on you.
+  await page.getByRole("button", { name: "New room" }).click();
+  await page.getByRole("combobox", { name: "Room type" }).selectOption("THIRD_BELL");
+  await page.getByRole("button", { name: "Create from template" }).click();
+  await title("the-third-bell");
+  const time = async () => (await page.locator(".clock .time").innerText()).replace(/[^\d:]/g, "");
+  const chat = () => page.locator(".chat").innerText();
+  await page.locator(".clock").waitFor();
+  await page.getByRole("button", { name: "Play as participant" }).click();
+  const opening = await until(async () => (await page.locator(".right").innerText()).includes("You keep the river gate") && !(await page.locator("body").innerText()).includes("West Wall"));
+  record("The Third Bell opens with your part, the time and only your surroundings", opening && (await time()) === "23:30", await time());
+  const pass = page.getByRole("button", { name: /Let 5 minutes pass/ });
+  for (const t of ["23:35", "23:40", "23:45"]) { await pass.click(); await until(async () => (await time()) === t && (await pass.isEnabled())); }
+  const heard = await chat();
+  record("You hear two knocks, and nothing says a third was lost", (await time()) === "23:45" && heard.includes("Two hard knocks come through the iron pipe.") && heard.includes("The second bell rings") && !/three|patrol/i.test(heard), await time());
+  await shot("37_third_bell_two_knocks");
+  await page.getByRole("combobox", { name: "Target" }).selectOption("gate_wheel");
+  await page.getByRole("button", { name: "Set gate wheel to raised" }).click();
+  const acted = await until(async () => (await chat()).includes("the river gate rises") && (await time()) === "23:50");
+  record("Raising the gate takes one turn", acted, await time());
+  const over = page.getByText("The scene is over");
+  while (!(await over.count())) { if (await pass.isEnabled().catch(() => false)) await pass.click().catch(() => {}); await sleep(150); }
+  const ended = await until(async () => (await chat()).includes("Two wakes cross"));
+  record("At the third bell the scene ends with what your choice led to", ended && (await time()) === "00:00", await time());
+  await shot("38_third_bell_the_end");
+  await page.getByRole("button", { name: /Participant view/ }).click();
+  const truth = await until(async () => (await page.locator(".right").innerText()).includes("three knocks on the iron pipe; second bell covers the last one"));
+  record("Operator view shows what was really knocked and who heard what", truth);
+  await page.getByText("Operator truth: who heard what").scrollIntoViewIfNeeded();
+  await shot("39_who_heard_what");
+  await page.getByRole("button", { name: /Play again/ }).click();
+  record("Playing again starts a new night in a new room", await until(async () => (await time()) === "23:30" && (await page.locator(".nav-item", { hasText: "the-third-bell" }).count()) === 2));
+
   await browser.close().catch(() => {});
 } catch (e) {
   record("story GUI flow", false, String(e));

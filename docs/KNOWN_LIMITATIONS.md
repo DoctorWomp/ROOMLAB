@@ -1,4 +1,4 @@
-# Known limitations (0.1.0-beta.9)
+# Known limitations (0.1.0-beta.10)
 
 ## Not validated
 - **Clean-machine test (T61/T63 manual):** the portable build was launched and GUI-tested on the
@@ -27,7 +27,12 @@
 ## Story rooms
 - Only moving can be typed. Looking, taking and using things still need the World tab.
 - "Go to the library and look around" is said aloud, not done. The line under the message box warns you.
-- Sound doesn't travel between places, and nobody notices that a whisper happened.
+- Sound travels by the number of rooms in between. How loud someone speaks, and doors that are only ajar, don't count.
+- Whispers between you and a character are never mentioned to others nearby, although they could have seen them.
+- The Third Bell is played by whatever model you use. Gemma 4 E4B stays in character and mostly does sensible things, but it sometimes
+  announces something a turn before doing it, takes a wrong conclusion for a fact, or calls you "Human".
+- Each turn in The Third Bell waits for all three characters. With thinking on that takes much longer; see TEST_REPORT.
+- There is no editor for worlds yet, and a clock can only be set in the world's file.
 
 ## Deleted rooms
 - Deleting a room for good doesn't reach copies outside it: forks, exports, room logs, and the database copies kept from
@@ -83,7 +88,7 @@
   tests without trouble. RoomLab does not measure graphics memory; Settings only warns about a very large context.
 - **Pictures slow down later replies too.** An agent keeps seeing a picture while it is among its recent messages, and
   the model reads it again for each reply.
-- **Story:** one bundled world (Forgotten Keep). Combat/trade/probabilistic encounters are not
+- **Story:** two bundled worlds (The Forgotten Keep, The Third Bell). Combat/trade/probabilistic encounters are not
   implemented. Familiars are scripted (L0). Narration is deterministic; no LLM narrator.
 - **Guild org modes:** MANUAL editing works; ASSISTED/SELF_ORGANIZING are stored but agents cannot
   propose org-graph diffs yet.

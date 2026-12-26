@@ -88,7 +88,7 @@ fn resolve_member(conn: &Connection, run_id: &str, room_id: &str, who: &str) -> 
 /// A private turn may only answer the person it is with. Anything that would publish to others is
 /// refused, because its text was written with private material in view.
 fn keep_private(conn: &Connection, run_id: &str, room_id: &str, req: &mut ActionRequest, with: &str, kind: RoomKind, trusted: bool) -> Result<()> {
-    if kind == RoomKind::Story && matches!(req.action, ActionKind::Speak | ActionKind::Ask) {
+    if kind == RoomKind::Story && matches!(req.action, ActionKind::Speak | ActionKind::Ask | ActionKind::Shout) {
         req.action = ActionKind::Whisper;
         req.args.insert("to".into(), json!(with));
         return Ok(());
@@ -117,7 +117,12 @@ fn keep_private(conn: &Connection, run_id: &str, room_id: &str, req: &mut Action
         ActionKind::Speak | ActionKind::Ask | ActionKind::ReportProgress | ActionKind::ReportFinal | ActionKind::AskParent => {}
         // Only the agent sees the result, or the arguments name things that already exist.
         ActionKind::Tool | ActionKind::NoOp | ActionKind::Wait | ActionKind::UpdateTask => {}
-        ActionKind::Look | ActionKind::Inspect | ActionKind::Move | ActionKind::Take | ActionKind::Drop | ActionKind::Use => {}
+        // Words that go with these are said aloud, so they stay unsaid here.
+        ActionKind::Look | ActionKind::Inspect | ActionKind::Move | ActionKind::Take | ActionKind::Drop | ActionKind::Use | ActionKind::Knock => {
+            req.message_text = None;
+            req.args.remove("text");
+        }
+        ActionKind::Shout => return reject(ReasonCode::CapabilityDenied, "SHOUT works only in Story rooms"),
     }
     Ok(())
 }
@@ -187,12 +192,12 @@ pub fn apply_in_tx(conn: &Connection, run_id: &str, req: &ActionRequest, ctx: &A
 
     let mut ev_ids: Vec<String> = vec![];
     let detail: String;
-    let world_actions = [ActionKind::Look, ActionKind::Inspect, ActionKind::Move, ActionKind::Take, ActionKind::Drop, ActionKind::Use, ActionKind::Summon];
+    let world_actions = [ActionKind::Look, ActionKind::Inspect, ActionKind::Move, ActionKind::Take, ActionKind::Drop, ActionKind::Use, ActionKind::Summon, ActionKind::Knock, ActionKind::Shout];
     let in_story = kind == RoomKind::Story;
 
     match req.action {
         a if world_actions.contains(&a) || (in_story && matches!(a, ActionKind::Speak | ActionKind::Ask | ActionKind::Whisper | ActionKind::Wait | ActionKind::NoOp)) => {
-            let out = world::apply(conn, run_id, &actor, &req, &WorldCtx { room_id: &ctx.room_id, chain_depth: ctx.chain_depth, trigger_event_id: ctx.trigger_event_id.as_deref() })?;
+            let out = world::apply(conn, run_id, &actor, &req, &WorldCtx { room_id: &ctx.room_id, chain_depth: ctx.chain_depth, trigger_event_id: ctx.trigger_event_id.as_deref(), model_id: ctx.model_id.clone() })?;
             for p in &out.posted {
                 if matches!(p.message.author_kind, OriginKind::Human | OriginKind::Agent) {
                     scheduler::on_message(conn, run_id, p)?;

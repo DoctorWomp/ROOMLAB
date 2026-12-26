@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::auth::AgentRow;
+use crate::clock;
 use crate::comms::{self, PostSpec, Posted};
 use crate::contracts::*;
 use crate::error::{reject, CoreError, Result};
@@ -16,6 +17,7 @@ use crate::events::{self, NewEvent};
 use crate::ids::d20;
 use crate::knowledge::{self, NewResource};
 use crate::narrative::{self, NarrationPacket};
+use crate::sound;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct WorldRef {
@@ -55,6 +57,9 @@ pub struct ObjView {
     pub name: String,
     pub kind: String,
     pub state: String,
+    /// What USE can set it to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub settings: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -67,6 +72,9 @@ pub struct LocationView {
     pub objects: Vec<ObjView>,
     pub characters: Vec<String>,
     pub inventory: Vec<ObjView>,
+    /// Things elsewhere that can be watched from here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub in_sight: Vec<ObjView>,
 }
 
 pub fn world_id_for_room(room_id: &str) -> String {
@@ -122,6 +130,12 @@ pub fn validate_spec(spec: &WorldSpec) -> Result<()> {
         if !matches!(o.visibility.as_str(), "VISIBLE" | "NOTICEABLE_IF_INSPECTED" | "HIDDEN") {
             return bad(format!("object {} has invalid visibility", o.id));
         }
+        if !o.settings.is_empty() && !o.settings.iter().any(|s| s.state == o.state) {
+            return bad(format!("object {} starts in a state it can't be set to", o.id));
+        }
+        if let Some(l) = o.seen_from.iter().chain(&o.carries_to).find(|l| !locs.contains(l.as_str())) {
+            return bad(format!("object {} names unknown location {l}", o.id));
+        }
     }
     for h in &spec.hidden_edges {
         if !locs.contains(h.from.as_str()) || !locs.contains(h.to.as_str()) {
@@ -138,6 +152,9 @@ pub fn validate_spec(spec: &WorldSpec) -> Result<()> {
             }
         }
     }
+    if let Some(why) = clock::problem(spec) {
+        return bad(why);
+    }
     Ok(())
 }
 
@@ -148,6 +165,9 @@ pub fn load_world(conn: &Connection, run_id: &str, room_id: &str, spec: &WorldSp
         "INSERT INTO worlds(run_id, world_id, room_id, seed, revision, narrative_resolution, genre, title, spec_json, inventory_capacity) VALUES (?1,?2,?3,?4,1,?5,?6,?7,?8,?9)",
         params![run_id, wid, room_id, spec.seed, resolution.as_str(), spec.genre, spec.title, serde_json::to_string(spec)?, spec.inventory_capacity],
     )?;
+    if spec.clock.is_some() {
+        clock::save(conn, run_id, &wid, &clock::State::default())?;
+    }
     for l in &spec.locations {
         conn.execute(
             "INSERT INTO locations(run_id, world_id, id, name, ambient, description) VALUES (?1,?2,?3,?4,?5,?6)",
@@ -180,7 +200,7 @@ pub fn load_world(conn: &Connection, run_id: &str, room_id: &str, spec: &WorldSp
         let props = json!({
             "description": o.description, "takeable": o.takeable, "unlocks": o.unlocks,
             "notice_dc": o.notice_dc, "trace_on_take": o.trace_on_take, "noticed_by": noticed, "cue": Value::Null,
-            "found_with": o.found_with
+            "found_with": o.found_with, "settings": o.settings, "noise": o.noise, "seen_from": o.seen_from, "carries_to": o.carries_to
         });
         conn.execute(
             "INSERT INTO world_entities(run_id, world_id, id, name, kind, location_id, state, visibility, props_json, rev) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,0)",
@@ -190,7 +210,7 @@ pub fn load_world(conn: &Connection, run_id: &str, room_id: &str, spec: &WorldSp
     let seq = events::current_seq(conn, run_id)?;
     for c in &spec.characters {
         let name = crate::agent::display_name(conn, run_id, &c.agent_id);
-        let props = json!({"abilities": c.abilities, "spell_slots": c.spell_slots, "perception": c.perception});
+        let props = json!({"abilities": c.abilities, "spell_slots": c.spell_slots, "perception": c.perception, "known_as": c.known_as});
         conn.execute(
             "INSERT INTO world_entities(run_id, world_id, id, name, kind, location_id, state, visibility, props_json, rev) VALUES (?1,?2,?3,?4,'CHARACTER',?5,'','VISIBLE',?6,0)",
             params![run_id, wid, c.agent_id, name, c.location, props.to_string()],
@@ -306,6 +326,45 @@ pub fn listeners_at(conn: &Connection, run_id: &str, wid: &str, loc: &str) -> Re
     Ok(v)
 }
 
+/// Every character in the world and where it is.
+pub fn everyone(conn: &Connection, run_id: &str, wid: &str) -> Result<Vec<(String, String)>> {
+    let mut st = conn.prepare("SELECT id, location_id FROM world_entities WHERE run_id=?1 AND world_id=?2 AND location_id IS NOT NULL AND kind IN ('CHARACTER','FAMILIAR') ORDER BY id")?;
+    let v = st.query_map(params![run_id, wid], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(v)
+}
+
+/// From now on nobody can change this object.
+pub fn lock(conn: &Connection, run_id: &str, wid: &str, object: &str, why: &str, seq: i64) -> Result<()> {
+    if let Some(e) = entity(conn, run_id, wid, object)? {
+        let mut p = e.props.clone();
+        p["locked"] = json!(why);
+        set_props(conn, run_id, wid, &e, &p, seq)?;
+    }
+    Ok(())
+}
+
+/// What you see of something that isn't an object here: a thing in sight elsewhere, or part of the view.
+fn from_afar(conn: &Connection, run_id: &str, wid: &str, loc: &str, actor: &str, target: &str) -> Result<Option<String>> {
+    if resolve_target(conn, run_id, wid, loc, actor, target).is_ok() {
+        return Ok(None);
+    }
+    let (t, v) = (plain(target), view_for(conn, run_id, wid, actor)?);
+    if let Some(o) = v.in_sight.iter().find(|o| o.id == t || o.name.to_lowercase() == t) {
+        return Ok(Some(format!("From here you can see the {}. It is {}.", o.name, o.state)));
+    }
+    let view = format!(" {} {} ", v.ambient, v.description).to_lowercase().replace(|c: char| !c.is_alphanumeric(), " ");
+    let t = t.trim_start_matches("the ").to_string();
+    Ok((!t.is_empty() && view.contains(&format!(" {t} "))).then(|| format!("You look at the {t}. Nothing about it is different from what you already know.")))
+}
+
+fn settings_of(e: &Entity) -> Vec<Setting> {
+    e.props.get("settings").and_then(|s| serde_json::from_value(s.clone()).ok()).unwrap_or_default()
+}
+
+fn obj_view(e: &Entity) -> ObjView {
+    ObjView { id: e.id.clone(), name: e.name.clone(), kind: e.kind.clone(), state: public_state(e), settings: settings_of(e).into_iter().map(|s| s.state).collect() }
+}
+
 fn loc_row(conn: &Connection, run_id: &str, wid: &str, loc: &str) -> Result<(String, String, String)> {
     Ok(conn.query_row(
         "SELECT name, ambient, description FROM locations WHERE run_id=?1 AND world_id=?2 AND id=?3",
@@ -355,23 +414,46 @@ pub fn view_for(conn: &Connection, run_id: &str, wid: &str, agent_id: &str) -> R
     let objects = ents
         .iter()
         .filter(|e| !matches!(e.kind.as_str(), "CHARACTER" | "FAMILIAR" | "SOUND") && visible_to(e, agent_id))
-        .map(|e| ObjView { id: e.id.clone(), name: e.name.clone(), kind: e.kind.clone(), state: public_state(e) })
+        .map(obj_view)
         .collect();
-    let characters = ents.iter().filter(|e| matches!(e.kind.as_str(), "CHARACTER" | "FAMILIAR") && e.id != agent_id).map(|e| e.name.clone()).collect();
-    let inv = inventory(conn, run_id, wid, agent_id)?.into_iter().map(|e| ObjView { id: e.id.clone(), name: e.name.clone(), kind: e.kind.clone(), state: public_state(&e) }).collect();
-    Ok(LocationView { exits: exits_for(conn, run_id, wid, &loc, agent_id)?, location_id: loc, name, ambient, description, objects, characters, inventory: inv })
+    let characters = ents.iter().filter(|e| matches!(e.kind.as_str(), "CHARACTER" | "FAMILIAR") && e.id != agent_id).map(|e| match e.props.get("known_as").and_then(|k| k.as_str()) {
+        Some(k) => format!("{} ({k})", e.name),
+        None => e.name.clone(),
+    }).collect();
+    let inv = inventory(conn, run_id, wid, agent_id)?.iter().map(obj_view).collect();
+    let far = {
+        let mut st = conn.prepare("SELECT id FROM world_entities WHERE run_id=?1 AND world_id=?2 AND EXISTS(SELECT 1 FROM json_each(props_json,'$.seen_from') WHERE value=?3) ORDER BY id")?;
+        let v = st.query_map(params![run_id, wid, loc], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        v
+    };
+    let mut in_sight = vec![];
+    for id in far {
+        in_sight.extend(entity(conn, run_id, wid, &id)?.map(|e| ObjView { settings: vec![], ..obj_view(&e) }));
+    }
+    Ok(LocationView { exits: exits_for(conn, run_id, wid, &loc, agent_id)?, location_id: loc, name, ambient, description, objects, characters, inventory: inv, in_sight })
 }
 
 /// Perceivable state only (features' traces are revealed by checks, not by listing).
 fn public_state(e: &Entity) -> String {
     match e.kind.as_str() {
-        "DOOR" => e.state.to_lowercase(),
+        "DOOR" | "MECHANISM" => e.state.to_lowercase(),
         _ => String::new(),
     }
 }
 
+/// "iron pipe [pipe_wall]", as the prompt shows it, is the thing with that id, and "gate wheel (shut)" is the gate wheel.
+fn plain(s: &str) -> String {
+    let s = s.trim().trim_start_matches('@').to_lowercase();
+    if let Some((_, rest)) = s.split_once('[') {
+        if let Some((id, _)) = rest.split_once(']').filter(|(id, _)| !id.trim().is_empty()) {
+            return id.trim().to_string();
+        }
+    }
+    s.split_once(" (").map(|(name, _)| name.trim().to_string()).unwrap_or(s)
+}
+
 fn resolve_location(conn: &Connection, run_id: &str, wid: &str, s: &str) -> Result<Option<String>> {
-    let s = s.trim().to_lowercase();
+    let s = plain(s);
     Ok(conn
         .query_row(
             "SELECT id FROM locations WHERE run_id=?1 AND world_id=?2 AND (lower(id)=?3 OR lower(name)=?3 OR lower(replace(name,' ','_'))=?3)",
@@ -383,7 +465,7 @@ fn resolve_location(conn: &Connection, run_id: &str, wid: &str, s: &str) -> Resu
 
 /// Resolve a target among entities the actor can currently perceive (location or inventory).
 fn resolve_target(conn: &Connection, run_id: &str, wid: &str, loc: &str, actor: &str, target: &str) -> Result<Entity> {
-    let t = target.trim().to_lowercase();
+    let t = plain(target);
     let mut cands = entities_at(conn, run_id, wid, loc)?;
     cands.extend(inventory(conn, run_id, wid, actor)?);
     for e in cands {
@@ -439,9 +521,10 @@ pub struct WorldCtx<'a> {
     pub room_id: &'a str,
     pub chain_depth: i64,
     pub trigger_event_id: Option<&'a str>,
+    pub model_id: Option<String>,
 }
 
-fn world_msg(conn: &Connection, run_id: &str, room: &str, text: &str, audience: Vec<String>, parents: Vec<String>, out: &mut WorldOutcome) -> Result<()> {
+pub(crate) fn world_msg(conn: &Connection, run_id: &str, room: &str, text: &str, audience: Vec<String>, parents: Vec<String>, out: &mut WorldOutcome) -> Result<()> {
     if audience.is_empty() {
         return Ok(());
     }
@@ -462,7 +545,7 @@ fn world_msg(conn: &Connection, run_id: &str, room: &str, text: &str, audience: 
 }
 
 #[allow(clippy::too_many_arguments)]
-fn obs(conn: &Connection, run_id: &str, room: &str, who: &str, ev: &str, kind: ObsKind, data: Value, seq: i64) -> Result<()> {
+pub(crate) fn obs(conn: &Connection, run_id: &str, room: &str, who: &str, ev: &str, kind: ObsKind, data: Value, seq: i64) -> Result<()> {
     let sim = events::sim_time(conn, run_id)?;
     comms::record_observation(conn, run_id, who, Some(room), ev, ObsChannel::WorldLocal, kind, data, ObsStatus::Observed, "world_visibility_gate_v1", sim, None, seq)?;
     Ok(())
@@ -475,6 +558,19 @@ pub fn apply(conn: &Connection, run_id: &str, actor: &AgentRow, req: &ActionRequ
     let loc = char_location(conn, run_id, wid, &actor.id)?.ok_or_else(|| CoreError::Rejected { code: ReasonCode::NotVisible, message: format!("{} is not in this world", actor.display_name) })?;
     let me = &actor.display_name;
     let mut out = WorldOutcome::default();
+    // People talk while they do things. What a model's character says with an action is said aloud first.
+    let physical = matches!(req.action, ActionKind::Look | ActionKind::Inspect | ActionKind::Move | ActionKind::Take | ActionKind::Drop | ActionKind::Use | ActionKind::Knock);
+    let model = actor.kind == AgentKind::Agent && actor.cognition.uses_model();
+    let again = match req.message_text.as_deref() {
+        Some(t) if model => said_before(conn, run_id, ctx.room_id, &actor.id, t)?,
+        _ => false,
+    };
+    if again && matches!(req.action, ActionKind::Speak | ActionKind::Ask | ActionKind::Shout) {
+        return reject(ReasonCode::InvalidSchema, "you have already said exactly that");
+    }
+    if physical && model && !again && req.message_text.as_deref().is_some_and(|t| !t.trim().is_empty()) {
+        out = apply(conn, run_id, actor, &ActionRequest { action: ActionKind::Speak, args: Default::default(), ..req.clone() }, ctx)?;
+    }
     let parents: Vec<String> = ctx.trigger_event_id.map(|t| vec![t.to_string()]).unwrap_or_default();
 
     match req.action {
@@ -490,6 +586,9 @@ pub fn apply(conn: &Connection, run_id: &str, actor: &AgentRow, req: &ActionRequ
             let to_raw = arg(req, "to").or(arg(req, "target")).ok_or_else(|| CoreError::Rejected { code: ReasonCode::InvalidSchema, message: "MOVE requires args.to".into() })?;
             let to = resolve_location(conn, run_id, wid, to_raw)?.unwrap_or_default();
             let exits = exits_for(conn, run_id, wid, &loc, &actor.id)?;
+            if to == loc {
+                return reject(ReasonCode::WorldRuleDenied, "you are already there");
+            }
             // The same answer whether or not the place exists, or guessing names would reveal hidden ones.
             let Some(exit) = exits.iter().find(|e| e.to == to) else {
                 return reject(ReasonCode::WorldRuleDenied, format!("there is no known way from here to '{to_raw}'"));
@@ -536,6 +635,9 @@ pub fn apply(conn: &Connection, run_id: &str, actor: &AgentRow, req: &ActionRequ
                     world_msg(conn, run_id, ctx.room_id, "You search carefully but find nothing unusual.", vec![actor.id.clone()], vec![ev.event_id.clone()], &mut out)?;
                 }
                 out.summary = "searched the area".into();
+            } else if let Some(text) = from_afar(conn, run_id, wid, &loc, &actor.id, target)? {
+                world_msg(conn, run_id, ctx.room_id, &text, vec![actor.id.clone()], vec![ev.event_id.clone()], &mut out)?;
+                out.summary = format!("looked at {tl}");
             } else {
                 // Hidden-but-present objects can be found by inspecting them by name only after a successful search.
                 let e = resolve_target(conn, run_id, wid, &loc, &actor.id, target)?;
@@ -543,7 +645,7 @@ pub fn apply(conn: &Connection, run_id: &str, actor: &AgentRow, req: &ActionRequ
                     add_noticer(conn, run_id, wid, &e, &actor.id, ev.seq)?;
                 }
                 let mut text = format!("{}: {}", e.name, e.props.get("description").and_then(|d| d.as_str()).unwrap_or("Nothing remarkable."));
-                if e.kind == "DOOR" {
+                if matches!(e.kind.as_str(), "DOOR" | "MECHANISM") {
                     text.push_str(&format!(" It is {}.", e.state.to_lowercase()));
                 }
                 if let Some(cue) = e.props.get("cue").and_then(|c| c.as_str()) {
@@ -613,6 +715,63 @@ pub fn apply(conn: &Connection, run_id: &str, actor: &AgentRow, req: &ActionRequ
             world_msg(conn, run_id, ctx.room_id, &format!("{me} sets down the {}.", e.name), listeners_at(conn, run_id, wid, &loc)?, vec![ev.event_id.clone()], &mut out)?;
             out.summary = format!("dropped {}", e.name);
         }
+        ActionKind::Use if req.args.contains_key("to") || arg(req, "target").or(arg(req, "item")).is_some_and(|t| resolve_target(conn, run_id, wid, &loc, &actor.id, t).is_ok_and(|e| !settings_of(&e).is_empty())) => {
+            let t = resolve_target(conn, run_id, wid, &loc, &actor.id, arg(req, "target").or(arg(req, "item")).unwrap_or_default())?;
+            stale_check(&t, req)?;
+            if let Some(why) = t.props.get("locked").and_then(|l| l.as_str()) {
+                return reject(ReasonCode::WorldRuleDenied, why.to_string());
+            }
+            let all = settings_of(&t);
+            if all.is_empty() {
+                return reject(ReasonCode::WorldRuleDenied, format!("the {} can't be set to anything", t.name));
+            }
+            let choices = || all.iter().map(|s| s.state.clone()).collect::<Vec<_>>().join(" or ");
+            let wanted = match arg(req, "to").map(|s| s.trim().to_lowercase()) {
+                Some(w) => all.iter().find(|s| s.state.to_lowercase() == w || s.words.iter().any(|x| x.to_lowercase() == w)),
+                None if all.len() == 2 => all.iter().find(|s| s.state != t.state),
+                None => None,
+            };
+            let Some(set) = wanted else {
+                return reject(ReasonCode::InvalidSchema, format!("USE on the {} needs args.to: {}", t.name, choices()));
+            };
+            if set.state == t.state {
+                return reject(ReasonCode::WorldRuleDenied, format!("the {} is already set to {}", t.name, t.state));
+            }
+            let ev = events::append(conn, run_id, act_event(actor, req, ctx.room_id, json!({"target": t.id, "from": t.state, "state": set.state}), parents.clone()))?;
+            conn.execute("UPDATE world_entities SET state=?4, rev=?5 WHERE run_id=?1 AND world_id=?2 AND id=?3", params![run_id, wid, t.id, set.state, ev.seq])?;
+            bump(conn, run_id, wid)?;
+            out.event_ids.push(ev.event_id.clone());
+            let here = listeners_at(conn, run_id, wid, &loc)?;
+            world_msg(conn, run_id, ctx.room_id, &format!("{me} works the {}. {}", t.name, set.text), here, vec![ev.event_id.clone()], &mut out)?;
+            let sees: Vec<String> = t.props.get("seen_from").and_then(|s| serde_json::from_value(s.clone()).ok()).unwrap_or_default();
+            for place in &sees {
+                world_msg(conn, run_id, ctx.room_id, &format!("From here you see it: {}", set.text), listeners_at(conn, run_id, wid, place)?, vec![ev.event_id.clone()], &mut out)?;
+            }
+            if let Some(noise) = t.props.get("noise").and_then(|n| n.as_str()) {
+                sound::noise(conn, run_id, &w, &actor.id, &loc, noise, &sees, &ev.event_id, &mut out)?;
+            }
+            out.summary = format!("{} is now {}", t.name, set.state);
+        }
+        ActionKind::Knock => {
+            let target = arg(req, "target").or(arg(req, "on")).ok_or_else(|| CoreError::Rejected { code: ReasonCode::InvalidSchema, message: "KNOCK requires args.target".into() })?;
+            let e = resolve_target(conn, run_id, wid, &loc, &actor.id, target)?;
+            if matches!(e.kind.as_str(), "CHARACTER" | "FAMILIAR") {
+                return reject(ReasonCode::WorldRuleDenied, format!("you can't knock on {}", e.name));
+            }
+            let count = match req.args.get("count").or(req.args.get("times")) {
+                None => Some(1),
+                Some(v) => v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())),
+            };
+            let Some(count) = count.filter(|n| (1..=9).contains(n)) else {
+                return reject(ReasonCode::InvalidSchema, "KNOCK needs args.count from 1 to 9");
+            };
+            let ev = events::append(conn, run_id, act_event(actor, req, ctx.room_id, json!({"target": e.id, "count": count, "location": loc}), parents.clone()))?;
+            out.event_ids.push(ev.event_id.clone());
+            let times = match count { 1 => "once".into(), 2 => "twice".into(), n => format!("{} times", sound::number(n)) };
+            world_msg(conn, run_id, ctx.room_id, &format!("{me} knocks on the {} {times}.", e.name), listeners_at(conn, run_id, wid, &loc)?, vec![ev.event_id.clone()], &mut out)?;
+            sound::knock(conn, run_id, &w, &actor.id, &loc, &e, count, &ev.event_id, &mut out)?;
+            out.summary = format!("knocked on the {} {times}", e.name);
+        }
         ActionKind::Use => {
             let item = arg(req, "item").ok_or_else(|| CoreError::Rejected { code: ReasonCode::InvalidSchema, message: "USE requires args.item".into() })?;
             let target = arg(req, "target").ok_or_else(|| CoreError::Rejected { code: ReasonCode::InvalidSchema, message: "USE requires args.target".into() })?;
@@ -635,7 +794,7 @@ pub fn apply(conn: &Connection, run_id: &str, actor: &AgentRow, req: &ActionRequ
             world_msg(conn, run_id, ctx.room_id, &format!("{me} uses the {} on the {}. It is now {}.", it.name, t.name, new_state.to_lowercase()), here, vec![ev.event_id.clone()], &mut out)?;
             out.summary = format!("{} the {}", new_state.to_lowercase(), t.name);
         }
-        ActionKind::Speak | ActionKind::Ask | ActionKind::Whisper => {
+        ActionKind::Speak | ActionKind::Ask | ActionKind::Whisper | ActionKind::Shout => {
             let text = req.message_text.clone().or_else(|| arg(req, "text").map(String::from)).unwrap_or_default();
             if text.trim().is_empty() {
                 return reject(ReasonCode::InvalidSchema, "speech requires message_text");
@@ -648,10 +807,11 @@ pub fn apply(conn: &Connection, run_id: &str, actor: &AgentRow, req: &ActionRequ
             } else {
                 (AudienceScope::Location, here.clone(), vec![])
             };
+            let whispered_to = recips.first().cloned();
             let p = comms::post(conn, run_id, PostSpec {
                 room_id: ctx.room_id.into(),
                 author_id: actor.id.clone(),
-                text,
+                text: text.clone(),
                 visibility: Some(vis),
                 recipients: recips,
                 audience_limit: Some(audience),
@@ -660,11 +820,24 @@ pub fn apply(conn: &Connection, run_id: &str, actor: &AgentRow, req: &ActionRequ
                 chain_depth: ctx.chain_depth,
                 parents: parents.clone(),
                 is_demo: actor.cognition == Cognition::L0Scripted && actor.kind != AgentKind::Human,
+                model_id: ctx.model_id.clone(),
                 ..Default::default()
             })?;
-            out.event_ids.push(p.event_id.clone());
+            let said = p.event_id.clone();
+            out.event_ids.push(said.clone());
             out.posted.push(p);
             out.summary = "spoke".into();
+            match whispered_to {
+                // Those nearby see that two characters whisper, not what. A whisper to or from the real
+                // person stays unmentioned, like every private message.
+                Some(to) if actor.kind != AgentKind::Human && to != crate::HUMAN_ID => {
+                    let others: Vec<String> = here.into_iter().filter(|h| h != &actor.id && h != &to).collect();
+                    world_msg(conn, run_id, ctx.room_id, &format!("{me} whispers something to {}.", crate::agent::display_name(conn, run_id, &to)), others, vec![said], &mut out)?;
+                }
+                Some(_) => {}
+                None if req.action == ActionKind::Shout => sound::shout(conn, run_id, &w, (&actor.id, me), &loc, &text, &said, &mut out)?,
+                None => sound::voices(conn, run_id, &w, &actor.id, &loc, &said, &mut out)?,
+            }
         }
         ActionKind::Summon => {
             out = summon(conn, run_id, &w, actor, &loc, req, ctx)?;
@@ -686,8 +859,20 @@ fn stale_check(e: &Entity, req: &ActionRequest) -> Result<()> {
     Ok(())
 }
 
+/// Small models sometimes copy their own last line out of the prompt. A few words may come back.
+fn said_before(conn: &Connection, run_id: &str, room_id: &str, who: &str, text: &str) -> Result<bool> {
+    let words = |t: &str| t.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(|w| w.to_lowercase()).collect::<Vec<_>>();
+    let new = words(text);
+    if new.len() < 5 {
+        return Ok(false);
+    }
+    let mut st = conn.prepare("SELECT text FROM messages WHERE run_id=?1 AND room_id=?2 AND author_id=?3 ORDER BY rowid DESC LIMIT 8")?;
+    let old = st.query_map(params![run_id, room_id, who], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(old.iter().any(|t| words(t) == new))
+}
+
 fn resolve_present(conn: &Connection, run_id: &str, wid: &str, here: &[String], to: &str) -> Result<String> {
-    let tl = to.trim().trim_start_matches('@').to_lowercase();
+    let tl = plain(to);
     for h in here {
         let name = crate::agent::display_name(conn, run_id, h).to_lowercase();
         if h.to_lowercase() == tl || name == tl {

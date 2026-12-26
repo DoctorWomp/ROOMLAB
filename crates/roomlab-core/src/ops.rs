@@ -8,12 +8,13 @@ use serde_json::{json, Value};
 use crate::actions::{self, ActionContext};
 use crate::agent;
 use crate::auth::{self, Principal};
+use crate::clock;
 use crate::comms::{self, PostSpec};
 use crate::context;
 use crate::contracts::*;
 use crate::crucible;
 use crate::error::{CoreError, Result};
-use crate::events::{self, NewEvent};
+use crate::events;
 use crate::experiments::{self, NewRun};
 use crate::knowledge::{self, NewResource};
 use crate::memory;
@@ -48,6 +49,8 @@ pub struct AgentInspector {
 }
 
 /// Returns whether anything changed. The script stays in the profile, so this can be undone.
+const STILL_ACTING: &str = "the others are still taking their turn. You can talk, look and read meanwhile";
+
 fn switch_agent(c: &rusqlite::Connection, run_id: &str, id: &str, on: bool) -> Result<bool> {
     let a = auth::require_agent(c, run_id, id)?;
     if a.kind != AgentKind::Agent || a.parent_agent_id.is_some() || a.status == AgentStatus::Archived || a.demo_policy.is_none() || a.cognition.uses_model() == on {
@@ -105,6 +108,14 @@ impl Engine {
         self.create_room_from_template(&run, RoomKind::Commons, "commons")?;
         self.create_open_chat(&run, "open-chat")?;
         Ok(run)
+    }
+
+    /// A Story room. The Forgotten Keep is a walk-through for scripted characters; the others are
+    /// played by the connected model.
+    pub fn create_story(&self, run_id: &str, story: &str, name: &str) -> Result<String> {
+        let rs = self.default_room_settings();
+        let make = |c: &rusqlite::Connection| scenarios::story_room(c, run_id, story, name, rs);
+        if story == scenarios::KEEP { self.tx(make) } else { self.with_model(run_id, make) }
     }
 
     pub fn create_open_chat(&self, run_id: &str, name: &str) -> Result<String> {
@@ -216,7 +227,7 @@ impl Engine {
             if whisper {
                 req.args.insert("to".into(), json!(recipients.first().cloned().unwrap_or_default()));
             }
-            let r = self.submit_action(run_id, &req, &ActionContext { room_id: room_id.into(), ..Default::default() })?;
+            let r = self.act(run_id, room_id, &req)?;
             if !r.accepted {
                 return Err(CoreError::Rejected { code: r.reason_code, message: r.detail.unwrap_or_default() });
             }
@@ -321,28 +332,34 @@ impl Engine {
         let mut req = actions::new_request(run_id, HUMAN_ID, based_on, action);
         req.args = args;
         req.message_text = text;
-        self.submit_action(run_id, &req, &ActionContext { room_id: room_id.into(), ..Default::default() })
+        self.act(run_id, room_id, &req)
+    }
+
+    /// Something the person does. In a world with a clock it starts the next beat: everyone else does one
+    /// thing, then the minutes pass. Looking and reading take no time.
+    fn act(&self, run_id: &str, room_id: &str, req: &ActionRequest) -> Result<ActionResult> {
+        let talk = matches!(req.action, ActionKind::Speak | ActionKind::Ask | ActionKind::Whisper);
+        let free = matches!(req.action, ActionKind::Look | ActionKind::Inspect);
+        if !talk && !free && self.read(|c| clock::busy(c, run_id, room_id))? {
+            return Err(CoreError::Invalid(STILL_ACTING.into()));
+        }
+        let starts = !free && self.read(|c| clock::moves_time(c, run_id, room_id))?;
+        let r = self.submit_action(run_id, req, &ActionContext { room_id: room_id.into(), ..Default::default() })?;
+        if r.accepted && starts {
+            self.story_tick(run_id, room_id)?;
+        }
+        Ok(r)
     }
 
     /// Advance the Story world one tick: every active AI character/familiar gets a turn.
     pub fn story_tick(&self, run_id: &str, room_id: &str) -> Result<Vec<String>> {
         self.tx(|c| {
             let w = world::world_for_room(c, run_id, room_id)?;
-            events::advance_sim_clock(c, run_id, 5000)?;
-            let ev = events::append(c, run_id, NewEvent::new(EventType::WorldStateChanged, OriginKind::World, "world", AudienceScope::OperatorOnly, json!({"tick": true})).room(room_id))?;
-            let mut jobs = vec![];
-            for m in room::members(c, run_id, room_id)? {
-                if m.status != "ACTIVE" || matches!(m.kind.as_str(), "HUMAN" | "NARRATOR") {
-                    continue;
-                }
-                if world::char_location(c, run_id, &w.world_id, &m.agent_id)?.is_none() {
-                    continue;
-                }
-                if let Some(j) = scheduler::enqueue(c, run_id, EnqueueSpec { agent_id: &m.agent_id, room_id, trigger_event_id: &ev.event_id, trigger_message_id: None, priority: scheduler::PRIO_GROUP, chain_depth: 0, reason: "world tick", private_with: None })? {
-                    jobs.push(j);
-                }
+            if clock::busy(c, run_id, room_id)? {
+                return Err(CoreError::Invalid(STILL_ACTING.into()));
             }
-            Ok(jobs)
+            events::advance_sim_clock(c, run_id, 5000)?;
+            clock::offer_turns(c, run_id, &w, clock::TURN)
         })
     }
 
@@ -351,8 +368,13 @@ impl Engine {
             let w = world::world_for_room(c, run_id, room_id)?;
             let view = world::view_for(c, run_id, &w.world_id, HUMAN_ID).ok();
             let known = world::known_map(c, run_id, &w.world_id, HUMAN_ID)?;
-            let mut out = json!({"world": w, "view": view, "locations": known.places, "ways": known.ways});
-            if self.view_role() == ViewRole::Operator {
+            let operator = self.view_role() == ViewRole::Operator;
+            let spec: WorldSpec = serde_json::from_str(&c.query_row("SELECT spec_json FROM worlds WHERE run_id=?1 AND world_id=?2", params![run_id, w.world_id], |r| r.get::<_, String>(0))?)?;
+            let brief = spec.characters.iter().find(|x| x.agent_id == HUMAN_ID).and_then(|x| x.brief.clone());
+            let clock = clock::view(c, run_id, &w.world_id, if operator { None } else { Some(HUMAN_ID) })?;
+            let mut out = json!({"world": w, "story": spec.world_id, "view": view, "locations": known.places, "ways": known.ways, "brief": brief, "clock": clock});
+            if operator {
+                out["sounds"] = json!(crate::sound::log(c, run_id, room_id)?);
                 out["locations"] = json!(world::locations(c, run_id, &w.world_id)?);
                 out["truth"] = serde_json::to_value(world::truth(c, run_id, room_id)?)?;
             }
@@ -442,7 +464,8 @@ impl Engine {
         if id == "G002_SPAWN_CONTROL" {
             rs.max_active_children = 1;
         }
-        let room = self.tx(|c| scenarios::apply_template(c, &run, def.room, &def.title.to_lowercase().replace(' ', "-"), Some(rs)))?;
+        let name = def.title.to_lowercase().replace(' ', "-");
+        let room = if id == "S004_THIRD_BELL" { self.create_story(&run, "third_bell", &name)? } else { self.tx(|c| scenarios::apply_template(c, &run, def.room, &name, Some(rs)))? };
         self.update_settings(|s| s.active_run_id = Some(run.clone()))?;
         match id {
             "C001_SIGNAL_BID" => {

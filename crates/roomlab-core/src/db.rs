@@ -8,7 +8,10 @@ use crate::error::Result;
 use crate::ids::now_utc;
 
 /// Ordered, forward-only migrations. Never edit a shipped migration; append a new one.
-pub const MIGRATIONS: &[(i64, &str)] = &[(1, MIGRATION_1), (2, MIGRATION_2), (3, MIGRATION_3), (4, MIGRATION_4), (5, MIGRATION_5), (6, MIGRATION_6), (7, MIGRATION_7)];
+pub const MIGRATIONS: &[(i64, &str)] = &[(1, MIGRATION_1), (2, MIGRATION_2), (3, MIGRATION_3), (4, MIGRATION_4), (5, MIGRATION_5), (6, MIGRATION_6), (7, MIGRATION_7), (8, MIGRATION_8)];
+
+/// Story time: how far a world's clock has run. Empty for worlds without one.
+const MIGRATION_8: &str = "ALTER TABLE worlds ADD COLUMN clock_json TEXT;";
 
 /// What agents remember, and how far their notebook has been brought up to date.
 const MIGRATION_7: &str = r#"

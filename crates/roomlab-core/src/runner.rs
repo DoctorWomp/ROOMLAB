@@ -49,6 +49,16 @@ pub struct DraftUpdate {
     pub held: bool,
     /// Set while drafting a private reply, so a view that may not see it can skip it.
     pub private_with: Option<String>,
+    /// Being written in a story. Who hears it, if anyone, is only settled when it is said.
+    #[serde(default)]
+    pub in_story: bool,
+}
+
+impl DraftUpdate {
+    /// May this view watch it being written? That it is finished may always be known.
+    pub fn may_be_watched(&self, role: crate::ViewRole) -> bool {
+        role == crate::ViewRole::Operator || self.done || !self.in_story && self.private_with.as_deref().is_none_or(|w| w == crate::HUMAN_ID)
+    }
 }
 
 /// The model reached its limit without writing a single visible word.
@@ -287,7 +297,7 @@ impl Engine {
             let gone = self.read(|c| trash::is_deleted(c, run_id, &job.room_id)).unwrap_or(false);
             let (status, why) = if gone { ("CANCELLED", "ROOM_DELETED".into()) } else { ("FAILED", format!("INTERNAL_ERROR: {e}")) };
             let _ = self.tx(|c| scheduler::finish(c, run_id, &job.job_id, status, &why));
-            on_draft(DraftUpdate { run_id: run_id.into(), job_id: job.job_id.clone(), agent_id: job.agent_id.clone(), agent_name: String::new(), room_id: job.room_id.clone(), text: String::new(), done: true, held: false, private_with: job.private_with.clone() });
+            on_draft(DraftUpdate { run_id: run_id.into(), job_id: job.job_id.clone(), agent_id: job.agent_id.clone(), agent_name: String::new(), room_id: job.room_id.clone(), text: String::new(), done: true, held: false, private_with: job.private_with.clone(), in_story: false });
             if gone {
                 // The room was deleted at that very moment: nothing went wrong.
                 self.forget_outdated(&job.job_id);
@@ -659,7 +669,8 @@ impl Engine {
         })?;
         let mut gen = openai_compat::GenRequest { model: target.model_id.clone(), messages: prompt.messages.clone(), pictures, no_thinking, max_tokens, temperature: target.temperature };
         let held = private_with.is_none() && self.read(|c| rounds::open_since(c, run_id, &job.room_id))?.is_some();
-        let base = DraftUpdate { run_id: run_id.into(), job_id: job.job_id.clone(), agent_id: agent.id.clone(), agent_name: agent.display_name.clone(), room_id: job.room_id.clone(), text: String::new(), done: false, held, private_with };
+        let in_story = self.read(|c| room::room_kind(c, run_id, &job.room_id))? == RoomKind::Story;
+        let base = DraftUpdate { run_id: run_id.into(), job_id: job.job_id.clone(), agent_id: agent.id.clone(), agent_name: agent.display_name.clone(), room_id: job.room_id.clone(), text: String::new(), done: false, held, private_with, in_story };
         let mut note = Note { run_id, request_id: &preq_id, pictures: &picture_ids, receipt: Receipt::new(&prompt) };
         note.receipt.pictures = self.read(|c| {
             prompt.pictures.iter().map(|id| {
@@ -882,10 +893,13 @@ impl Engine {
         // A well-formed action can still be unusable, e.g. a sum the calculator can't read, or looking up
         // a file that is already in the prompt. Say why and let the agent try once more, or the question
         // would go unanswered.
-        let unusable = result.as_ref().filter(|r| !r.accepted && (r.reason_code == ReasonCode::InvalidSchema || r.reason_code == ReasonCode::TargetUnknown && (owes_answer || used_tool))).map(|r| r.detail.clone().unwrap_or_default());
+        // In a story every turn counts, so what the world doesn't allow gets a second try as well.
+        let story = self.read(|c| room::room_kind(c, run_id, &job.room_id))? == RoomKind::Story;
+        let unusable = result.as_ref().filter(|r| !r.accepted && (r.reason_code == ReasonCode::InvalidSchema || story && matches!(r.reason_code, ReasonCode::TargetUnknown | ReasonCode::WorldRuleDenied) || r.reason_code == ReasonCode::TargetUnknown && (owes_answer || used_tool))).map(|r| r.detail.clone().unwrap_or_default());
         if let Some(why) = unusable.filter(|_| !repaired) {
             repaired = true;
-            if let Some(p) = self.ask_again(turn, &target, &gen, job.token_ceiling.min(300), &mut res, &format!("could not be carried out ({why}). Don't try the same action again: use what you were given above, work it out yourself and answer in words with SPEAK"), plain_ok, &mut note).await? {
+            let how = if story { "choose something your character can do where it is now, with other words" } else { "use what you were given above, work it out yourself and answer in words with SPEAK" };
+            if let Some(p) = self.ask_again(turn, &target, &gen, job.token_ceiling.min(300), &mut res, &format!("could not be carried out ({why}). Don't try the same action again: {how}"), plain_ok, &mut note).await? {
                 said_nothing = silent(&p);
                 (result, parse_status) = execute(p, &res.text)?;
             }

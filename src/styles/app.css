@@ -141,6 +141,7 @@ h3 { font-size: 13px; margin: 12px 0 6px; color: var(--text-2); text-transform: 
 .panel { padding: 12px; overflow-y: auto; }
 .card { background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; }
 .card + .card { margin-top: 8px; }
+.clock .time { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .banner { padding: 7px 12px; font-size: 12.5px; border-bottom: 1px solid var(--border); }
 .banner.truth { background: rgba(245, 158, 11, 0.1); color: var(--amber); font-weight: 600; letter-spacing: 0.03em; }
 .banner.info { background: var(--cyan-soft); color: var(--cyan); }
@@ -234,7 +235,9 @@ pre.json { white-space: pre-wrap; word-break: break-word; background: var(--surf
 /* ── map ── */
 .map { width: 100%; height: auto; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); }
 .map .loc rect { fill: var(--surface-3); stroke: var(--border-strong); }
-.map .loc.here rect { fill: var(--violet-soft); stroke: var(--violet); stroke-width: 2; }
+/* In a timed story the controls matter more than the map. */
+.map.below { order: 1; }
+.map .loc.here rect { fill: color-mix(in srgb, var(--violet) 22%, var(--surface-2)); stroke: var(--violet); stroke-width: 2; }
 .map .loc text { fill: var(--text); font-size: 12px; }
 .map line { stroke: var(--border-strong); stroke-width: 2; }
 .map line.secret { stroke: var(--amber); stroke-dasharray: 5 5; }

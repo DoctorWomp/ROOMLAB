@@ -618,6 +618,7 @@ pub fn claim_next(conn: &Connection, run_id: &str) -> Result<Option<Job>> {
 pub fn claim(conn: &Connection, run_id: &str, lane: Lane) -> Result<Option<Job>> {
     // Turns can also end by being cancelled or by waiting too long.
     rounds::settle(conn, run_id)?;
+    crate::clock::settle(conn, run_id)?;
     let (paused, step_tokens): (i64, i64) = conn.query_row(
         "SELECT paused, step_tokens FROM experiment_runs WHERE id=?1",
         params![run_id],
@@ -714,7 +715,8 @@ pub fn finish(conn: &Connection, run_id: &str, job_id: &str, status: &str, outco
         run_id,
         NewEvent::new(EventType::JobFinished, OriginKind::System, "scheduler", AudienceScope::OperatorOnly, json!({"job_id": job_id, "status": status, "outcome": outcome})),
     )?;
-    rounds::settle(conn, run_id)
+    rounds::settle(conn, run_id)?;
+    crate::clock::settle(conn, run_id)
 }
 
 pub fn set_paused(conn: &Connection, run_id: &str, paused: bool) -> Result<()> {

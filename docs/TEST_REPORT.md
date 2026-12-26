@@ -1,5 +1,34 @@
 # RoomLab test report
 
+## 0.1.0-beta.10 — 2026-12-26 (sound between rooms, story time, The Third Bell)
+
+| Suite | Result |
+|---|---|
+| Rust core + integration | **279 passed, 0 failed** (19 new in `p13_story_time.rs`) |
+| Frontend unit | **29 passed** |
+| GUI smoke on the built `RoomLab.exe` (demo) | **27/27 checks passed** |
+| GUI `story.mjs`, six checks new | **12/12 checks passed** |
+| GUI `memory` / `bench` / `steady_chat` / `independent` / `rooms` / `new_agent` | **7/7**, **9/9**, **9/9**, **7/7**, **7/7** and **6/6 checks passed** |
+| New core code broken on purpose in 36 ways | 33 caught at first; tests were added for the other three, and all are caught now |
+| A copy of a real database with 485 messages | upgraded to schema 8, every message unchanged |
+
+**The Third Bell played by Gemma 4 E4B (uncensored variant) in LM Studio, RTX 4070 Ti SUPER 16 GB.** Whole scenes, with a scripted person at the gate who either
+trusts the two knocks and raises it, or first knocks back what they heard. A scene is six beats and 21 character turns.
+
+| Version | Scenes | Refused actions | What happened |
+|---|---|---|---|
+| First | 2 | 2 of 42 | The lookout knocked before the patrol came and never corrected it. In the library they looked at the same things again and again and hardly spoke |
+| Final, thinking off | 2 | 0 of 42 | The lookout knocks three times, the person hears two. When the gate goes up or the wrong number comes back, the lookout signals again. In one scene Mira reaches the gatekeeper in time with the warning |
+| Final, thinking on | 1 | 0 of 21 | Same course; the lookout reacts at once |
+
+- A beat took 8 to 19 s in the last two scenes with thinking off, which shared the graphics card, and 6 to 7 s in the packaged app with one scene running. With thinking on it took 53 to 103 s, partly while the computer was busy with other work.
+- "Refused" counts what a turn ended with. The final version gives a refused action a second try, and used it at least once.
+- Played in the packaged app in participant view, checking the chat several times a second for three beats: nothing from other rooms showed up while the characters were writing.
+  Drafts did show it before; that was found by reading the code, and fixed. A fourth beat wasn't finished: LM Studio was switched to a larger model during this run, which nearly
+  filled the graphics card, and the test gave up waiting for the window. One turn failed at the switch, and the story went on without it.
+
+**Not tested:** a whole scene of The Third Bell in the app's window with a real model (the whole scenes above ran on the same core without the window); a whole scene with another model; long stories; how often each ending comes about.
+
 ## 0.1.0-beta.9 — 2026-12-26 (memory, open questions, fact check)
 
 | Suite | Result |

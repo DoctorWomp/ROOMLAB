@@ -213,3 +213,18 @@ It costs tokens, which are counted, but no turns.
 **ADR-045 The fact check asks without showing the claim.** Gemma 4 E4B knows when Apollo 11 landed, but repeats a wrong year it has just read, whatever the instructions
 say. Asked separately it gives its own answer. It counts only if it says the same twice and both differ from the claim, and the agent is told that its memory can
 be wrong too. Off by default: it costs several requests and helps only where the model knows better.
+
+**ADR-046 One event, one version per observer.** What was really done is a single operator-only event. From it, each character within reach is told what they could perceive.
+Nobody is told that something is missing, because the characters, and you, must be able to be wrong. A sound never names a way its listener hasn't found.
+
+**ADR-047 Story time moves in beats, not seconds.** You do one thing, every character does one thing, then the minutes pass. So a slow model never costs you story time, and
+a deadline means the same on every computer. The beat closes when no turn is left in the room, also when turns fail or are cancelled.
+
+**ADR-048 A key moment waits for its cue.** The second bell of The Third Bell rings with the lookout's first knock, at the latest at a set time. With a fixed time, a character that
+dawdled for one turn would have undone the scene. What the characters decide is never scripted, only the world is.
+
+**ADR-049 What a character says goes with what it does.** Gemma 4 E4B wrote a line and then chose "look", so the line was lost and the characters hardly spoke. Now words that come
+with an action are said aloud. In a private conversation they are dropped, because others nearby would hear them.
+
+**ADR-050 Each turn starts with where you are and what is new.** Small models attend to the end of the prompt. With the news of the last beat listed there, the lookout reacts
+when the gate goes up; without it, it said that all was well.

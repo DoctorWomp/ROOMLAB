@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.0-beta.10 — 2026-12-26
+Story rooms get time and sound. One event, and everyone gets their own version of it.
+- **Added:** **The Third Bell**, a short story that your model plays live. You keep a river gate at night, and a lookout signals you by knocking on a pipe. Create it with **＋** next to Rooms.
+- **Added:** **sound carries between rooms.** Talk next door is only voices. A shout is understood one room away, and knocks are counted there. A bell can cover a knock, and nobody is told what they missed.
+- **Added:** **Knock** and **Shout**, for you and the characters.
+- **Added:** **story time.** In a world with a clock, each thing you do takes some minutes and everyone else does one thing. Deadlines count down for those who know them, and what the world does comes at its own time.
+- **Added:** operator view lists **who heard what**.
+- **Added:** characters notice that others near them whisper, not what they say. Whispers with you are never mentioned.
+- **Changed:** characters played by a model can talk while they do something, get a second try when something isn't possible, and don't say the same line twice.
+- **Fixed:** a character that used a thing's name exactly as RoomLab had shown it was told there is no such thing.
+- **Fixed:** what a model says in a Story room is now labelled with that model.
+
 ## 0.1.0-beta.9 — 2026-12-26
 Agents remember. Each part has its own switch in **🎭 How they answer**.
 - **Added:** **old messages are looked up.** When your message has to do with something said long before, the agent gets up to four of those messages, word for word, with who said them and when.

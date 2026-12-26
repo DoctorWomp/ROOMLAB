@@ -557,6 +557,16 @@ fn create_room(app: AppHandle, state: State<'_, AppState>, run_id: String, kind:
 }
 
 #[tauri::command(rename_all = "snake_case")]
+fn create_story(app: AppHandle, state: State<'_, AppState>, run_id: String, story: String, name: String) -> R<String> {
+    ident(&run_id)?;
+    ident(&story)?;
+    short(&name, 80, "room name")?;
+    let id = eng(&state).create_story(&run_id, &story, &name).map_err(e2s)?;
+    changed(&app, &state, &run_id, "room");
+    Ok(id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
 fn create_open_chat(app: AppHandle, state: State<'_, AppState>, run_id: String, name: String) -> R<String> {
     ident(&run_id)?;
     short(&name, 80, "room name")?;
@@ -1256,7 +1266,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Syn
         bootstrap, complete_first_run, save_settings, set_view_role,
         provider_test, provider_set, retry_lost, set_you, set_thinking, fit_window, cancel_inflight, managed_start, managed_stop, managed_status,
         list_runs, set_active_run, new_sandbox_run, list_scenarios, start_scenario, fork_run, manifest, runtime_status, run_control,
-        list_rooms, delete_room, list_deleted_rooms, restore_room, erase_room, create_room, create_open_chat, set_room_model, update_room_settings, list_messages, chose_silence, post_message, attach_file, get_attachment,
+        list_rooms, delete_room, list_deleted_rooms, restore_room, erase_room, create_room, create_story, create_open_chat, set_room_model, update_room_settings, list_messages, chose_silence, post_message, attach_file, get_attachment,
         list_agents, agent_inspector, create_agent, update_agent, delete_agent, set_agent_status, wake_agent, lookup_archive, set_membership, agent_templates,
         list_spawns, decide_spawn, stop_child, operator_spawn, org_graph, org_edit, human_action,
         story_view, story_tick,

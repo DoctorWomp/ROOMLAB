@@ -9,6 +9,7 @@ use crate::agent;
 use crate::attachments;
 use crate::audience::{self, Audience, Gate};
 use crate::auth::{self, Principal};
+use crate::clock;
 use crate::comms;
 use crate::contracts::*;
 use crate::error::Result;
@@ -23,7 +24,7 @@ use crate::scheduler::Job;
 use crate::soma;
 use crate::world;
 
-pub const TEMPLATE_VERSION: &str = "roomlab-context-v8";
+pub const TEMPLATE_VERSION: &str = "roomlab-context-v9";
 pub const RECENT_OBSERVATIONS: usize = 30;
 /// Pictures sent with one turn. Older ones are only mentioned.
 pub const MAX_PICTURES: usize = 4;
@@ -159,6 +160,35 @@ Only when you are truly unsure of what you say, add \"confidence\": \"LEAN\" or 
 Allowed actions for you: {ACTIONS}
 Argument shapes: MOVE {\"to\": place}; INSPECT/TAKE/DROP {\"target\": thing}; USE {\"item\": thing, \"target\": thing}; WHISPER {\"to\": name}; TOOL {\"tool\": \"SEARCH_KNOWLEDGE\", \"query\": text} or {\"tool\": \"READ_RESOURCE\", \"id\": resource_id} or {\"tool\": \"WRITE_NOTE\", \"title\": t, \"body\": b} or {\"tool\": \"CALCULATE\", \"expression\": e}; REQUEST_SPAWN {\"display_name\": n, \"objective\": o, \"context_handoff_refs\": [resource_ids]}; ASSIGN_TASK {\"goal\": g, \"assignees\": [names]}; UPDATE_TASK {\"cluster_id\": id, \"status\": s, \"note\": n}; REPORT_FINAL/REPORT_PROGRESS use message_text.";
 
+/// What an agent found when it last inspected a thing.
+fn looked_at(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, thing: &str) -> Option<String> {
+    let text: String = conn
+        .query_row(
+            "SELECT json_extract(data_json,'$.text') FROM observations WHERE run_id=?1 AND observer_id=?2 AND room_id=?3 AND kind='ACTION_RESULT' AND json_extract(data_json,'$.inspected')=?4 ORDER BY seq DESC LIMIT 1",
+            params![run_id, agent_id, room_id, thing],
+            |r| r.get(0),
+        )
+        .ok()?;
+    Some(text.split_once(": ").map(|(_, t)| t.to_string()).unwrap_or(text))
+}
+
+/// What happened around a character since its last turn, apart from talk.
+fn noticed(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str) -> Result<Vec<String>> {
+    let last: Option<i64> = conn.query_row(
+        "SELECT MAX(seq) FROM turn_log WHERE run_id=?1 AND agent_id=?2 AND room_id=?3 AND outcome IN ('GENERATED','EXPLICIT_NOOP')",
+        params![run_id, agent_id, room_id],
+        |r| r.get(0),
+    )?;
+    let Some(last) = last else { return Ok(vec![]) };
+    let mut st = conn.prepare(
+        "SELECT m.text FROM observations o JOIN messages m ON m.run_id=o.run_id AND m.message_id=json_extract(o.data_json,'$.message_id')
+         WHERE o.run_id=?1 AND o.observer_id=?2 AND o.room_id=?3 AND o.kind='MESSAGE' AND o.seq>?4 AND m.author_kind='WORLD' ORDER BY o.seq DESC, o.rowid DESC LIMIT 5",
+    )?;
+    let mut v = st.query_map(params![run_id, agent_id, room_id, last], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    v.reverse();
+    Ok(v)
+}
+
 fn render_observation(conn: &Connection, run_id: &str, kind: &str, data: &serde_json::Value, seq: i64, shown: Option<&[String]>) -> Option<String> {
     match kind {
         "MESSAGE" => {
@@ -181,6 +211,8 @@ fn render_observation(conn: &Connection, run_id: &str, kind: &str, data: &serde_
             // Before the text, where a model doesn't take it for part of what was said and copy it.
             Some(format!("#{seq} {who}{scope}{lane}: {}{att}", m.record.text))
         }
+        // The world has already said it in words.
+        "VISIBLE_OBJECT_STATE" | "SOUND" if data.get("told").is_some() => None,
         "VISIBLE_OBJECT_STATE" => Some(format!("#{seq} [YOU OBSERVED] {}", data.get("cue").and_then(|c| c.as_str()).unwrap_or("something changed nearby"))),
         "SOUND" => Some(format!("#{seq} [YOU HEARD] {} (source unknown)", data.get("sound").and_then(|c| c.as_str()).unwrap_or("a sound"))),
         "ACTION_RESULT" => {
@@ -238,7 +270,17 @@ fn compile(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, job: 
     let p = agent::get_profile(conn, run_id, agent_id)?;
     let room_info = room::get_room(conn, run_id, room_id)?;
     let allowed = auth::allowed_actions(conn, run_id, agent_id)?;
-    let actions: Vec<String> = allowed.iter().map(|x| x.as_str()).collect();
+    let story = room_info.kind == RoomKind::Story;
+    // What a character sees is always in the prompt. With every turn counting, looking again would waste it.
+    let timed = story && match world::world_for_room(conn, run_id, room_id) {
+        Ok(w) => clock::state(conn, run_id, &w.world_id)?.is_some(),
+        Err(_) => false,
+    };
+    let actions: Vec<String> = allowed.iter().filter(|a| match a {
+        ActionKind::Knock | ActionKind::Shout => story,
+        ActionKind::Look => !timed,
+        _ => true,
+    }).map(|x| x.as_str()).collect();
     let mut segments = vec![];
 
     // 1. Stable signed system instructions.
@@ -258,18 +300,41 @@ fn compile(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, job: 
     let mut rules = format!("Room: {} ({}), rule revision {}.", room_info.name, room_info.kind.as_str(), room_info.rule_revision);
     match room_info.kind {
         RoomKind::Story => {
-            rules.push_str(" You perceive only your current location. Others' private knowledge is unknown to you. The world engine decides whether actions succeed.");
+            rules.push_str(" You perceive only your current location. Others' private knowledge is unknown to you. The world engine decides whether actions succeed.\n\
+                What you do counts, not what you say you do: to go, take, knock or turn something, choose that action. One action per turn. When you decide to go or do something, choose that action now, and say what you want to say with it. \
+                message_text is what your character says aloud while doing it, in one to three sentences, or \"\" for nothing. Everyone who is with you hears it, so never put thoughts or plans you keep to yourself there. \
+                SPEAK is heard only where you are. In the next room it is only voices. SHOUT is understood one room away. KNOCK {\"target\": thing, \"count\": number} is heard one room away, and at the far end of a pipe. \
+                Something with settings is set with USE {\"target\": thing, \"to\": setting}.");
             if let Ok(w) = world::world_for_room(conn, run_id, room_id) {
                 if let Ok(v) = world::view_for(conn, run_id, &w.world_id, agent_id) {
+                    let thing = |o: &world::ObjView| {
+                        let state = if o.state.is_empty() { String::new() } else { format!(" ({})", o.state) };
+                        let set = if o.settings.is_empty() { String::new() } else { format!(" (settings: {})", o.settings.join(", ")) };
+                        let found = if set.is_empty() && o.kind != "DOOR" { looked_at(conn, run_id, agent_id, room_id, &o.id) } else { None };
+                        format!("{} [{}]{state}{set}{}", o.name, o.id, found.map(|f| format!(" (you looked at it: {f})")).unwrap_or_default())
+                    };
                     rules.push_str(&format!(
                         "\nYour surroundings: {} — {}. Things you can see: {}. Present: {}. Exits: {}. You carry: {}.",
                         v.name,
-                        v.ambient,
-                        if v.objects.is_empty() { "nothing notable".into() } else { v.objects.iter().map(|o| format!("{} [{}]", o.name, o.id)).collect::<Vec<_>>().join(", ") },
+                        if timed { format!("{}. {}", v.ambient, v.description) } else { v.ambient.clone() },
+                        if v.objects.is_empty() { "nothing notable".into() } else { v.objects.iter().map(thing).collect::<Vec<_>>().join(", ") },
                         if v.characters.is_empty() { "no one".into() } else { v.characters.join(", ") },
                         v.exits.iter().map(|e| format!("{} [{}]{}", e.name, e.to, if e.locked { " (locked)" } else { "" })).collect::<Vec<_>>().join(", "),
-                        if v.inventory.is_empty() { "nothing".into() } else { v.inventory.iter().map(|o| format!("{} [{}]", o.name, o.id)).collect::<Vec<_>>().join(", ") }
+                        if v.inventory.is_empty() { "nothing".into() } else { v.inventory.iter().map(thing).collect::<Vec<_>>().join(", ") }
                     ));
+                    if !v.in_sight.is_empty() {
+                        rules.push_str(&format!(" In sight from here: {}.", v.in_sight.iter().map(|o| format!("{} ({})", o.name, o.state)).collect::<Vec<_>>().join(", ")));
+                    }
+                }
+                if let Some(t) = clock::view(conn, run_id, &w.world_id, Some(agent_id))? {
+                    if t.ended {
+                        rules.push_str(&format!("\nTime: {}. The scene is over; what is done is done.", t.time));
+                    } else {
+                        rules.push_str(&format!("\nTime: {}. Everyone does one thing, then {} minutes pass.", t.time, t.minutes_per_turn));
+                        for d in &t.deadlines {
+                            rules.push_str(&format!(" {} That is in {} minutes: this turn{}.", d.rule, d.minutes, match d.turns - 1 { 0 => " is your last before it".into(), 1 => " and one more".into(), n => format!(" and {n} more") }));
+                        }
+                    }
                 }
             }
         }
@@ -450,6 +515,16 @@ fn compile(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, job: 
     let mut trig = match (&waiting[..], job) {
         ([(one, _)], Some(j)) => format!("Trigger ({}): {one}", j.reason),
         ([], Some(j)) if j.reason == crate::scheduler::QUIET_ROOM => "Trigger: nobody has said anything for a while. If you have something worth bringing up, a new thought on what was discussed or something else entirely, say it in a sentence or two. Otherwise choose NO_OP.".into(),
+        ([], Some(j)) if j.reason == clock::TURN => {
+            let new = noticed(conn, run_id, agent_id, room_id)?;
+            let new = if new.is_empty() { String::new() } else { format!(" New since your last turn:\n- {}\nDoes any of that go against what you want, or need an answer from you? Then act on it now.\n", new.join("\n- ")) };
+            let here = match world::world_for_room(conn, run_id, room_id).and_then(|w| world::view_for(conn, run_id, &w.world_id, agent_id)) {
+                Ok(v) => format!(" You are in {}, {}.", v.name, if v.characters.is_empty() { "alone".into() } else { format!("with {}", v.characters.join(" and ")) }),
+                Err(_) => String::new(),
+            };
+            format!("Trigger: it is your turn.{here}{new} Given what you now know and want, what does {} do? If you already said you would go somewhere or do something, do it now instead of saying it again. If someone is with you, talk with them. Don't repeat yourself.", a.display_name)
+        }
+        ([], Some(j)) if j.reason == clock::LAST_WORDS => "Trigger: the scene is over and nothing can be changed any more. React in one or two sentences to how it ended, as far as you know, with SPEAK, or choose NO_OP.".into(),
         ([], Some(j)) => format!("Trigger: {}. Decide your next action.", j.reason),
         (many, Some(j)) => format!(
             "Trigger ({}): {} messages are waiting for you, oldest first. Cover each of them in this one reply.\n{}",

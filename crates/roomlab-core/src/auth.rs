@@ -128,7 +128,16 @@ pub fn allowed_actions(conn: &Connection, run_id: &str, agent_id: &str) -> Resul
     match pj {
         Some(j) => {
             let p: AgentProfile = serde_json::from_str(&j)?;
-            Ok(p.autonomy.allowed_actions)
+            let mut v = p.autonomy.allowed_actions;
+            // Whoever can walk and talk can also knock and shout. Profiles from before beta.10 don't say so.
+            if v.contains(&ActionKind::Move) && v.contains(&ActionKind::Speak) {
+                for a in [ActionKind::Knock, ActionKind::Shout] {
+                    if !v.contains(&a) {
+                        v.push(a);
+                    }
+                }
+            }
+            Ok(v)
         }
         None => Ok(vec![ActionKind::Speak, ActionKind::NoOp, ActionKind::Wait]),
     }

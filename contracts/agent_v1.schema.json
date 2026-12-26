@@ -23,7 +23,9 @@
         "REPORT_FINAL",
         "ASK_PARENT",
         "ASSIGN_TASK",
-        "UPDATE_TASK"
+        "UPDATE_TASK",
+        "KNOCK",
+        "SHOUT"
       ],
       "type": "string"
     },

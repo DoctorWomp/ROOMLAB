@@ -13,4 +13,4 @@
 9. Larger benchmark matrix (more repeats, multiple models, non-reasoning model comparison).
 10. There is no form for adding a private note in the app yet (the command exists), so the "OK to use in public"
     switch currently applies to built-in notes and notes agents write.
-11. Model-backed speech in Story rooms isn't labelled with the model id (`world.rs` posts without `model_id`).
+11. (Fixed in beta.10: model-backed speech in Story rooms is labelled with the model id.)

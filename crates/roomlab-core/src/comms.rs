@@ -436,6 +436,14 @@ pub fn list_messages(conn: &Connection, run_id: &str, room_id: &str, viewer: Opt
         )?,
     };
     v.reverse();
+    // Who else heard a bell or a voice through the wall tells where everybody is.
+    if let Some(viewer) = viewer {
+        for m in v.iter_mut().filter(|m| m.record.author_kind == OriginKind::World && m.record.recipient_ids.len() > 1) {
+            let me = m.record.recipient_ids.iter().position(|r| r == viewer);
+            m.recipient_names = me.and_then(|i| m.recipient_names.get(i).cloned()).into_iter().collect();
+            m.record.recipient_ids = vec![viewer.to_string()];
+        }
+    }
     let blind = crate::rounds::open_since(conn, run_id, room_id)?;
     for m in v.iter_mut().filter(|m| crate::rounds::withheld(blind, None, &m.record)) {
         m.held = true;

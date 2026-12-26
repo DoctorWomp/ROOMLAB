@@ -13,10 +13,10 @@ export type ViewRole = "OPERATOR" | "PARTICIPANT";
 export type ActionKind =
   | "LOOK" | "INSPECT" | "MOVE" | "SPEAK" | "WHISPER" | "TAKE" | "DROP" | "USE" | "WAIT" | "ASK"
   | "REQUEST_SPAWN" | "NO_OP" | "SUMMON" | "TOOL" | "REPORT_PROGRESS" | "REPORT_FINAL" | "ASK_PARENT"
-  | "ASSIGN_TASK" | "UPDATE_TASK";
+  | "ASSIGN_TASK" | "UPDATE_TASK" | "KNOCK" | "SHOUT";
 export const ALL_ACTIONS: ActionKind[] = [
   "SPEAK", "ASK", "WHISPER", "NO_OP", "WAIT", "TOOL", "LOOK", "INSPECT", "MOVE", "TAKE", "DROP", "USE",
-  "SUMMON", "REQUEST_SPAWN", "ASSIGN_TASK", "UPDATE_TASK", "REPORT_PROGRESS", "REPORT_FINAL", "ASK_PARENT",
+  "SUMMON", "REQUEST_SPAWN", "ASSIGN_TASK", "UPDATE_TASK", "REPORT_PROGRESS", "REPORT_FINAL", "ASK_PARENT", "KNOCK", "SHOUT",
 ];
 
 export interface ReactionLane { owner: LaneOwner; owner_name?: string | null; steps: string[] }

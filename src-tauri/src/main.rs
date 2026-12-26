@@ -124,9 +124,8 @@ async fn work(handle: tauri::AppHandle, engine: Arc<Engine>, wake: Arc<tokio::sy
         };
         let (h2, e2) = (handle.clone(), engine.clone());
         let mut sink = move |d: roomlab_core::runner::DraftUpdate| {
-            // Participant view must not glimpse private replies meant for someone else.
-            let hidden = e2.view_role() == roomlab_core::ViewRole::Participant && d.private_with.as_deref().is_some_and(|w| w != roomlab_core::HUMAN_ID);
-            if hidden && !d.done {
+            // Participant view must not glimpse private replies meant for someone else, or what is said elsewhere in a story.
+            if !d.may_be_watched(e2.view_role()) {
                 return;
             }
             let _ = h2.emit("roomlab://draft", d);

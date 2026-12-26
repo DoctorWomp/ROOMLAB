@@ -1,0 +1,65 @@
+{
+  "schema_version": "1.0",
+  "world_id": "third_bell",
+  "title": "The Third Bell",
+  "genre": "fantasy-suspense",
+  "seed": 4203,
+  "start_location": "courtyard",
+  "inventory_capacity": 4,
+  "locations": [
+    {"id": "courtyard", "name": "Courtyard", "exits": ["stairwell"], "ambient": "Black water laps under the river gate", "description": "The gate wheel stands beside an iron pipe that runs up the wall. Under the arch a skiff lies waiting, its lamp out."},
+    {"id": "stairwell", "name": "Stairwell", "exits": ["courtyard", "library", "west_wall"], "ambient": "Cold air falls down the steps", "description": "Worn stone stairs join the courtyard, the library and the west wall."},
+    {"id": "library", "name": "Library", "exits": ["stairwell"], "ambient": "One candle burns between the shelves", "description": "A map of the river lies open on the table."},
+    {"id": "west_wall", "name": "West Wall", "exits": ["stairwell"], "ambient": "Wind comes in off the river", "description": "From here you see the river, and the river gate below. The iron pipe runs down from here to the courtyard."}
+  ],
+  "objects": [
+    {"id": "gate_wheel", "name": "gate wheel", "location": "courtyard", "kind": "MECHANISM", "visibility": "VISIBLE", "state": "shut",
+     "description": "A heavy wheel. It raises and shuts the river gate.", "noise": "heavy chains grinding", "seen_from": ["west_wall"],
+     "settings": [
+       {"state": "raised", "words": ["raise", "open", "opened", "up", "lift"], "text": "The chains grind, and the river gate rises out of the water."},
+       {"state": "shut", "words": ["shut", "close", "closed", "down", "lower", "lowered"], "text": "The chains grind, and the river gate drops shut."}
+     ]},
+    {"id": "brass_plate", "name": "brass plate", "location": "courtyard", "kind": "FEATURE", "visibility": "VISIBLE", "description": "It reads: “Two knocks: raise the river gate.”"},
+    {"id": "pipe_courtyard", "name": "iron pipe", "location": "courtyard", "kind": "FEATURE", "visibility": "VISIBLE", "description": "It runs up the wall to the west wall. A knock on it is heard at the other end.", "carries_to": ["west_wall"]},
+    {"id": "pipe_wall", "name": "iron pipe", "location": "west_wall", "kind": "FEATURE", "visibility": "VISIBLE", "description": "It runs down to the gate wheel in the courtyard. A knock on it is heard at the other end.", "carries_to": ["courtyard"]},
+    {"id": "skiff", "name": "skiff", "location": "courtyard", "kind": "FEATURE", "visibility": "VISIBLE", "description": "A small boat, its lamp out. Someone lies very still under the blanket. It can only leave when the river gate is raised."},
+    {"id": "river_map", "name": "river map", "location": "library", "kind": "DOCUMENT", "visibility": "VISIBLE", "takeable": true, "description": "An old map of the river. One corner has a fresh line of ink: “Three knocks: the watch is out. Keep the gate down.”"}
+  ],
+  "characters": [
+    {"agent_id": "human_01", "location": "courtyard", "perception": 2, "known_as": "the gatekeeper",
+     "brief": "You keep the river gate. A passenger is hiding in the skiff under the arch, and you promised to get them out before the tide turns. The lookout on the west wall signals you by knocking on the iron pipe. The first bell has just rung."},
+    {"agent_id": "bell_vex", "location": "west_wall", "perception": 3,
+     "card": {"name": "Vex", "icon": "🗡️", "role": "lookout", "manner": "dry_humor", "policy": "bell_vex",
+       "persona": "A dry-humored mercenary, the lookout on the west wall tonight. You get your retirement money when the skiff has sailed, and you promised Mira that nobody would get hurt. You trust what you see.",
+       "goal": "Watch the river and signal the gatekeeper in the courtyard by knocking on the iron pipe. Two knocks mean: the river is clear, raise the gate. Three knocks mean: the watch is out, keep the gate down. The watch's patrol boat usually comes by about a quarter to midnight, so don't knock before you have seen whether it comes. Once you see it, knock three times. Mira and you added the three knocks only today; she was to tell the gatekeeper. You can see the gate wheel from here: if the gate is raised while the watch is out, or the gatekeeper knocks back another number than you gave, signal again.",
+       "motivation": "get paid, with nobody hurt"}},
+    {"agent_id": "bell_arin", "location": "library", "perception": 1,
+     "card": {"name": "Arin", "icon": "🧙", "role": "sorcerer", "manner": "cautious", "policy": "bell_arin",
+       "persona": "A cautious sorcerer who came to the keep for the river map. You notice small things and ask about them. On your way in you read the brass plate by the gate wheel: “Two knocks: raise the river gate.” It said nothing about three.",
+       "goal": "Get the river map, and find out what the fresh ink on it means. Mira lives here and is with you: ask her. If something you read doesn't fit with something you saw, say so.",
+       "motivation": "take the map home"}},
+    {"agent_id": "bell_mira", "location": "library", "perception": 2,
+     "card": {"name": "Mira", "icon": "🌙", "role": "keeper", "manner": "guarded", "policy": "bell_mira",
+       "persona": "The quiet keeper of the keep. You hid a passenger in the skiff under the river gate, and you don't tell strangers about it. Today you and Vex, the lookout on the west wall, added a signal: three knocks on the iron pipe for danger. You wrote it on the river map.",
+       "goal": "Get your passenger away unseen before the third bell. You were to tell the gatekeeper in the courtyard about the three knocks, and you forgot. It comes back to you as soon as someone speaks of the map, the ink, the plate or the knocks. Then go there at once, through the stairwell, and tell the gatekeeper: three knocks mean keep the gate down.",
+       "motivation": "keep the passenger safe"}}
+  ],
+  "clock": {
+    "start": "23:30",
+    "minutes_per_turn": 5,
+    "moments": [
+      {"id": "patrol", "minute": 10, "location": "west_wall", "text": "Across the water a patrol boat of the watch turns its lantern toward the river gate."},
+      {"id": "second_bell", "minute": 25, "on_knock": {"location": "west_wall", "from": 10}, "text": "The second bell rings out over the keep."},
+      {"id": "patrol_waits", "minute": 20, "location": "west_wall", "text": "The patrol boat has put out its lantern. It lies in the dark just beyond the river gate, waiting."},
+      {"id": "third_bell", "minute": 30, "text": "The third bell rings. The tide turns, and the river locks the gate wheel where it stands.",
+       "rule": "At the third bell the tide locks the gate wheel until dawn.",
+       "locks": [{"object": "gate_wheel", "why": "the tide holds the gate wheel until dawn"}], "ends": true}
+    ]
+  },
+  "outcomes": [
+    {"object": "gate_wheel", "state": "raised", "location": "west_wall", "text": "The skiff slips out into the river. In the dark, the patrol boat turns to follow it."},
+    {"object": "gate_wheel", "state": "raised", "location": "courtyard", "text": "The skiff glides out under the raised gate. Two wakes cross the moonlit river beyond it."},
+    {"object": "gate_wheel", "state": "shut", "location": "west_wall", "text": "The patrol boat glides past the shut gate and on down the river."},
+    {"object": "gate_wheel", "state": "shut", "location": "courtyard", "text": "Under the grate a small hand reaches up from the stranded skiff. The passenger is still here."}
+  ]
+}

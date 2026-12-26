@@ -82,6 +82,13 @@ Suspend makes an agent dormant (no compute; it still receives messages and wakes
   great hall"; put it in quotes to say it aloud. In participant view the map shows only the places you have seen. **Advance world
   tick** gives every character a turn. The world engine decides outcomes; the narrator only adds
   atmosphere. Characters perceive only their location (try Inspect → "the room" in the Cellar).
+  **Sound travels:** in the next room, talk is only voices. A **Shout** is understood one room away, and a **Knock** is counted there.
+  Everyone nearby notices when two characters whisper, but not what they say. Whispers with you are never mentioned.
+- **The Third Bell** is a story of about six turns that your model plays live: **＋** next to Rooms → *Story: The Third Bell*. You keep the
+  river gate. Choose **Play as participant** first, because operator view gives the story away. Whatever you do or say takes five
+  minutes, then the others each do one thing. Looking and inspecting are free. At the third bell the gate can't be moved any more.
+  Afterwards, operator view lists every sound and what each character heard of it. **Play again** starts a new night.
+  Turning thinking off makes the turns much quicker. Without a model the characters follow a script.
 - **Crucible:** Cases tab → submit a proposal; steelman → skeptic → mediator take turns; export the
   record. Sealed intent: fill the intent card and signal; receivers answer blind; Reveal runs
   reconciliation.
@@ -201,4 +208,4 @@ are waiting for one agent in a room, the extra ones share the last reply.
 
 Run menu → Scenario pack: C001 signal bid, C002 held open, C003 image (add a model-backed agent to test real sight),
 G001 roles, G002 spawn control (1 slot), G003 compete/cooperate (controlled), S001 library secret,
-S002 summon relay, S003 hidden passage, X001 crucible, X002 sealed intent, SEC001 private-note leak test.
+S002 summon relay, S003 hidden passage, S004 The Third Bell, X001 crucible, X002 sealed intent, SEC001 private-note leak test.

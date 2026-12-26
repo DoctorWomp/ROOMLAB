@@ -24,6 +24,47 @@
       ],
       "type": "object"
     },
+    "CharacterCard": {
+      "additionalProperties": false,
+      "properties": {
+        "goal": {
+          "type": "string"
+        },
+        "icon": {
+          "type": "string"
+        },
+        "manner": {
+          "type": "string"
+        },
+        "motivation": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "persona": {
+          "type": "string"
+        },
+        "policy": {
+          "description": "The script it follows when no model is connected.",
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "goal",
+        "icon",
+        "manner",
+        "motivation",
+        "name",
+        "persona",
+        "policy",
+        "role"
+      ],
+      "type": "object"
+    },
     "HiddenEdge": {
       "additionalProperties": false,
       "properties": {
@@ -60,6 +101,107 @@
       ],
       "type": "object"
     },
+    "Lock": {
+      "additionalProperties": false,
+      "properties": {
+        "object": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "object",
+        "why"
+      ],
+      "type": "object"
+    },
+    "Moment": {
+      "additionalProperties": false,
+      "description": "Something the world does by itself at a set time.",
+      "properties": {
+        "ends": {
+          "default": false,
+          "description": "The scene ends here.",
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "known_by": {
+          "default": [],
+          "description": "Who knows the rule. Empty: everyone.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "location": {
+          "default": null,
+          "description": "Where it is seen. Left out: a sound the whole place hears, such as a bell.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locks": {
+          "default": [],
+          "description": "Objects that can't be changed any more.",
+          "items": {
+            "$ref": "#/definitions/Lock"
+          },
+          "type": "array"
+        },
+        "minute": {
+          "description": "Minutes after the start.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "rule": {
+          "default": null,
+          "description": "What this moment means, for those who know. That makes it a deadline they can count down to.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "minute",
+        "text"
+      ],
+      "type": "object"
+    },
+    "Outcome": {
+      "additionalProperties": false,
+      "description": "What is seen at the end, depending on the state something was left in.",
+      "properties": {
+        "location": {
+          "type": "string"
+        },
+        "object": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "location",
+        "object",
+        "state",
+        "text"
+      ],
+      "type": "object"
+    },
     "SecretFact": {
       "additionalProperties": false,
       "properties": {
@@ -77,6 +219,31 @@
         "claim",
         "id",
         "owner_scope"
+      ],
+      "type": "object"
+    },
+    "Setting": {
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "type": "string"
+        },
+        "text": {
+          "description": "What is seen when it is set to this.",
+          "type": "string"
+        },
+        "words": {
+          "default": [],
+          "description": "Other words for it, such as \"open\" for \"raised\".",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "state",
+        "text"
       ],
       "type": "object"
     },
@@ -114,6 +281,26 @@
         "agent_id": {
           "type": "string"
         },
+        "brief": {
+          "default": null,
+          "description": "Told to the person playing this character.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "card": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CharacterCard"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Who the character is. An agent that doesn't exist yet is created from this."
+        },
         "inventory": {
           "default": [],
           "items": {
@@ -139,6 +326,32 @@
       "required": [
         "agent_id",
         "location"
+      ],
+      "type": "object"
+    },
+    "WorldClock": {
+      "additionalProperties": false,
+      "description": "Story time. The person does something, every character does one thing, then the minutes pass.",
+      "properties": {
+        "minutes_per_turn": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "moments": {
+          "items": {
+            "$ref": "#/definitions/Moment"
+          },
+          "type": "array"
+        },
+        "start": {
+          "description": "Time of day at the start, such as \"23:30\".",
+          "type": "string"
+        }
+      },
+      "required": [
+        "minutes_per_turn",
+        "moments",
+        "start"
       ],
       "type": "object"
     },
@@ -176,6 +389,14 @@
     "WorldObject": {
       "additionalProperties": false,
       "properties": {
+        "carries_to": {
+          "default": [],
+          "description": "Places where a KNOCK on this object is heard as clearly as here.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "description": {
           "default": "",
           "type": "string"
@@ -192,7 +413,7 @@
           "type": "string"
         },
         "kind": {
-          "description": "DOCUMENT | DOOR | ITEM | FEATURE",
+          "description": "DOCUMENT | DOOR | ITEM | FEATURE | MECHANISM",
           "type": "string"
         },
         "known_by": {
@@ -209,6 +430,14 @@
         "name": {
           "type": "string"
         },
+        "noise": {
+          "default": null,
+          "description": "What it sounds like in the next room when it is set.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "notice_dc": {
           "default": null,
           "description": "For FEATURE objects: d20 difficulty for noticing their current state on arrival.",
@@ -217,6 +446,22 @@
             "integer",
             "null"
           ]
+        },
+        "seen_from": {
+          "default": [],
+          "description": "Other places from which a change can be seen.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "settings": {
+          "default": [],
+          "description": "For MECHANISM objects: what USE can set them to.",
+          "items": {
+            "$ref": "#/definitions/Setting"
+          },
+          "type": "array"
         },
         "state": {
           "default": "",
@@ -268,6 +513,17 @@
       },
       "type": "array"
     },
+    "clock": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/WorldClock"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "genre": {
       "type": "string"
     },
@@ -292,6 +548,13 @@
     "objects": {
       "items": {
         "$ref": "#/definitions/WorldObject"
+      },
+      "type": "array"
+    },
+    "outcomes": {
+      "default": [],
+      "items": {
+        "$ref": "#/definitions/Outcome"
       },
       "type": "array"
     },

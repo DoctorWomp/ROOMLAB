@@ -40,6 +40,7 @@ export const api = {
   restoreRoom: (run_id: string, room_id: string) => call<void>("restore_room", { run_id, room_id }),
   eraseRoom: (run_id: string, room_id: string) => call<void>("erase_room", { run_id, room_id }),
   createRoom: (run_id: string, kind: S.RoomKind, name: string) => call<string>("create_room", { run_id, kind, name }),
+  createStory: (run_id: string, story: string, name: string) => call<string>("create_story", { run_id, story, name }),
   createOpenChat: (run_id: string, name: string) => call<string>("create_open_chat", { run_id, name }),
   setRoomModel: (run_id: string, room_id: string, on: boolean) => call<string[]>("set_room_model", { run_id, room_id, on }),
   choseSilence: (run_id: string, room_id: string) => call<string[]>("chose_silence", { run_id, room_id }),

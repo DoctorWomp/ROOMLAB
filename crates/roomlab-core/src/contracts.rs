@@ -50,7 +50,7 @@ screaming_enum!(ObsKind {
 screaming_enum!(ObsStatus { Observed, Reported, Inferred, Degraded, Missing, Expired, Unknown });
 screaming_enum!(ActionKind {
     Look, Inspect, Move, Speak, Whisper, Take, Drop, Use, Wait, Ask, RequestSpawn, NoOp, Summon,
-    Tool, ReportProgress, ReportFinal, AskParent, AssignTask, UpdateTask
+    Tool, ReportProgress, ReportFinal, AskParent, AssignTask, UpdateTask, Knock, Shout
 });
 screaming_enum!(ReasonCode {
     Ok, InvalidSchema, ActorNotActive, NotMember, TargetUnknown, NotVisible, CapabilityDenied,
@@ -386,7 +386,7 @@ pub struct WorldObject {
     pub id: String,
     pub name: String,
     pub location: String,
-    /// DOCUMENT | DOOR | ITEM | FEATURE
+    /// DOCUMENT | DOOR | ITEM | FEATURE | MECHANISM
     pub kind: String,
     /// VISIBLE | NOTICEABLE_IF_INSPECTED | HIDDEN
     pub visibility: String,
@@ -411,6 +411,29 @@ pub struct WorldObject {
     /// Identities that already know where this object is (authored private knowledge).
     #[serde(default)]
     pub known_by: Vec<String>,
+    /// For MECHANISM objects: what USE can set them to.
+    #[serde(default)]
+    pub settings: Vec<Setting>,
+    /// What it sounds like in the next room when it is set.
+    #[serde(default)]
+    pub noise: Option<String>,
+    /// Other places from which a change can be seen.
+    #[serde(default)]
+    pub seen_from: Vec<String>,
+    /// Places where a KNOCK on this object is heard as clearly as here.
+    #[serde(default)]
+    pub carries_to: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Setting {
+    pub state: String,
+    /// Other words for it, such as "open" for "raised".
+    #[serde(default)]
+    pub words: Vec<String>,
+    /// What is seen when it is set to this.
+    pub text: String,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
@@ -436,6 +459,92 @@ pub struct WorldCharacter {
     /// Perception bonus applied to observation checks.
     #[serde(default)]
     pub perception: i64,
+    /// Who the character is. An agent that doesn't exist yet is created from this.
+    #[serde(default)]
+    pub card: Option<CharacterCard>,
+    /// What everyone who meets this character knows about it, such as "the gatekeeper".
+    #[serde(default)]
+    pub known_as: Option<String>,
+    /// Told to the person playing this character.
+    #[serde(default)]
+    pub brief: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct CharacterCard {
+    pub name: String,
+    pub icon: String,
+    pub role: String,
+    pub persona: String,
+    pub goal: String,
+    pub motivation: String,
+    pub manner: String,
+    /// The script it follows when no model is connected.
+    pub policy: String,
+}
+
+/// Story time. The person does something, every character does one thing, then the minutes pass.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct WorldClock {
+    /// Time of day at the start, such as "23:30".
+    pub start: String,
+    pub minutes_per_turn: i64,
+    pub moments: Vec<Moment>,
+}
+
+/// Something the world does by itself at a set time.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Moment {
+    pub id: String,
+    /// Minutes after the start.
+    pub minute: i64,
+    /// Comes earlier, together with the first knock at a certain place.
+    #[serde(default)]
+    pub on_knock: Option<OnKnock>,
+    /// Where it is seen. Left out: a sound the whole place hears, such as a bell.
+    #[serde(default)]
+    pub location: Option<String>,
+    pub text: String,
+    /// What this moment means, for those who know. That makes it a deadline they can count down to.
+    #[serde(default)]
+    pub rule: Option<String>,
+    /// Who knows the rule. Empty: everyone.
+    #[serde(default)]
+    pub known_by: Vec<String>,
+    /// Objects that can't be changed any more.
+    #[serde(default)]
+    pub locks: Vec<Lock>,
+    /// The scene ends here.
+    #[serde(default)]
+    pub ends: bool,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct OnKnock {
+    pub location: String,
+    /// Not before this minute.
+    pub from: i64,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Lock {
+    pub object: String,
+    pub why: String,
+}
+
+/// What is seen at the end, depending on the state something was left in.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Outcome {
+    pub object: String,
+    pub state: String,
+    pub location: String,
+    pub text: String,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
@@ -475,6 +584,10 @@ pub struct WorldSpec {
     pub sounds: Vec<AmbientSound>,
     #[serde(default = "default_capacity")]
     pub inventory_capacity: i64,
+    #[serde(default)]
+    pub clock: Option<WorldClock>,
+    #[serde(default)]
+    pub outcomes: Vec<Outcome>,
 }
 fn default_capacity() -> i64 { 4 }
 

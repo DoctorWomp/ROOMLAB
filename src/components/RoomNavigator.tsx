@@ -10,7 +10,7 @@ export default function RoomNavigator(p: {
 }) {
   const run = useRun();
   const [adding, setAdding] = useState(false);
-  const [kind, setKind] = useState<RoomKind | "OPEN">("OPEN");
+  const [kind, setKind] = useState<RoomKind | "OPEN" | "THIRD_BELL">("OPEN");
   const [name, setName] = useState("");
   const [menu, setMenu] = useState<{ room: RoomInfo; x: number; y: number } | null>(null);
   const [bin, setBin] = useState(false);
@@ -21,7 +21,7 @@ export default function RoomNavigator(p: {
   const children = (pid: string) => room?.members.filter((m) => m.parent_agent_id === pid) ?? [];
 
   const create = async () => {
-    const id = await run(() => (kind === "OPEN" ? api.createOpenChat(p.runId, name.trim() || "open-chat") : api.createRoom(p.runId, kind, name.trim() || kind.toLowerCase())), "Room created");
+    const id = await run(() => (kind === "OPEN" ? api.createOpenChat(p.runId, name.trim() || "open-chat") : kind === "THIRD_BELL" ? api.createStory(p.runId, "third_bell", name.trim() || "the-third-bell") : api.createRoom(p.runId, kind, name.trim() || kind.toLowerCase())), "Room created");
     if (id) {
       setAdding(false);
       setName("");
@@ -40,9 +40,9 @@ export default function RoomNavigator(p: {
         <div className="nav-title"><span>Rooms</span><button className="btn ghost sm" onClick={() => setAdding(!adding)} aria-label="New room">＋</button></div>
         {adding && (
           <div className="card col" style={{ marginBottom: 8 }}>
-            <select value={kind} onChange={(e) => setKind(e.target.value as RoomKind | "OPEN")} aria-label="Room type">
+            <select value={kind} onChange={(e) => setKind(e.target.value as RoomKind | "OPEN" | "THIRD_BELL")} aria-label="Room type">
               <option value="OPEN">💬 Open chat (Agent-X, Agent-Y, Agent-Z)</option>
-              <option value="COMMONS">💬 Commons (Lumen, Moth, Sable)</option><option value="GUILD">🧩 Guild</option><option value="STORY">📜 Story</option><option value="CRUCIBLE">🧪 Crucible</option>
+              <option value="COMMONS">💬 Commons (Lumen, Moth, Sable)</option><option value="GUILD">🧩 Guild</option><option value="THIRD_BELL">📜 Story: The Third Bell (you keep the gate)</option><option value="STORY">📜 Story: The Forgotten Keep (scripted)</option><option value="CRUCIBLE">🧪 Crucible</option>
             </select>
             <input placeholder="Room name" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && create()} />
             <button className="btn primary sm" onClick={create}>Create from template</button>

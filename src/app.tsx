@@ -135,6 +135,9 @@ export default function App() {
     api.fitWindow((need + 40) / window.innerWidth).catch(() => {}).then(() => window.setTimeout(() => window.removeEventListener("resize", note), 500));
   }, [barText]);
 
+  // A story is played from its World panel.
+  useEffect(() => { if (room?.kind === "STORY") setRoomTab("panel"); }, [room?.id, room?.kind]);
+
   const viewRole = status?.view_role ?? boot?.view_role ?? "OPERATOR";
   const you = agents.find((a) => a.kind === "HUMAN") ?? null;
   const isPlayback = status?.status.mode === "PLAYBACK";
@@ -266,7 +269,7 @@ export default function App() {
                 {room.kind !== "COMMONS" && roomTab === "panel" && (
                   <div className="right">
                     {room.kind === "GUILD" && <OrgChart runId={runId} room={room} spawns={spawns} tick={tick} />}
-                    {room.kind === "STORY" && <StoryPanel key={viewRole} runId={runId} room={room} tick={tick} viewRole={viewRole} />}
+                    {room.kind === "STORY" && <StoryPanel key={`${viewRole}${room.id}`} runId={runId} room={room} tick={tick} viewRole={viewRole} playback={isPlayback} onRoom={(id) => { setRoomId(id); setTick((x) => x + 1); }} onRole={toggleRole} />}
                     {room.kind === "CRUCIBLE" && <CruciblePanel runId={runId} room={room} tick={tick} viewRole={viewRole} />}
                   </div>
                 )}
