@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0-beta.7.1 — 2026-12-26
+- **Added:** every message shows when it was posted, with the date if that wasn't today. Point at it for the full date. Messages from before this version have it too.
+- **Added:** rooms can be deleted: right-click a room, or use ⋯ next to it. A deleted room goes to **Deleted rooms** under the list, where you can restore it with its messages and members, or delete it for good.
+- **Added:** choose your own icon as well as your name. Click yourself in the member list, or use Settings.
+- **Fixed:** the side panel kept showing "Human" after you changed your name, and a new sandbox could take your old name from a controlled trial.
+- **Fixed:** Escape in a question on top of another dialog closed both.
+
 ## 0.1.0-beta.7 — 2026-12-25
 Agents that think for themselves, and a way to check what they were given.
 - **Added:** **What it saw** on every model reply: the model, how far back its messages went, how much of each file it was given, which pictures were sent, and every retry. Also in the debug log. Replies made before this version say "not recorded".

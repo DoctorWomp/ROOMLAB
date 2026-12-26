@@ -351,7 +351,7 @@ impl Engine {
         self.read(|c| {
             let hits = knowledge::search(c, run_id, &Principal::Identity(agent_id.into()), question, 8)?;
             let q = knowledge::fts_query(question).unwrap_or_default();
-            let mut st = c.prepare("SELECT message_id, text, seq FROM messages WHERE run_id=?1 AND author_id=?2 ORDER BY seq DESC LIMIT 200")?;
+            let mut st = c.prepare(&format!("SELECT message_id, text, seq FROM messages WHERE run_id=?1 AND author_id=?2 AND {} ORDER BY seq DESC LIMIT 200", crate::trash::NOT_DELETED))?;
             let msgs: Vec<Value> = st
                 .query_map(params![run_id, agent_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))?
                 .collect::<rusqlite::Result<Vec<_>>>()?

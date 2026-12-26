@@ -9,6 +9,7 @@ use crate::error::{CoreError, Result};
 use crate::events::{self, EventFilter, NewEvent};
 use crate::ids::{new_id, now_utc};
 use crate::redact;
+use crate::trash::NOT_DELETED;
 use crate::{Engine, ViewRole, HUMAN_ID, WORKSPACE_ID};
 
 pub struct NewRun<'a> {
@@ -255,18 +256,21 @@ pub const EXPORT_FORMAT: &str = "roomlab-run-export-v1";
 pub fn export_run(conn: &Connection, run_id: &str, kind: ExportKind, secrets: &[String]) -> Result<String> {
     let m = manifest(conn, run_id)?;
     let op = kind == ExportKind::Operator;
+    // What was deleted doesn't leave with an export either.
+    let live = |sql: &str| format!("{sql} AND {NOT_DELETED}");
+    let ordered = |sql: &str| live(sql) + " ORDER BY seq";
     let messages = if op {
-        query_json(conn, "SELECT * FROM messages WHERE run_id=?1 ORDER BY seq", run_id)?
+        query_json(conn, &ordered("SELECT * FROM messages WHERE run_id=?1"), run_id)?
     } else {
-        query_json(conn, "SELECT * FROM messages WHERE run_id=?1 AND visibility='ROOM_MEMBERS' AND author_kind IN ('HUMAN','AGENT','NARRATOR') ORDER BY seq", run_id)?
+        query_json(conn, &ordered("SELECT * FROM messages WHERE run_id=?1 AND visibility='ROOM_MEMBERS' AND author_kind IN ('HUMAN','AGENT','NARRATOR')"), run_id)?
     };
     let events = if op {
-        query_json(conn, "SELECT * FROM events WHERE run_id=?1 ORDER BY seq", run_id)?
+        query_json(conn, &ordered("SELECT * FROM events WHERE run_id=?1"), run_id)?
     } else {
-        query_json(conn, "SELECT * FROM events WHERE run_id=?1 AND audience_scope IN ('ROOM_MEMBERS','PUBLIC') ORDER BY seq", run_id)?
+        query_json(conn, &ordered("SELECT * FROM events WHERE run_id=?1 AND audience_scope IN ('ROOM_MEMBERS','PUBLIC')"), run_id)?
     };
     let knowledge = if op {
-        query_json(conn, "SELECT r.* FROM knowledge_resources r WHERE r.run_id=?1 AND NOT (r.kind='HIDDEN_TEST_KEY' AND r.visibility='SEALED')", run_id)?
+        query_json(conn, "SELECT r.* FROM knowledge_resources r WHERE r.run_id=?1 AND NOT (r.kind='HIDDEN_TEST_KEY' AND r.visibility='SEALED') AND r.namespace NOT IN (SELECT 'room/' || id || '/public' FROM rooms WHERE run_id=?1 AND archived=1)", run_id)?
     } else {
         query_json(conn, "SELECT * FROM knowledge_resources WHERE run_id=?1 AND visibility='PUBLIC'", run_id)?
     };
@@ -276,25 +280,25 @@ pub fn export_run(conn: &Connection, run_id: &str, kind: ExportKind, secrets: &[
         "export_kind": kind,
         "exported_at": now_utc(),
         "manifest": m,
-        "rooms": query_json(conn, "SELECT * FROM rooms WHERE run_id=?1", run_id)?,
-        "channels": query_json(conn, "SELECT * FROM channels WHERE run_id=?1", run_id)?,
+        "rooms": query_json(conn, "SELECT run_id, id, kind, name, settings_json, rule_revision, archived, created_at FROM rooms WHERE run_id=?1 AND archived=0", run_id)?,
+        "channels": query_json(conn, &live("SELECT * FROM channels WHERE run_id=?1"), run_id)?,
         "agents": agents,
-        "memberships": query_json(conn, "SELECT * FROM memberships WHERE run_id=?1", run_id)?,
+        "memberships": query_json(conn, &live("SELECT * FROM memberships WHERE run_id=?1"), run_id)?,
         "messages": messages,
         "events": events,
         "knowledge": knowledge,
-        "tasks": query_json(conn, "SELECT * FROM tasks WHERE run_id=?1", run_id)?,
-        "org_edges": query_json(conn, "SELECT * FROM org_edges WHERE run_id=?1", run_id)?,
+        "tasks": query_json(conn, &live("SELECT * FROM tasks WHERE run_id=?1"), run_id)?,
+        "org_edges": query_json(conn, &live("SELECT * FROM org_edges WHERE run_id=?1"), run_id)?,
         "notice": "Export contains no provider credentials. Public exports exclude private messages, operator-only events, private knowledge and sealed answer keys."
     });
     if op {
         bundle["agent_profiles"] = json!(query_json(conn, "SELECT * FROM agent_profiles WHERE run_id=?1", run_id)?);
-        bundle["observations"] = json!(query_json(conn, "SELECT * FROM observations WHERE run_id=?1 ORDER BY seq", run_id)?);
-        bundle["spawn_requests"] = json!(query_json(conn, "SELECT * FROM spawn_requests WHERE run_id=?1", run_id)?);
-        bundle["provider_requests"] = json!(query_json(conn, "SELECT * FROM provider_requests WHERE run_id=?1", run_id)?);
+        bundle["observations"] = json!(query_json(conn, &ordered("SELECT * FROM observations WHERE run_id=?1"), run_id)?);
+        bundle["spawn_requests"] = json!(query_json(conn, &live("SELECT * FROM spawn_requests WHERE run_id=?1"), run_id)?);
+        bundle["provider_requests"] = json!(query_json(conn, &format!("SELECT * FROM provider_requests WHERE run_id=?1 AND (job_id IS NULL OR job_id NOT IN (SELECT job_id FROM jobs WHERE run_id=?1 AND NOT {NOT_DELETED}))"), run_id)?);
         bundle["interventions"] = json!(query_json(conn, "SELECT * FROM interventions WHERE run_id=?1", run_id)?);
-        bundle["world_entities"] = json!(query_json(conn, "SELECT * FROM world_entities WHERE run_id=?1", run_id)?);
-        bundle["turn_log"] = json!(query_json(conn, "SELECT * FROM turn_log WHERE run_id=?1 ORDER BY seq", run_id)?);
+        bundle["world_entities"] = json!(query_json(conn, &format!("SELECT * FROM world_entities WHERE run_id=?1 AND world_id IN (SELECT world_id FROM worlds WHERE run_id=?1 AND {NOT_DELETED})"), run_id)?);
+        bundle["turn_log"] = json!(query_json(conn, &ordered("SELECT * FROM turn_log WHERE run_id=?1"), run_id)?);
     }
     let text = serde_json::to_string_pretty(&bundle)?;
     Ok(redact::redact(&text, secrets))

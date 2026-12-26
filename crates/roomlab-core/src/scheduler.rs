@@ -645,7 +645,7 @@ pub fn claim(conn: &Connection, run_id: &str, lane: Lane) -> Result<Option<Job>>
     let mut st = conn.prepare(&format!(
         "SELECT j.*, a.cognition='L0_SCRIPTED' AS scripted, {IN_ORDER} AS in_order
          FROM jobs j JOIN agents a ON a.run_id=j.run_id AND a.id=j.agent_id
-         JOIN rooms r ON r.run_id=j.run_id AND r.id=j.room_id
+         JOIN rooms r ON r.run_id=j.run_id AND r.id=j.room_id AND r.archived=0
          LEFT JOIN runtime_usage u ON u.run_id=j.run_id AND u.agent_id=j.agent_id
          WHERE j.run_id=?1 AND j.status='QUEUED'
            AND NOT EXISTS (SELECT 1 FROM jobs k WHERE k.run_id=j.run_id AND k.status='RUNNING'

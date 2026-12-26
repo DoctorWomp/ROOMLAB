@@ -167,3 +167,11 @@ run's seed and the message, so a repeated run repeats it.
 is cheap, explainable and the same every time. Quotes, files and the person's own words don't count. The result of the second try
 is posted whatever it is, and the receipt says what happened, so an agent is never silenced by the check. Similar ideas in
 different words are not detected.
+
+**ADR-033 A deleted room loses its members.** Every permission starts from membership: speaking, being woken, reading shared notes,
+being named. So deleting sets the members aside with the room instead of asking every query to remember that it is gone. Restoring
+puts them back. Turns that were waiting stay cancelled, because their moment has passed.
+
+**ADR-034 Deleting for good removes rows from every table that names the room**, found from the database's own structure, so a table
+added later is included. What only points there indirectly is listed by hand, and a test searches the whole database and the file
+itself for a word said in that room. Deleted data is overwritten. Trials keep their record.

@@ -275,7 +275,7 @@ fn a_lane_written_into_the_text_becomes_a_real_one() {
 #[tokio::test]
 async fn agents_know_you_by_the_name_you_choose() {
     let (env, run, g, stub) = open_chat(vec![say("Hi @Womp."), NOTHING.into()], 0).await;
-    let name = |n: &str| env.e.tx(|c| agent::name_human(c, n));
+    let name = |n: &str| env.e.tx(|c| agent::set_human(c, n, "🧑"));
     for bad in ["", "  ", "Agent-x", "everyone", "a@b", "<<DATA"] {
         assert!(name(bad).is_err(), "{bad:?} was accepted");
     }

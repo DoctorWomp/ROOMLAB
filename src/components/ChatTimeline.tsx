@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, errText } from "../lib/api";
 import type { DraftUpdate, MessageView, RoomInfo, ShownAttachment } from "../lib/schemas";
 import { madeLabel, RichText } from "../lib/text";
+import { postedAt } from "../lib/time";
 import ReplyReceipt from "./ReplyReceipt";
 import { confirmAction, KindTag, useRun } from "./ui";
 
@@ -66,6 +67,7 @@ export default function ChatTimeline({ runId, room, tick, drafts, operator, onIn
         {shown.map((m) => {
           const k = m.author_kind;
           const cls = k === "WORLD" ? "world" : k === "NARRATOR" ? "narrator" : k === "SYSTEM" ? "system" : k === "TOOL" ? "tool" : "";
+          const at = m.at ? postedAt(m.at) : null;
           const icon = m.author_icon || (k === "WORLD" ? "🌍" : k === "TOOL" ? "🔧" : k === "SYSTEM" ? "⚙" : "📜");
           return (
             <article key={m.message_id} className={`msg ${cls} ${m.private ? "private" : ""}`} aria-label={`${k} message from ${m.author_name}`}>
@@ -73,6 +75,7 @@ export default function ChatTimeline({ runId, room, tick, drafts, operator, onIn
               <div>
                 <div className="head">
                   <span className="name">{m.author_name}</span>
+                  {at && <time className="faint small" dateTime={m.at!} title={at.full}>{at.short}</time>}
                   <KindTag kind={k} />
                   {m.is_demo && <span className="badge amber" title="Produced by a deterministic scripted policy, not a model">DEMO</span>}
                   {m.model_id && <span className="badge cyan" title="Model that produced this message">{m.model_id}</span>}

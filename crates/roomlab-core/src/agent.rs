@@ -84,7 +84,7 @@ pub fn validate_profile(p: &AgentProfile) -> Result<()> {
     if n == 0 || n > 40 {
         return bad("display name must be 1–40 characters");
     }
-    if p.icon.chars().count() > 8 {
+    if p.icon.chars().count() > 12 {
         return bad("icon must be a short emoji or glyph");
     }
     if p.persona.len() > 8000 || p.directive.len() > 4000 {
@@ -282,8 +282,9 @@ pub fn list_agents(conn: &Connection, run_id: &str) -> Result<Vec<AgentSummary>>
     Ok(v)
 }
 
-/// What the agents call the person, in every sandbox. Recordings and controlled trials stay as they are.
-pub fn name_human(conn: &Connection, name: &str) -> Result<()> {
+/// The person's name, which agents call them by, and icon, in every sandbox. Recordings and controlled
+/// trials stay as they are.
+pub fn set_human(conn: &Connection, name: &str, icon: &str) -> Result<()> {
     let name = name.trim();
     let n = name.chars().count();
     if n == 0 || n > 40 || name.chars().any(|c| c.is_control() || matches!(c, '@' | '[' | ']' | '<' | '>')) {
@@ -292,12 +293,20 @@ pub fn name_human(conn: &Connection, name: &str) -> Result<()> {
     if matches!(name.to_lowercase().as_str(), "everyone" | "all") {
         return Err(CoreError::Invalid("that name means everyone in the room".into()));
     }
+    let icon = icon.trim();
+    if icon.is_empty() || icon.chars().count() > 12 || icon.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(CoreError::Invalid("your icon must be one emoji or character".into()));
+    }
     let live = "run_id IN (SELECT id FROM experiment_runs WHERE mode<>'PLAYBACK' AND session_type<>'CONTROLLED_TRIAL')";
     let taken: i64 = conn.query_row(&format!("SELECT COUNT(*) FROM agents WHERE {live} AND id<>?1 AND lower(display_name)=lower(?2)"), params![crate::HUMAN_ID, name], |r| r.get(0))?;
     if taken > 0 {
         return Err(CoreError::Invalid(format!("an agent is already called {name}")));
     }
-    conn.execute(&format!("UPDATE agents SET display_name=?2 WHERE {live} AND id=?1"), params![crate::HUMAN_ID, name])?;
+    conn.execute(&format!("UPDATE agents SET display_name=?2, icon=?3 WHERE {live} AND id=?1"), params![crate::HUMAN_ID, name, icon])?;
+    conn.execute(
+        &format!("UPDATE agent_profiles SET profile_json=json_set(profile_json,'$.display_name',?2,'$.icon',?3) WHERE {live} AND agent_id=?1"),
+        params![crate::HUMAN_ID, name, icon],
+    )?;
     Ok(())
 }
 
@@ -305,19 +314,19 @@ pub fn ensure_human(conn: &Connection, run_id: &str) -> Result<()> {
     if auth::load_agent(conn, run_id, crate::HUMAN_ID)?.is_some() {
         return Ok(());
     }
-    // The name used last, so a new sandbox knows it too.
-    let name: String = conn
+    // The name and icon used last, so a new sandbox knows them too.
+    let (name, icon): (String, String) = conn
         .query_row(
-            "SELECT a.display_name FROM agents a JOIN experiment_runs r ON r.id=a.run_id WHERE a.id=?1 AND r.mode<>'PLAYBACK' ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1",
+            "SELECT a.display_name, a.icon FROM agents a JOIN experiment_runs r ON r.id=a.run_id WHERE a.id=?1 AND r.mode<>'PLAYBACK' AND r.session_type<>'CONTROLLED_TRIAL' ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1",
             [crate::HUMAN_ID],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?
-        .unwrap_or_else(|| "Human".into());
+        .unwrap_or_else(|| ("Human".into(), "🧑".into()));
     let p = profile_from_seed(&ProfileSeed {
         id: crate::HUMAN_ID,
         name: &name,
-        icon: "🧑",
+        icon: &icon,
         role: "operator",
         persona: "The human operator.",
         directive: "",

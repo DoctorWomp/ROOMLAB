@@ -31,6 +31,7 @@ use crate::room;
 use crate::rounds;
 use crate::scheduler::{self, Job, Lane};
 use crate::spawn;
+use crate::trash;
 use crate::Engine;
 
 #[derive(Serialize, Clone, Debug)]
@@ -255,8 +256,15 @@ impl Engine {
         let done = self.run_claimed(run_id, &job, epoch, on_draft).await;
         if let Err(e) = &done {
             // Never leave a turn marked as running: it would hold up its agent, and its whole room in Story.
-            let _ = self.tx(|c| scheduler::finish(c, run_id, &job.job_id, "FAILED", &format!("INTERNAL_ERROR: {e}")));
+            let gone = self.read(|c| trash::is_deleted(c, run_id, &job.room_id)).unwrap_or(false);
+            let (status, why) = if gone { ("CANCELLED", "ROOM_DELETED".into()) } else { ("FAILED", format!("INTERNAL_ERROR: {e}")) };
+            let _ = self.tx(|c| scheduler::finish(c, run_id, &job.job_id, status, &why));
             on_draft(DraftUpdate { run_id: run_id.into(), job_id: job.job_id.clone(), agent_id: job.agent_id.clone(), agent_name: String::new(), room_id: job.room_id.clone(), text: String::new(), done: true, held: false, private_with: job.private_with.clone() });
+            if gone {
+                // The room was deleted at that very moment: nothing went wrong.
+                self.forget_outdated(&job.job_id);
+                return Ok(Some(JobReport { job_id: job.job_id.clone(), agent_id: job.agent_id.clone(), room_id: job.room_id.clone(), outcome: status.into(), model_id: None, accepted: vec![], detail: why }));
+            }
         }
         done.map(Some)
     }

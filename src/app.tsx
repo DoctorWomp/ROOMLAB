@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errText, onChanged, onDraft, onRunnerError } from "./lib/api";
-import type { AgentSummary, Boot, DraftUpdate, RoomInfo, RuntimeStatus as RS, SpawnRow } from "./lib/schemas";
+import type { AgentSummary, Boot, DeletedRoom, DraftUpdate, RoomInfo, RuntimeStatus as RS, SpawnRow } from "./lib/schemas";
 import { ConfirmHost, confirmAction, NotifyCtx, roomIcon } from "./components/ui";
 import FirstRun from "./components/FirstRun";
 import RoomNavigator from "./components/RoomNavigator";
@@ -18,10 +18,11 @@ import RunsModal from "./components/RunsModal";
 import Diagnostics from "./components/Diagnostics";
 import About from "./components/About";
 import AgentFoundry from "./components/AgentFoundry";
+import EditYou from "./components/EditYou";
 import RoomNotice from "./components/RoomNotice";
 
 type View = "room" | "observatory";
-type Dialog = null | "answers" | "runs" | "settings" | "diagnostics" | "about" | { foundry: string | null };
+type Dialog = null | "answers" | "runs" | "settings" | "diagnostics" | "about" | "you" | { foundry: string | null };
 
 export default function App() {
   const [boot, setBoot] = useState<Boot | null>(null);
@@ -32,6 +33,7 @@ export default function App() {
   const [agents, setAgents] = useState<AgentSummary[]>([]);
   const [status, setStatus] = useState<RS | null>(null);
   const [spawns, setSpawns] = useState<SpawnRow[]>([]);
+  const [deleted, setDeleted] = useState<DeletedRoom[]>([]);
   const [view, setView] = useState<View>("room");
   const [dialog, setDialog] = useState<Dialog>(null);
   const [inspect, setInspect] = useState<string | null>(null);
@@ -86,11 +88,12 @@ export default function App() {
   const reload = useCallback(async () => {
     if (!runId) return;
     try {
-      const [r, a, s, sp] = await Promise.all([api.listRooms(runId), api.listAgents(runId), api.runtimeStatus(runId), api.listSpawns(runId)]);
+      const [r, a, s, sp, del] = await Promise.all([api.listRooms(runId), api.listAgents(runId), api.runtimeStatus(runId), api.listSpawns(runId), api.listDeletedRooms(runId)]);
       setRooms(r);
       setAgents(a);
       setStatus(s);
       setSpawns(sp);
+      setDeleted(del);
       setRoomId((cur) => (cur && r.some((x) => x.id === cur) ? cur : r[0]?.id ?? null));
     } catch (e) {
       notify(errText(e), true);
@@ -131,6 +134,7 @@ export default function App() {
   }, [barText]);
 
   const viewRole = status?.view_role ?? boot?.view_role ?? "OPERATOR";
+  const you = agents.find((a) => a.kind === "HUMAN") ?? null;
   const isPlayback = status?.status.mode === "PLAYBACK";
   const reduced = boot?.settings.reduced_motion === "REDUCE";
 
@@ -203,7 +207,7 @@ export default function App() {
         </header>
 
         <nav className="nav" aria-label="Rooms and members">
-          <RoomNavigator runId={runId} rooms={rooms} roomId={roomId} agents={agents} spawns={spawns} onRoom={(id) => { setRoomId(id); setView("room"); setRoomTab("chat"); }} onInspect={setInspect} onNewAgent={() => setDialog({ foundry: null })} drafts={drafts} />
+          <RoomNavigator runId={runId} rooms={rooms} roomId={roomId} agents={agents} spawns={spawns} onRoom={(id) => { setRoomId(id); setView("room"); setRoomTab("chat"); }} onInspect={setInspect} onNewAgent={() => setDialog({ foundry: null })} drafts={drafts} deleted={deleted} readOnly={isPlayback} />
         </nav>
 
         <main className="main">
@@ -269,21 +273,23 @@ export default function App() {
         </main>
 
         <aside className="insp" aria-label="Inspector">
-          {inspect && <Inspector runId={runId} agentId={inspect} rooms={rooms} roomId={roomId} viewRole={viewRole} tick={tick} onClose={() => setInspect(null)} onEdit={(id) => setDialog({ foundry: id })} />}
+          {inspect && <Inspector runId={runId} agentId={inspect} rooms={rooms} roomId={roomId} viewRole={viewRole} fixed={isPlayback || status?.status.session_type === "CONTROLLED_TRIAL"} tick={tick} onClose={() => setInspect(null)} onEdit={(id) => setDialog(id === you?.id ? "you" : { foundry: id })} />}
         </aside>
 
         <RuntimeStatus status={status} pendingSpawns={pending} drafts={Object.keys(drafts).length} />
       </div>
 
-      <ConfirmHost />
       {dialog === "answers" && room && <AnswerSettings runId={runId} room={room} onClose={() => setDialog(null)} />}
       {dialog === "runs" && <RunsModal current={runId} onClose={() => setDialog(null)} onSwitch={async (id) => { await switchRun(id); setDialog(null); }} />}
-      {dialog === "settings" && <SimpleAdvancedSettings onAbout={() => setDialog("about")} boot={boot} runId={runId} room={room} yourName={agents.find((a) => a.kind === "HUMAN")?.display_name ?? null} onClose={() => setDialog(null)} onSaved={() => { loadBoot(); setTick((x) => x + 1); }} />}
+      {dialog === "settings" && <SimpleAdvancedSettings onAbout={() => setDialog("about")} boot={boot} runId={runId} room={room} you={you} onClose={() => setDialog(null)} onSaved={() => { loadBoot(); setTick((x) => x + 1); }} />}
       {dialog === "diagnostics" && <Diagnostics onClose={() => setDialog(null)} />}
       {dialog === "about" && <About boot={boot} onClose={() => setDialog(null)} />}
       {dialog && typeof dialog === "object" && "foundry" in dialog && (
         <AgentFoundry runId={runId} rooms={rooms} agentId={dialog.foundry} onClose={() => setDialog(null)} onSaved={() => { setDialog(null); setTick((x) => x + 1); }} />
       )}
+      {dialog === "you" && you && <EditYou you={you} onClose={() => setDialog(null)} onSaved={() => { setDialog(null); setTick((x) => x + 1); }} />}
+      {/* Last, so a question lies on top of the dialog that asks it. */}
+      <ConfirmHost />
       {toast && <div className={`toast ${toast.err ? "err" : ""}`} role="status" aria-live="polite">{toast.msg}</div>}
     </NotifyCtx.Provider>
   );

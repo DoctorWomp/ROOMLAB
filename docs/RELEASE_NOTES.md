@@ -1,4 +1,13 @@
-# RoomLab 0.1.0-beta.7 — release notes
+# RoomLab 0.1.0-beta.7.1 — release notes
+
+- Messages show when they were posted, older ones too.
+- Delete a room by right-clicking it, or with the ⋯ next to it. **Deleted rooms** under the list brings it back or deletes it for good.
+- Choose your name and icon: click yourself in the member list.
+
+Update the same way as described for beta.2 below. The database is upgraded when RoomLab first starts; a copy of the old one is
+kept next to it. Don't open upgraded chats with an older version.
+
+# 0.1.0-beta.7
 
 - **What it saw** on a reply shows what that agent had in front of it: messages, how much of each file, pictures, retries.
 - **🎭 How they answer** at the top of a Commons room has three switches: blind first answers (off), shuffled speaking order (on) and catching copied passages (on).

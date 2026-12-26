@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 const ICONS = [
+  "🧑", "👩", "👨", "🧔", "👱", "👵", "🧑‍💻", "🧑‍🚀", "🧑‍🎨", "🧑‍🎤", "🤠", "👑",
   "🤖", "🧠", "👾", "👽", "🛸", "🚀", "🛰️", "⚙️", "🔧", "🔮", "🧪", "🧬",
   "🦊", "🐺", "🐱", "🐶", "🐻", "🐼", "🦉", "🦅", "🐦‍⬛", "🐉", "🐙", "🦋",
   "😀", "😎", "🤓", "🧐", "🤡", "😈", "👹", "💀", "👻", "🧙", "🥷", "🕵️",
@@ -14,11 +15,11 @@ export function lastCharacter(text: string): string {
   return parts[parts.length - 1]?.segment ?? "";
 }
 
-export default function IconPicker({ value, onChange }: { value: string; onChange: (icon: string) => void }) {
+export default function IconPicker({ value, onChange, label = "Icon" }: { label?: string; value: string; onChange: (icon: string) => void }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="field">
-      <span>Icon</span>
+      <span>{label}</span>
       <div className="row" style={{ flexWrap: "nowrap" }}>
         <button type="button" className="btn" aria-expanded={open} aria-label="Choose an icon" onClick={() => setOpen(!open)}>{value || "–"} ▾</button>
         <input aria-label="Icon, or type your own" value={value} onFocus={(e) => e.target.select()} onChange={(e) => onChange(lastCharacter(e.target.value))} placeholder="Win + ." title="Pick one from the list, or press Windows + . for every emoji" />

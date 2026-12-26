@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, errText } from "../lib/api";
-import type { Boot, ProviderConfig, ProviderHealth, RoomInfo, RoomSettings } from "../lib/schemas";
+import type { AgentSummary, Boot, ProviderConfig, ProviderHealth, RoomInfo, RoomSettings } from "../lib/schemas";
+import IconPicker from "./IconPicker";
 import { Modal, useNotify, useRun } from "./ui";
 
 // Simple vs Advanced is progressive disclosure only; it never changes privileges (§3.2).
@@ -13,7 +14,7 @@ const same = (a: object, b: object) => {
   return [...new Set([...Object.keys(x), ...Object.keys(y)])].every((k) => (x[k] ?? null) === (y[k] ?? null));
 };
 
-export default function SimpleAdvancedSettings({ boot, runId, room, yourName, onClose, onSaved, onAbout }: { boot: Boot; runId: string; room: RoomInfo | null; yourName: string | null; onClose: () => void; onSaved: () => void; onAbout: () => void }) {
+export default function SimpleAdvancedSettings({ boot, runId, room, you, onClose, onSaved, onAbout }: { boot: Boot; runId: string; room: RoomInfo | null; you: AgentSummary | null; onClose: () => void; onSaved: () => void; onAbout: () => void }) {
   const notify = useNotify();
   const run = useRun();
   const s = boot.settings;
@@ -35,7 +36,8 @@ export default function SimpleAdvancedSettings({ boot, runId, room, yourName, on
   const [ctx, setCtx] = useState(4096);
   const [managed, setManaged] = useState<Record<string, unknown> | null>(null);
   const [busy, setBusy] = useState(false);
-  const [name, setName] = useState(yourName ?? "");
+  const [name, setName] = useState(you?.display_name ?? "");
+  const [icon, setIcon] = useState(you?.icon ?? "");
   const [saved, setSaved] = useState<string | null>(null);
   const adv = mode === "ADVANCED";
   const remote = !/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/i.test(prov.base_url);
@@ -44,8 +46,8 @@ export default function SimpleAdvancedSettings({ boot, runId, room, yourName, on
   const provChanged = !same(prov, s.provider) || key !== "";
   const generalChanged = (Object.keys(general) as (keyof typeof general)[]).some((k) => general[k] !== s[k]);
   const roomChanged = adv && !!room && !!rs && !!rsWas && !same(rs, rsWas);
-  const nameChanged = yourName !== null && name.trim() !== yourName;
-  const changed = provChanged || generalChanged || roomChanged || nameChanged;
+  const youChanged = !!you && (name.trim() !== you.display_name || icon !== you.icon);
+  const changed = provChanged || generalChanged || roomChanged || youChanged;
 
   useEffect(() => { api.managedStatus().then(setManaged).catch(() => {}); }, []);
   // Know what the server offers without having to ask first. Only for a server on this computer.
@@ -59,7 +61,7 @@ export default function SimpleAdvancedSettings({ boot, runId, room, yourName, on
     setBusy(true);
     setSaved(null);
     try {
-      if (nameChanged) await api.setYourName(name);
+      if (youChanged) await api.setYou(name, icon);
       let again = 0;
       if (provChanged) {
         const r = await api.providerSet({ ...prov, api_key: key || null });
@@ -215,7 +217,8 @@ export default function SimpleAdvancedSettings({ boot, runId, room, yourName, on
 
         <h3>You and new rooms</h3>
         <div className="card grid3">
-          {yourName !== null && <label className="field">Your name, as agents see it<input value={name} maxLength={40} onChange={(e) => setName(e.target.value)} /></label>}
+          {you && <label className="field">Your name, as agents see it<input value={name} maxLength={40} onChange={(e) => setName(e.target.value)} /></label>}
+          {you && <IconPicker label="Your icon" value={icon} onChange={setIcon} />}
           <label className="field">Sub-agent spawning<select value={spawnMode} onChange={(e) => setSpawnMode(e.target.value as typeof spawnMode)}><option value="OFF">OFF</option><option value="ASK">ASK (approval required)</option><option value="AUTO_WITH_CAP">AUTO with cap</option></select></label>
           <label className="field">Max active children per room<input type="number" min={0} max={10} value={maxChildren} onChange={(e) => setMaxChildren(Number(e.target.value))} /></label>
           <label className="field">SOMA expression default<select value={soma} onChange={(e) => setSoma(e.target.value as typeof soma)}>{["OFF", "LIGHT", "STANDARD", "EXPRESSIVE"].map((m) => <option key={m}>{m}</option>)}</select></label>

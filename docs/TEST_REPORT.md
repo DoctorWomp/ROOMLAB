@@ -1,5 +1,20 @@
 # RoomLab test report
 
+## 0.1.0-beta.7.1 — 2026-12-26 (message times, deleting rooms, your name and icon)
+
+| Suite | Result |
+|---|---|
+| Rust core + integration | **209 passed, 0 failed** (12 new in `p8_rooms_and_you.rs`) |
+| Frontend unit | **18 passed** |
+| GUI smoke on the built `RoomLab.exe` (demo) | **27/27 checks passed** |
+| GUI `rooms.mjs` (new) / `steady_chat.mjs` / `independent.mjs` | **7/7**, **9/9** and **7/7 checks passed** |
+| Upgrade of a copy of a real database (323 messages), then a 284-message room deleted and restored | nothing changed, every message has its time |
+| New code broken on purpose in 32 ways | 26 caught at first. For four, tests were added; two breaks showed code that wasn't needed, now removed |
+
+The added tests found a real mistake: after deleting a room for good in a fork, a few log entries about its turns were left.
+
+**Not tested:** a real model. Stopping a reply when its room is deleted was tested with a stand-in server.
+
 ## 0.1.0-beta.7 — 2026-12-25 (what a reply saw, blind answers, shuffled order, copied passages)
 
 | Suite | Result |

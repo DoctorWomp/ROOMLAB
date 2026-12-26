@@ -116,7 +116,7 @@ pub fn create_room(conn: &Connection, run_id: &str, kind: RoomKind, name: &str, 
 
 pub fn room_kind(conn: &Connection, run_id: &str, room_id: &str) -> Result<RoomKind> {
     let k: Option<String> = conn
-        .query_row("SELECT kind FROM rooms WHERE run_id=?1 AND id=?2", params![run_id, room_id], |r| r.get(0))
+        .query_row("SELECT kind FROM rooms WHERE run_id=?1 AND id=?2 AND archived=0", params![run_id, room_id], |r| r.get(0))
         .optional()?;
     match k {
         Some(k) => parse_enum(&k),
@@ -126,7 +126,7 @@ pub fn room_kind(conn: &Connection, run_id: &str, room_id: &str) -> Result<RoomK
 
 pub fn room_settings(conn: &Connection, run_id: &str, room_id: &str) -> Result<RoomSettings> {
     let s: Option<String> = conn
-        .query_row("SELECT settings_json FROM rooms WHERE run_id=?1 AND id=?2", params![run_id, room_id], |r| r.get(0))
+        .query_row("SELECT settings_json FROM rooms WHERE run_id=?1 AND id=?2 AND archived=0", params![run_id, room_id], |r| r.get(0))
         .optional()?;
     match s {
         Some(s) => Ok(serde_json::from_str(&s)?),
@@ -163,6 +163,7 @@ pub fn change_room_settings(conn: &Connection, run_id: &str, room_id: &str, chan
 }
 
 pub fn add_member(conn: &Connection, run_id: &str, room_id: &str, agent_id: &str, role: &str, post_scope: &str) -> Result<()> {
+    room_kind(conn, run_id, room_id)?; // not into a deleted room
     let seq = events::current_seq(conn, run_id)?;
     conn.execute(
         "INSERT INTO memberships(run_id, room_id, agent_id, role, can_post, post_scope, joined_seq) VALUES (?1,?2,?3,?4,1,?5,?6)

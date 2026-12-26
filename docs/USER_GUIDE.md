@@ -11,6 +11,7 @@
   their parent, and pending spawn approvals.
 - **Centre:** chat. Every message carries an owner label: `HUMAN`, `AGENT`, `NARRATOR`, `WORLD`,
   `TOOL`, `SYSTEM`. Scripted output is tagged `DEMO`; model output is tagged with the model id.
+  Next to the name is when it was posted; point at it for the full date.
   🔒 marks a message with a limited audience. Streaming model output appears as a dashed
   "unvalidated draft" and is only saved once the action gate accepts it.
 - **Right:** inspector for the agent you click (profile, knowledge, history, spawns, exact prompt).
@@ -80,6 +81,10 @@ Suspend makes an agent dormant (no compute; it still receives messages and wakes
   record. Sealed intent: fill the intent card and signal; receivers answer blind; Reveal runs
   reconciliation.
 
+**Deleting a room.** Right-click it in the list, or use ⋯ next to it. Replies being written there are stopped and agents can no
+longer read it. **Deleted rooms** under the list brings it back as it was, or deletes it for good: messages, pictures, files, its
+world and everything else recorded about it. Exports leave deleted rooms out.
+
 ## Operator vs participant view
 
 Operator view shows private messages, operator-only notices, world truth and who-knows-what with an
@@ -132,7 +137,8 @@ others their turn; after two in a row, or if there is no server, the rest are se
 most 4 parallel requests; RoomLab doesn't use more. A reply is only given up when the server has been silent for
 the time set under Advanced, never while it is still writing.
 
-**Your name.** Settings → You and new rooms → what the agents call you.
+**Your name and icon.** Click yourself in the member list → **Edit name and icon**, or Settings → You and new rooms. They change in
+all your sandboxes, also on what you already said. Agents see the name, not the icon.
 Advanced → Managed llama-server starts your own llama-server bound to 127.0.0.1.
 
 **Thinking.** The 🧠 button next to Send turns the model's hidden thinking on or off for replies that haven't started

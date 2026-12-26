@@ -8,7 +8,10 @@ use crate::error::Result;
 use crate::ids::now_utc;
 
 /// Ordered, forward-only migrations. Never edit a shipped migration; append a new one.
-pub const MIGRATIONS: &[(i64, &str)] = &[(1, MIGRATION_1), (2, MIGRATION_2), (3, MIGRATION_3), (4, MIGRATION_4), (5, MIGRATION_5)];
+pub const MIGRATIONS: &[(i64, &str)] = &[(1, MIGRATION_1), (2, MIGRATION_2), (3, MIGRATION_3), (4, MIGRATION_4), (5, MIGRATION_5), (6, MIGRATION_6)];
+
+/// When a room was deleted, and its members, so it can be brought back.
+const MIGRATION_6: &str = "ALTER TABLE rooms ADD COLUMN deleted_json TEXT;";
 
 /// What each reply was given, turns that answer without seeing the others, and shuffled turn order.
 const MIGRATION_5: &str = r#"
@@ -412,6 +415,8 @@ fn configure(conn: &Connection) -> Result<()> {
     // WAL may be unavailable for in-memory databases; ignore the returned mode.
     let _: String = conn.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
+    // Overwrite what is deleted, so a room deleted for good can't be read back out of the file.
+    let _: i64 = conn.query_row("PRAGMA secure_delete=ON", [], |r| r.get(0))?;
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
     Ok(())
 }

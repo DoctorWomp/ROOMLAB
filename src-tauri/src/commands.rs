@@ -9,9 +9,8 @@ use roomlab_core::auth::Principal;
 use roomlab_core::contracts::*;
 use roomlab_core::experiments::{self, DirectorChange, ExportKind};
 use roomlab_core::providers::{self, managed_llama, openai_compat};
-use roomlab_core::room::RoomSettings;
 use roomlab_core::runner::MAX_PARALLEL;
-use roomlab_core::{agent, attachments, crucible, events, knowledge, org, room, scenarios, scheduler, spawn, CoreError, Engine, ViewRole, HUMAN_ID};
+use roomlab_core::{agent, attachments, crucible, events, knowledge, org, room, scenarios, scheduler, spawn, trash, CoreError, Engine, ViewRole, HUMAN_ID};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, State};
@@ -252,11 +251,11 @@ fn retry_lost(app: AppHandle, state: State<'_, AppState>, run_id: String) -> R<i
     Ok(n)
 }
 
-/// What the agents call the person.
+/// The person's name, as agents see it, and icon.
 #[tauri::command(rename_all = "snake_case")]
-fn set_your_name(app: AppHandle, state: State<'_, AppState>, name: String) -> R<()> {
+fn set_you(app: AppHandle, state: State<'_, AppState>, name: String, icon: String) -> R<()> {
     let e = eng(&state);
-    e.tx(|c| roomlab_core::agent::name_human(c, &name)).map_err(e2s)?;
+    e.tx(|c| roomlab_core::agent::set_human(c, &name, &icon)).map_err(e2s)?;
     if let Some(run) = e.settings().active_run_id {
         changed(&app, &state, &run, "name");
     }
@@ -476,6 +475,40 @@ fn run_control(app: AppHandle, state: State<'_, AppState>, run_id: String, actio
 fn list_rooms(state: State<'_, AppState>, run_id: String) -> R<Vec<room::RoomInfo>> {
     ident(&run_id)?;
     state.engine.read(|c| room::list_rooms(c, &run_id)).map_err(e2s)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn delete_room(app: AppHandle, state: State<'_, AppState>, run_id: String, room_id: String) -> R<()> {
+    ident(&run_id)?;
+    ident(&room_id)?;
+    eng(&state).delete_room(&run_id, &room_id).map_err(e2s)?;
+    changed(&app, &state, &run_id, "room");
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn list_deleted_rooms(state: State<'_, AppState>, run_id: String) -> R<Vec<trash::DeletedRoom>> {
+    ident(&run_id)?;
+    state.engine.read(|c| trash::list(c, &run_id)).map_err(e2s)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn restore_room(app: AppHandle, state: State<'_, AppState>, run_id: String, room_id: String) -> R<()> {
+    ident(&run_id)?;
+    ident(&room_id)?;
+    eng(&state).tx(|c| trash::restore(c, &run_id, &room_id)).map_err(e2s)?;
+    changed(&app, &state, &run_id, "room");
+    Ok(())
+}
+
+/// Delete a deleted room for good.
+#[tauri::command(rename_all = "snake_case")]
+fn erase_room(app: AppHandle, state: State<'_, AppState>, run_id: String, room_id: String) -> R<()> {
+    ident(&run_id)?;
+    ident(&room_id)?;
+    let done = eng(&state).erase_room(&run_id, &room_id).map_err(e2s);
+    changed(&app, &state, &run_id, "room");
+    done
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -1086,9 +1119,9 @@ fn open_folder(state: State<'_, AppState>, which: String) -> R<()> {
 pub fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         bootstrap, complete_first_run, save_settings, set_view_role,
-        provider_test, provider_set, retry_lost, set_your_name, set_thinking, fit_window, cancel_inflight, managed_start, managed_stop, managed_status,
+        provider_test, provider_set, retry_lost, set_you, set_thinking, fit_window, cancel_inflight, managed_start, managed_stop, managed_status,
         list_runs, set_active_run, new_sandbox_run, list_scenarios, start_scenario, fork_run, manifest, runtime_status, run_control,
-        list_rooms, create_room, create_open_chat, set_room_model, update_room_settings, list_messages, chose_silence, post_message, attach_file, get_attachment,
+        list_rooms, delete_room, list_deleted_rooms, restore_room, erase_room, create_room, create_open_chat, set_room_model, update_room_settings, list_messages, chose_silence, post_message, attach_file, get_attachment,
         list_agents, agent_inspector, create_agent, update_agent, delete_agent, set_agent_status, wake_agent, lookup_archive, set_membership, agent_templates,
         list_spawns, decide_spawn, stop_child, operator_spawn, org_graph, org_edit, human_action,
         story_view, story_tick,

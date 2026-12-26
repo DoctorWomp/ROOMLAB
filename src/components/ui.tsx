@@ -8,7 +8,8 @@ export function Modal({ title, onClose, children, wide }: { title: ReactNode; on
   // Only when it opens. Callers pass a new onClose each time they redraw, which happens every few
   // seconds, and taking the focus then would pull it out of the box being typed in.
   useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === "Escape" && close.current();
+    // With a question on top of a dialog, Escape only answers the question.
+    const k = (e: KeyboardEvent) => e.key === "Escape" && [...document.querySelectorAll(".modal")].pop() === ref.current && close.current();
     window.addEventListener("keydown", k);
     if (!ref.current?.contains(document.activeElement)) ref.current?.focus();
     return () => window.removeEventListener("keydown", k);

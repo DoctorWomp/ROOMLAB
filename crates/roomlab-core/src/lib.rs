@@ -37,6 +37,7 @@ pub mod settings;
 pub mod soma;
 pub mod spawn;
 pub mod tools;
+pub mod trash;
 pub mod world;
 
 use std::collections::{HashMap, HashSet};
@@ -265,11 +266,16 @@ impl Engine {
         r > epoch && r == self.cancel_epoch.load(Ordering::SeqCst)
     }
 
+    /// Stop these turns while they are being written.
+    pub(crate) fn stop_turns(&self, jobs: Vec<String>) {
+        self.outdated.lock().unwrap_or_else(|e| e.into_inner()).extend(jobs);
+    }
+
     /// The person is about to speak in this room: agents' talk among themselves that is still being
     /// written would land after that message and ignore it.
     pub(crate) fn outdate_talk(&self, run_id: &str, room_id: &str) -> Result<()> {
         let jobs = self.read(|c| scheduler::talk_under_way(c, run_id, room_id))?;
-        self.outdated.lock().unwrap_or_else(|e| e.into_inner()).extend(jobs);
+        self.stop_turns(jobs);
         Ok(())
     }
 

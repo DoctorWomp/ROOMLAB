@@ -1,16 +1,19 @@
-import { useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../lib/api";
-import type { AgentSummary, DraftUpdate, RoomInfo, RoomKind, SpawnRow } from "../lib/schemas";
-import { CognitionBadge, roomIcon, StatusDot, useRun } from "./ui";
+import type { AgentSummary, DeletedRoom, DraftUpdate, RoomInfo, RoomKind, SpawnRow } from "../lib/schemas";
+import DeletedRooms from "./DeletedRooms";
+import { CognitionBadge, confirmAction, roomIcon, StatusDot, useRun } from "./ui";
 
 export default function RoomNavigator(p: {
-  runId: string; rooms: RoomInfo[]; roomId: string | null; agents: AgentSummary[]; spawns: SpawnRow[]; drafts: Record<string, DraftUpdate>;
+  runId: string; rooms: RoomInfo[]; roomId: string | null; agents: AgentSummary[]; spawns: SpawnRow[]; drafts: Record<string, DraftUpdate>; deleted: DeletedRoom[]; readOnly: boolean;
   onRoom: (id: string) => void; onInspect: (id: string) => void; onNewAgent: () => void;
 }) {
   const run = useRun();
   const [adding, setAdding] = useState(false);
   const [kind, setKind] = useState<RoomKind | "OPEN">("OPEN");
   const [name, setName] = useState("");
+  const [menu, setMenu] = useState<{ room: RoomInfo; x: number; y: number } | null>(null);
+  const [bin, setBin] = useState(false);
   const room = p.rooms.find((r) => r.id === p.roomId);
   const drafting = new Set(Object.values(p.drafts).map((d) => d.agent_id));
   const agentById = new Map(p.agents.map((a) => [a.id, a]));
@@ -24,6 +27,11 @@ export default function RoomNavigator(p: {
       setName("");
       p.onRoom(id);
     }
+  };
+
+  const remove = async (r: RoomInfo) => {
+    setMenu(null);
+    if (await confirmAction(`Delete ${r.name}? Replies being written there are stopped.\n\nYou can bring it back from “Deleted rooms” under the list of rooms.`, "Delete room")) await run(() => api.deleteRoom(p.runId, r.id), `${r.name} is now in Deleted rooms`);
   };
 
   return (
@@ -41,12 +49,16 @@ export default function RoomNavigator(p: {
           </div>
         )}
         {p.rooms.map((r) => (
-          <button key={r.id} className={`nav-item ${r.id === p.roomId ? "sel" : ""}`} onClick={() => p.onRoom(r.id)} aria-current={r.id === p.roomId}>
+          <div key={r.id} className="nav-room" onContextMenu={(e) => { if (p.readOnly) return; e.preventDefault(); setMenu({ room: r, x: e.clientX, y: e.clientY }); }}>
+          <button className={`nav-item ${r.id === p.roomId ? "sel" : ""}`} onClick={() => p.onRoom(r.id)} aria-current={r.id === p.roomId}>
             <span className="icon">{roomIcon(r.kind)}</span>
             <span className="grow" style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{r.name}</span>
             <span className="meta">{r.members.length}</span>
           </button>
+          {!p.readOnly && <button className="btn ghost sm more" aria-label={`Options for ${r.name}`} aria-haspopup="menu" title="Options" onClick={(e) => { const b = e.currentTarget.getBoundingClientRect(); setMenu({ room: r, x: b.left, y: b.bottom }); }}>⋯</button>}
+          </div>
         ))}
+        {p.deleted.length > 0 && <button className="btn ghost sm" onClick={() => setBin(true)}>🗑 Deleted rooms ({p.deleted.length})</button>}
       </div>
       {room && (
         <div className="nav-section">
@@ -89,6 +101,28 @@ export default function RoomNavigator(p: {
           ))}
         </div>
       )}
+      {menu && <Menu x={menu.x} y={menu.y} onClose={() => setMenu(null)}><button role="menuitem" className="btn ghost sm danger" autoFocus onClick={() => remove(menu.room)}>🗑 Delete room…</button></Menu>}
+      {bin && <DeletedRooms runId={p.runId} rooms={p.deleted} onRestored={(id) => { setBin(false); p.onRoom(id); }} onClose={() => setBin(false)} />}
     </>
   );
+}
+
+function Menu({ x, y, onClose, children }: { x: number; y: number; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    const away = (e: Event) => !ref.current?.contains(e.target as Node) && close.current();
+    const key = (e: KeyboardEvent) => (e.key === "Escape" || e.key === "Tab") && close.current();
+    const gone = () => close.current();
+    window.addEventListener("pointerdown", away, true);
+    window.addEventListener("keydown", key);
+    window.addEventListener("blur", gone);
+    return () => {
+      window.removeEventListener("pointerdown", away, true);
+      window.removeEventListener("keydown", key);
+      window.removeEventListener("blur", gone);
+    };
+  }, []);
+  return <div className="menu" role="menu" ref={ref} style={{ left: x, top: Math.min(y, window.innerHeight - 60) }}>{children}</div>;
 }

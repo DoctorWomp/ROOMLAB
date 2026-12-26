@@ -4,6 +4,7 @@ export type FeatureState = "IMPLEMENTED" | "TESTED" | "PARTIAL" | "BLOCKED" | "F
 export const FEATURES: { area: string; feature: string; state: FeatureState; note: string }[] = [
   { area: "Demo", feature: "Demo Mode (no model needed), scripted agents labelled DEMO", state: "TESTED", note: "Automated tests + GUI smoke" },
   { area: "Rooms", feature: "Commons, Guild, Story, Crucible presets", state: "TESTED", note: "T03" },
+  { area: "Rooms", feature: "Delete, restore, or delete for good", state: "TESTED", note: "P8 tests + GUI" },
   { area: "Agents", feature: "Create / edit / delete / dormant / wake, stable IDs", state: "TESTED", note: "T13, T26" },
   { area: "Inference", feature: "OpenAI-compatible provider (LM Studio / Ollama) with streaming", state: "TESTED", note: "Stub-backed T19–T24; real LM Studio call verified (T21)" },
   { area: "Inference", feature: "Reasoning allowance for thinking models", state: "TESTED", note: "Real Gemma 4 run: empty reply without it is reported, never invented" },

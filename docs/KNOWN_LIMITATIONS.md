@@ -1,4 +1,4 @@
-# Known limitations (0.1.0-beta.7)
+# Known limitations (0.1.0-beta.7.1)
 
 ## Not validated
 - **Clean-machine test (T61/T63 manual):** the portable build was launched and GUI-tested on the
@@ -23,6 +23,12 @@
 - A file is sent again on each turn while its message is among the agent's 30 most recent, which makes replies slower.
 - Exported runs and room logs contain neither files nor pictures. Backups and forks do.
 - Not available in Story rooms.
+
+## Deleted rooms
+- Deleting a room for good doesn't reach copies outside it: forks, exports, room logs, and the database copies kept from
+  earlier upgrades. Notes agents wrote for themselves stay, and so does the record of what their tools returned.
+- Agents belong to the sandbox, not to a room, so they stay when their room is deleted.
+- Rooms of controlled trials can be deleted and restored, but not deleted for good.
 
 ## Open chat
 - Agents remember only their 30 most recent messages. Ask about the beginning of a long chat and they answer from what

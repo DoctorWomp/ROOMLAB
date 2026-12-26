@@ -5,7 +5,7 @@ import { CognitionBadge, confirmAction, StatusDot, useRun } from "./ui";
 
 type Insp = Record<string, any> & { profile: AgentProfile; prompt_preview?: CompiledPrompt | null };
 
-export default function Inspector(p: { runId: string; agentId: string; rooms: RoomInfo[]; roomId: string | null; viewRole: ViewRole; tick: number; onClose: () => void; onEdit: (id: string) => void }) {
+export default function Inspector(p: { runId: string; agentId: string; rooms: RoomInfo[]; roomId: string | null; viewRole: ViewRole; fixed: boolean; tick: number; onClose: () => void; onEdit: (id: string) => void }) {
   const run = useRun();
   const [d, setD] = useState<Insp | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -43,6 +43,7 @@ export default function Inspector(p: { runId: string; agentId: string; rooms: Ro
         {s.parent_agent_id && <span className="badge outline">child of {s.parent_agent_id}</span>}
       </div>
       <div className="small muted">queued {s.queued_jobs ?? 0} · active {s.running_jobs ?? 0} · model calls {s.calls ?? 0} · output tokens {s.output_tokens ?? 0} · scripted turns {s.demo_turns ?? 0}</div>
+      {human && <div className="row"><button className="btn sm" disabled={p.fixed} title={p.fixed ? "Recordings and controlled trials keep the name and icon they had" : undefined} onClick={() => p.onEdit(prof.agent_id)}>✎ Edit name and icon</button></div>}
       {!human && (
         <div className="row">
           <button className="btn sm" onClick={() => p.onEdit(prof.agent_id)}>✎ Edit</button>

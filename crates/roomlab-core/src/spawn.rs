@@ -345,6 +345,25 @@ pub fn stop_child(conn: &Connection, run_id: &str, child_id: &str) -> Result<()>
     complete(conn, run_id, child_id, "STOPPED_BY_OPERATOR", None)
 }
 
+/// The room is being deleted: refuse what is still waiting there, then end the workers and familiars
+/// at work, in that order so none takes a freed place.
+pub(crate) fn close_room(conn: &Connection, run_id: &str, room_id: &str) -> Result<()> {
+    let ids = |sql: &str| -> Result<Vec<String>> {
+        let mut st = conn.prepare(sql)?;
+        let v = st.query_map(params![run_id, room_id], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok(v)
+    };
+    for (state, from) in [("AWAIT_APPROVAL", SpawnState::AwaitApproval), ("QUEUED", SpawnState::Queued)] {
+        for r in ids(&format!("SELECT request_id FROM spawn_requests WHERE run_id=?1 AND room_id=?2 AND state='{state}'"))? {
+            transition(conn, run_id, &r, room_id, Some(from), SpawnState::Rejected, ReasonCode::CapabilityDenied, "the room was deleted")?;
+        }
+    }
+    for c in ids("SELECT child_agent_id FROM spawn_instances WHERE run_id=?1 AND room_id=?2 AND state<>'ARCHIVED'")? {
+        complete(conn, run_id, &c, "ROOM_DELETED", None)?;
+    }
+    Ok(())
+}
+
 /// Crash recovery: no half-initialized children survive; their requests go back to QUEUED.
 pub fn recover_after_crash(conn: &Connection) -> Result<()> {
     let mut st = conn.prepare("SELECT run_id, request_id FROM spawn_requests WHERE state='INITIALIZING'")?;

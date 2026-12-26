@@ -29,8 +29,12 @@ export interface MessageView {
   author_name: string; author_icon: string; recipient_names: string[]; private: boolean; chain_depth: number;
   /** Written, but not shown until everyone has answered. */
   held: boolean;
+  /** When it was posted, in UTC. */
+  at?: string | null;
   made?: { ms: number; thinking: Thinking; thinking_tokens?: number | null } | null;
 }
+
+export interface DeletedRoom { id: string; kind: RoomKind; name: string; deleted_at: string }
 
 export interface MemberInfo {
   agent_id: string; display_name: string; icon: string; kind: string; role: string; status: string;
