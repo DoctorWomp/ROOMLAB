@@ -262,6 +262,13 @@
     "limits": {
       "$ref": "#/definitions/LimitsSpec"
     },
+    "model_id": {
+      "description": "This agent's own model on the connected server. None: the one chosen in Settings.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "model_route": {
       "type": "string"
     },

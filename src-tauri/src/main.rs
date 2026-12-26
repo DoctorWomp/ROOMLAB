@@ -16,6 +16,14 @@ pub struct AppState {
     pub engine: Arc<Engine>,
     pub wake: Arc<tokio::sync::Notify>,
     pub last_health: std::sync::Mutex<Option<roomlab_core::contracts::ProviderHealth>>,
+    /// The test that is running now, if any.
+    pub bench: std::sync::Mutex<Option<LiveTest>>,
+}
+
+#[derive(Clone)]
+pub struct LiveTest {
+    pub id: String,
+    pub stop: Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[cfg(windows)]
@@ -64,7 +72,7 @@ fn main() {
         }
     };
     roomlab_core::redact::log_line(&paths.logs, &[], &format!("RoomLab {} starting; data={}", roomlab_core::contracts::APP_VERSION, paths.data.display()));
-    let state = AppState { engine: engine.clone(), wake: Arc::new(tokio::sync::Notify::new()), last_health: Default::default() };
+    let state = AppState { engine: engine.clone(), wake: Arc::new(tokio::sync::Notify::new()), last_health: Default::default(), bench: Default::default() };
     let wake = state.wake.clone();
 
     let app = tauri::Builder::default()

@@ -9,6 +9,7 @@ pub mod agent;
 pub mod attachments;
 pub mod audience;
 pub mod auth;
+pub mod bench;
 pub mod comms;
 pub mod context;
 pub mod contracts;
@@ -36,12 +37,13 @@ pub mod scheduler;
 pub mod settings;
 pub mod soma;
 pub mod spawn;
+pub mod timeline;
 pub mod tools;
 pub mod trash;
 pub mod world;
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, RwLock};
 
 use rusqlite::{params, Connection};
@@ -76,8 +78,8 @@ pub struct Engine {
     restart_epoch: AtomicU64,
     /// Turns under way that no longer fit, because the person said something in the meantime.
     outdated: Mutex<HashSet<String>>,
-    /// Model requests that failed since the last one that worked.
-    pub(crate) failures: AtomicU32,
+    /// Requests each model failed since the last one that worked.
+    failures: Mutex<HashMap<String, u32>>,
     /// Whether a model could see, and which pictures it accepted (true) or refused (false). Memory
     /// only: a restart asks again.
     pub(crate) sight: Mutex<HashMap<String, bool>>,
@@ -101,7 +103,7 @@ impl Engine {
             cancel_epoch: AtomicU64::new(0),
             restart_epoch: AtomicU64::new(0),
             outdated: Mutex::new(HashSet::new()),
-            failures: AtomicU32::new(0),
+            failures: Mutex::new(HashMap::new()),
             sight: Mutex::new(HashMap::new()),
             model_gate: tokio::sync::RwLock::new(()),
             managed: tokio::sync::Mutex::new(None),
@@ -224,12 +226,13 @@ impl Engine {
     }
 
     /// For previews: would pictures be sent, as far as is known without asking the server?
-    pub fn model_sees(&self) -> bool {
+    /// `own` is the agent's own model, if it has one.
+    pub fn model_sees(&self, own: Option<&str>) -> bool {
         let p = self.settings().provider;
         match p.pictures {
             contracts::PictureMode::On => p.provider_kind != contracts::ProviderKind::Demo,
             contracts::PictureMode::Off => false,
-            contracts::PictureMode::Auto => self.sight(p.model_id.as_deref().unwrap_or("")).unwrap_or(false),
+            contracts::PictureMode::Auto => self.sight(own.or(p.model_id.as_deref()).unwrap_or("")).unwrap_or(false),
         }
     }
 
@@ -256,8 +259,19 @@ impl Engine {
 
     /// Take the turns again that failed because no model answered.
     pub fn retry_lost(&self, run_id: &str) -> Result<i64> {
-        self.failures.store(0, Ordering::SeqCst);
+        self.failures.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.tx(|c| scheduler::retry_lost(c, run_id))
+    }
+
+    /// Note how a request to this model went. Returns whether it had already failed right before.
+    pub(crate) fn note_answer(&self, model: &str, failed: bool) -> bool {
+        let mut f = self.failures.lock().unwrap_or_else(|e| e.into_inner());
+        if !failed {
+            return f.remove(model).is_some();
+        }
+        let n = f.entry(model.into()).or_default();
+        *n += 1;
+        *n > 1
     }
 
     /// Was a turn that began at `epoch` stopped by `restart_replies`, and not by Cancel since?

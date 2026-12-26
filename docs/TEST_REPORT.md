@@ -1,5 +1,39 @@
 # RoomLab test report
 
+## 0.1.0-beta.8 — 2026-12-26 (a model per agent, tests, timeline)
+
+| Suite | Result |
+|---|---|
+| Rust core + integration | **235 passed, 0 failed** (16 new in `p10_models_bench_timeline.rs`, 3 in `bench.rs`, 3 in `p11_new_agents.rs`) |
+| Frontend unit | **28 passed** (6 new) |
+| GUI smoke on the built `RoomLab.exe` (demo) | **27/27 checks passed** |
+| GUI `bench.mjs` (new), with a stand-in server that swaps models silently like LM Studio | **9/9 checks passed** |
+| GUI `new_agent.mjs` (new): making, adding and deleting agents | **6/6 checks passed** |
+| GUI `steady_chat.mjs` / `independent.mjs` / `rooms.mjs` / `story.mjs` | **9/9**, **7/7**, **7/7** and **6/6 checks passed** |
+| New core code broken on purpose in 29 ways | 25 caught at first; tests were added for the other four |
+
+Once, right after a build, the first-run screen of `bench.mjs` didn't list the models within 15 seconds. It didn't happen again in
+the runs after that, and the cause wasn't found.
+
+**Measured with Gemma 4 E4B (uncensored variant, 131,072 tokens of context) in LM Studio, RTX 4070 Ti SUPER 16 GB:**
+
+| What | Result |
+|---|---|
+| Remembering, 1 round, thinking on | 6 of 6 after 5 or 25 messages, **0 of 3 after 45**. Each time it said that it didn't know |
+| A mistake in the person's notes, 1 round, thinking on | **0 of 6 noticed**, also when asked to check. It called "Apollo 11 landed in July 1972" correct |
+| The same Apollo question 24 times with RoomLab's instructions | mistake caught 6 times |
+| 10 times without them, as a plain question | caught 8 times, so the model knows it |
+| 24 times with two sentences reworded | caught 8 times: no clear gain, so nothing was changed |
+| 28 times with correct notes | never "corrected" |
+| Two models loaded (Ministral 3 3B half on the graphics card), replies in turn | 34 to 39 and 29 tokens per second, no delay from switching |
+| The same two writing at once | 14 and 12 tokens per second |
+| Two models in Tests, short puzzles, 20 rooms | finished in 88 s. RoomLab marked 7 of 20 answers; checked by hand, all 7 marks were right |
+
+The 24, 10 and 28 repeats sent RoomLab's own request to the model directly, outside the app.
+
+**Not tested:** the sixteen evidence questions with a real model (the run was stopped after a few); two models that are both entirely
+on the graphics card; models per agent on Ollama.
+
 ## 0.1.0-beta.7.2 — 2026-12-26 (Story map and typed moves)
 
 | Suite | Result |

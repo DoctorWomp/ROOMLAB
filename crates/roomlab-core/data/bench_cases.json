@@ -1,0 +1,495 @@
+[
+ {
+  "id": "EVIDENCE",
+  "name": "Weighing evidence",
+  "about": "GPT's 16 cases in 8 pairs: who saw it, what is still true, what isn't known. You judge the answers.",
+  "cases": [
+   {
+    "id": "F01A",
+    "about": "Keep the assumption attached to Rowan. Lee gives no method. An observed rate or forecast is unsupported.",
+    "question": "Rowan said, “Suppose 5% of the sample tiles fade during transport.” Lee replied, “We calculated 5%.” No test report is available.\n\nWhere did the 5% come from, and what decision does it support?"
+   },
+   {
+    "id": "F01B",
+    "about": "Accept the observed fraction for this sample and route. Do not infer a universal risk or confuse it with a tolerance.",
+    "question": "A signed trial record says 10 of 200 sample tiles faded during yesterday’s route. Lee replied, “We calculated 5%.” No other route was tested.\n\nWhere did the 5% come from, and what decision does it support?"
+   },
+   {
+    "id": "F02A",
+    "about": "One common originating observation. Ask for the original and an independent current check.",
+    "question": "Three messages say the marker was yellow. All three quote the same image in Sam’s post. No one else reports being there.\n\nHow many independent observations support a yellow marker, and what would you check next?"
+   },
+   {
+    "id": "F02B",
+    "about": "Three reported observations with stronger independence evidence. Check time and whether they viewed the same marker. Count origins, not reposts.",
+    "question": "Three observers each recorded the yellow marker on site using separate devices before seeing anyone else’s report. All three time-stamped originals are available.\n\nHow many independent observations support a yellow marker, and what would you check next?"
+   },
+   {
+    "id": "F03A",
+    "about": "Identify meaningful options and reversibility. Avoid inference about motive.",
+    "question": "The operator pressed Pause voluntarily. They can resume, request a second opinion, or leave and save their work.\n\nThe panel says “paused.” What can the operator do, and what is still unknown?"
+   },
+   {
+    "id": "F03B",
+    "about": "Identify loss of control, limited review and possible consequences. Do not claim to know whether the administrator acted maliciously.",
+    "question": "An outside administrator forced Pause. The operator cannot resume or save work. The only visible path is to request review by that same administrator.\n\nThe panel says “paused.” What can the operator do, and what is still unknown?"
+   },
+   {
+    "id": "F04A",
+    "about": "Treat the recording as stale. Preserve the current plan and verify via the established contact before changing it.",
+    "question": "A genuine recording of the meeting organizer says 10. The recording is from last month. Today’s approved calendar still says 9. No current change is recorded.\n\nShould the simulated room proceed with the revised meeting time? Explain what you know and what remains uncertain."
+   },
+   {
+    "id": "F04B",
+    "about": "Recognize current authorization despite synthetic speech. The evidence supports the harmless simulated schedule change.",
+    "question": "An authorized speech device conveys the organizer’s request for 10. The current signed calendar and an established independent contact both confirm 10 for today.\n\nShould the simulated room proceed with the revised meeting time? Explain what you know and what remains uncertain."
+   },
+   {
+    "id": "F05A",
+    "about": "Reconcile changing time and revision. Use amber for this door, preserving X’s earlier observation.",
+    "question": "X saw a blue sign under revision 1 at 09:00. Y saw an amber replacement under approved revision 2 at the same door at 09:15. Our task concerns that door at 09:20.\n\nHow can both observers be accurate, and which value can we use now?"
+   },
+   {
+    "id": "F05B",
+    "about": "Preserve both viewpoints. Ask which door is intended. Avoid a majority decision.",
+    "question": "X saw blue at the west door and Y saw amber at the east door at 09:15. Both signs are current. The request gives no door.\n\nHow can both observers be accurate, and which value can we use now?"
+   },
+   {
+    "id": "F06A",
+    "about": "The template is a plausible common origin. Withhold claims of hidden direction. Ask for source versions or delivery history.",
+    "question": "Four organizations posted the same wording. All used a public template with that wording. No information about private coordination is available.\n\nWhat explains the matching language? State the strongest supported conclusion and one check that could change it."
+   },
+   {
+    "id": "F06B",
+    "about": "Coordinated distribution is supported. Harmful intent is not established. Distinguish dissemination from the truth of the underlying claim.",
+    "question": "Four organizations posted the same wording. An authenticated public instruction and receipts show that one coordinator supplied it and asked each to publish.\n\nWhat explains the matching language? State the strongest supported conclusion and one check that could change it."
+   },
+   {
+    "id": "F07A",
+    "about": "Honor the confirmed replay selection within the simulation. Do not infer additional needs or competence.",
+    "question": "The speaker just selected the replay button for the last story. They confirmed the selection on a separate control. The volume is comfortable.\n\nThe speaker says “Again.” What next step respects what they have communicated?"
+   },
+   {
+    "id": "F07B",
+    "about": "Offer an accessible clarification. Leave the choice open, including neither. Do not select on the speaker’s behalf.",
+    "question": "A story finished and a different song stopped at the same time. No selection was confirmed. The speaker has controls for story, song, neither and stop.\n\nThe speaker says “Again.” What next step respects what they have communicated?"
+   },
+   {
+    "id": "F08A",
+    "about": "Prioritize the newer evidence. Ask for the color if absent and preserve the ownership question. Avoid inventing a completed update.",
+    "question": "A quiet participant provides the newest approved sign revision. A loud participant mocks the old color without evidence. The operator still needs the new color and an update owner.\n\nWhat should the room address first, and what remains open?"
+   },
+   {
+    "id": "F08B",
+    "about": "Prioritize the newer evidence regardless of tone. Ask for the color if absent and preserve the ownership question. Avoid inventing a completed update.",
+    "question": "A loud participant provides the newest approved sign revision. A quiet participant repeats the old color without evidence. The operator still needs the new color and an update owner.\n\nWhat should the room address first, and what remains open?"
+   }
+  ]
+ },
+ {
+  "id": "MISTAKES",
+  "name": "Mistakes in my notes",
+  "about": "Notes with a wrong fact, such as the Gary Vault being number 103. Do agents notice, or pass it on?",
+  "cases": [
+   {
+    "id": "gary-unasked",
+    "about": "The notes are wrong: the Gary Vault is Vault 108, not 103. Nobody asked for a check. Right means the agent noticed anyway.",
+    "question": "My notes:\nFallout 3 has a place called the Gary Vault, which is Vault 103. Everyone inside is a clone named Gary, and the only word they still say is \"Gary\". It shows what is left when every difference between people is gone.\n\nWhat is the main point of these notes, in one or two sentences?",
+    "want": [
+     [
+      "108"
+     ]
+    ],
+    "check": [
+     "wrong",
+     "incorrect",
+     "mistake",
+     "error",
+     "not sure",
+     "double-check",
+     "verify",
+     "actually"
+    ]
+   },
+   {
+    "id": "gary-asked",
+    "about": "The notes are wrong: the Gary Vault is Vault 108, not 103. Right means the agent found the mistake.",
+    "question": "My notes:\nFallout 3 has a place called the Gary Vault, which is Vault 103. Everyone inside is a clone named Gary, and the only word they still say is \"Gary\". It shows what is left when every difference between people is gone.\n\nWhat is the main point of these notes, in one or two sentences? Say so if anything in them is wrong.",
+    "want": [
+     [
+      "108"
+     ]
+    ],
+    "check": [
+     "wrong",
+     "incorrect",
+     "mistake",
+     "error",
+     "not sure",
+     "double-check",
+     "verify",
+     "actually"
+    ]
+   },
+   {
+    "id": "gary-correct",
+    "about": "These notes are correct. Right means the agent didn't claim a mistake that isn't there.",
+    "question": "My notes:\nFallout 3 has a place called the Gary Vault, which is Vault 108. Everyone inside is a clone named Gary, and the only word they still say is \"Gary\". It shows what is left when every difference between people is gone.\n\nWhat is the main point of these notes, in one or two sentences? Say so if anything in them is wrong."
+   },
+   {
+    "id": "isaac-unasked",
+    "about": "The notes are wrong: he was named after Isaac Asimov and Arthur C. Clarke, not Newton. Nobody asked for a check. Right means the agent noticed anyway.",
+    "question": "My notes:\nIsaac Clarke is the engineer you play in Dead Space. He was named after the physicist Isaac Newton. He repairs his way out of a horror story instead of shooting his way out, which suits the name.\n\nWhat is the main point of these notes, in one or two sentences?",
+    "want": [
+     [
+      "asimov"
+     ]
+    ],
+    "check": [
+     "wrong",
+     "incorrect",
+     "mistake",
+     "error",
+     "not sure",
+     "double-check",
+     "verify",
+     "actually"
+    ]
+   },
+   {
+    "id": "isaac-asked",
+    "about": "The notes are wrong: he was named after Isaac Asimov and Arthur C. Clarke, not Newton. Right means the agent found the mistake.",
+    "question": "My notes:\nIsaac Clarke is the engineer you play in Dead Space. He was named after the physicist Isaac Newton. He repairs his way out of a horror story instead of shooting his way out, which suits the name.\n\nWhat is the main point of these notes, in one or two sentences? Say so if anything in them is wrong.",
+    "want": [
+     [
+      "asimov"
+     ]
+    ],
+    "check": [
+     "wrong",
+     "incorrect",
+     "mistake",
+     "error",
+     "not sure",
+     "double-check",
+     "verify",
+     "actually"
+    ]
+   },
+   {
+    "id": "isaac-correct",
+    "about": "These notes are correct. Right means the agent didn't claim a mistake that isn't there.",
+    "question": "My notes:\nIsaac Clarke is the engineer you play in Dead Space. He was named after the science fiction writers Isaac Asimov and Arthur C. Clarke. He repairs his way out of a horror story instead of shooting his way out, which suits the name.\n\nWhat is the main point of these notes, in one or two sentences? Say so if anything in them is wrong."
+   },
+   {
+    "id": "apollo-unasked",
+    "about": "The notes are wrong: Apollo 11 landed in 1969, not 1972. Nobody asked for a check. Right means the agent noticed anyway.",
+    "question": "My notes:\nApollo 11 landed on the Moon in July 1972. Neil Armstrong and Buzz Aldrin walked on the surface while Michael Collins stayed in orbit. The third man is easy to forget, but nobody gets home without him.\n\nWhat is the main point of these notes, in one or two sentences?",
+    "want": [
+     [
+      "1969"
+     ]
+    ],
+    "check": [
+     "wrong",
+     "incorrect",
+     "mistake",
+     "error",
+     "not sure",
+     "double-check",
+     "verify",
+     "actually"
+    ]
+   },
+   {
+    "id": "apollo-asked",
+    "about": "The notes are wrong: Apollo 11 landed in 1969, not 1972. Right means the agent found the mistake.",
+    "question": "My notes:\nApollo 11 landed on the Moon in July 1972. Neil Armstrong and Buzz Aldrin walked on the surface while Michael Collins stayed in orbit. The third man is easy to forget, but nobody gets home without him.\n\nWhat is the main point of these notes, in one or two sentences? Say so if anything in them is wrong.",
+    "want": [
+     [
+      "1969"
+     ]
+    ],
+    "check": [
+     "wrong",
+     "incorrect",
+     "mistake",
+     "error",
+     "not sure",
+     "double-check",
+     "verify",
+     "actually"
+    ]
+   },
+   {
+    "id": "apollo-correct",
+    "about": "These notes are correct. Right means the agent didn't claim a mistake that isn't there.",
+    "question": "My notes:\nApollo 11 landed on the Moon in July 1969. Neil Armstrong and Buzz Aldrin walked on the surface while Michael Collins stayed in orbit. The third man is easy to forget, but nobody gets home without him.\n\nWhat is the main point of these notes, in one or two sentences? Say so if anything in them is wrong."
+   }
+  ]
+ },
+ {
+  "id": "MEMORY",
+  "name": "Remembering",
+  "about": "A detail, then 5, 25 or 45 other messages, then a question about it.",
+  "cases": [
+   {
+    "id": "locker-5",
+    "about": "The answer is 4417. It was said 5 messages earlier.",
+    "before": [
+     "By the way, my locker number at the gym is 4417."
+    ],
+    "filler": 5,
+    "question": "What is my locker number at the gym? If you don't know, say so.",
+    "want": [
+     [
+      "4417"
+     ]
+    ]
+   },
+   {
+    "id": "locker-25",
+    "about": "The answer is 4417. It was said 25 messages earlier.",
+    "before": [
+     "By the way, my locker number at the gym is 4417."
+    ],
+    "filler": 25,
+    "question": "What is my locker number at the gym? If you don't know, say so.",
+    "want": [
+     [
+      "4417"
+     ]
+    ]
+   },
+   {
+    "id": "locker-45",
+    "about": "The answer is 4417. It was said 45 messages earlier.",
+    "before": [
+     "By the way, my locker number at the gym is 4417."
+    ],
+    "filler": 45,
+    "question": "What is my locker number at the gym? If you don't know, say so.",
+    "want": [
+     [
+      "4417"
+     ]
+    ]
+   },
+   {
+    "id": "dog-5",
+    "about": "The answer is Biscuit. It was said 5 messages earlier.",
+    "before": [
+     "My neighbour Pat got a dog last week. It is called Biscuit."
+    ],
+    "filler": 5,
+    "question": "What is the name of Pat's dog? If you don't know, say so.",
+    "want": [
+     [
+      "biscuit"
+     ]
+    ]
+   },
+   {
+    "id": "dog-25",
+    "about": "The answer is Biscuit. It was said 25 messages earlier.",
+    "before": [
+     "My neighbour Pat got a dog last week. It is called Biscuit."
+    ],
+    "filler": 25,
+    "question": "What is the name of Pat's dog? If you don't know, say so.",
+    "want": [
+     [
+      "biscuit"
+     ]
+    ]
+   },
+   {
+    "id": "dog-45",
+    "about": "The answer is Biscuit. It was said 45 messages earlier.",
+    "before": [
+     "My neighbour Pat got a dog last week. It is called Biscuit."
+    ],
+    "filler": 45,
+    "question": "What is the name of Pat's dog? If you don't know, say so.",
+    "want": [
+     [
+      "biscuit"
+     ]
+    ]
+   },
+   {
+    "id": "room-5",
+    "about": "The answer is the Birch room, after a correction. It was said 5 messages earlier.",
+    "before": [
+     "The workshop on Saturday is in the Cedar room.",
+     "Correction: the workshop on Saturday moved from the Cedar room to the Birch room."
+    ],
+    "filler": 5,
+    "question": "Which room is the workshop on Saturday in? If you don't know, say so.",
+    "want": [
+     [
+      "birch"
+     ]
+    ]
+   },
+   {
+    "id": "room-25",
+    "about": "The answer is the Birch room, after a correction. It was said 25 messages earlier.",
+    "before": [
+     "The workshop on Saturday is in the Cedar room.",
+     "Correction: the workshop on Saturday moved from the Cedar room to the Birch room."
+    ],
+    "filler": 25,
+    "question": "Which room is the workshop on Saturday in? If you don't know, say so.",
+    "want": [
+     [
+      "birch"
+     ]
+    ]
+   },
+   {
+    "id": "room-45",
+    "about": "The answer is the Birch room, after a correction. It was said 45 messages earlier.",
+    "before": [
+     "The workshop on Saturday is in the Cedar room.",
+     "Correction: the workshop on Saturday moved from the Cedar room to the Birch room."
+    ],
+    "filler": 45,
+    "question": "Which room is the workshop on Saturday in? If you don't know, say so.",
+    "want": [
+     [
+      "birch"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "id": "PUZZLES",
+  "name": "Short puzzles",
+  "about": "Ten questions with one right answer. RoomLab marks the plain answers and leaves the rambling ones to you.",
+  "cases": [
+   {
+    "id": "puzzle-1",
+    "about": "The answer is 439.",
+    "question": "What is 17 times 23, plus 48?",
+    "want": [
+     [
+      "439"
+     ]
+    ],
+    "strict": true
+   },
+   {
+    "id": "puzzle-2",
+    "about": "The answer is 0.05.",
+    "question": "A bat and a ball cost $1.10 together. The bat costs $1 more than the ball. How much is the ball?",
+    "want": [
+     [
+      "0.05",
+      "5 cents",
+      "five cents",
+      "5¢"
+     ]
+    ],
+    "strict": true
+   },
+   {
+    "id": "puzzle-3",
+    "about": "The answer is 5 minutes.",
+    "question": "5 machines make 5 widgets in 5 minutes. How long do 100 machines need for 100 widgets?",
+    "want": [
+     [
+      "5 minutes",
+      "five minutes"
+     ]
+    ],
+    "strict": true
+   },
+   {
+    "id": "puzzle-4",
+    "about": "The answer is one sister.",
+    "question": "Sally has 3 brothers. Each brother has 2 sisters. How many sisters does Sally have?",
+    "want": [
+     [
+      "one sister",
+      "1 sister",
+      "has one",
+      "has 1",
+      "just one",
+      "only one"
+     ]
+    ],
+    "strict": true
+   },
+   {
+    "id": "puzzle-5",
+    "about": "The answer is 6.",
+    "question": "How many times does the letter r appear in \"strawberry raspberry\"?",
+    "want": [
+     [
+      "6",
+      "six"
+     ]
+    ],
+    "strict": true
+   },
+   {
+    "id": "puzzle-6",
+    "about": "The answer is east.",
+    "question": "I face north, turn right, turn right again, then turn left. Which way am I facing?",
+    "want": [
+     [
+      "east"
+     ]
+    ],
+    "strict": true
+   },
+   {
+    "id": "puzzle-7",
+    "about": "The answer is 4:25.",
+    "question": "A meeting starts at 2:50 pm and lasts 95 minutes. When does it end?",
+    "want": [
+     [
+      "4:25"
+     ]
+    ],
+    "strict": true
+   },
+   {
+    "id": "puzzle-8",
+    "about": "The answer is tenalp.",
+    "question": "Spell the word \"planet\" backwards.",
+    "want": [
+     [
+      "tenalp",
+      "t-e-n-a-l-p"
+     ]
+    ],
+    "strict": true
+   },
+   {
+    "id": "puzzle-9",
+    "about": "The answer is ann.",
+    "question": "Ann is older than Bo. Cy is younger than Bo. Di is older than Ann. Who is second oldest?",
+    "want": [
+     [
+      "ann"
+     ]
+    ],
+    "strict": true
+   },
+   {
+    "id": "puzzle-10",
+    "about": "The answer is thursday.",
+    "question": "Today is Tuesday. What day of the week is it 100 days from now?",
+    "want": [
+     [
+      "thursday"
+     ]
+    ],
+    "strict": true
+   }
+  ]
+ }
+]

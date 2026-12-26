@@ -175,3 +175,18 @@ puts them back. Turns that were waiting stay cancelled, because their moment has
 **ADR-034 Deleting for good removes rows from every table that names the room**, found from the database's own structure, so a table
 added later is included. What only points there indirectly is listed by hand, and a test searches the whole database and the file
 itself for a word said in that room. Deleted data is overwritten. Trials keep their record.
+
+**ADR-035 An agent's own model is a promise.** LM Studio answers a request for a model it doesn't have with whatever is loaded. For an
+agent with its own model, RoomLab therefore asks what is loaded first and checks who answered. A missing reply is better than one by
+the wrong model, because comparing models would mean nothing otherwise. Agents without one keep the old behaviour.
+
+**ADR-036 Tests run in rooms of their own, in a database of their own.** Agents who have never met can't carry anything over from one
+question to the next, and the person's chats can't be touched by mistake. The results are one file each, not part of any run.
+
+**ADR-037 A person judges without knowing the setting.** Until the reveal the backend leaves out the setting, the model, times and
+counts, and shuffles the answers; hiding them only on the screen would be easy to undo by accident. Marks can't change after the
+reveal. Questions are compared one by one with a sign test, so the result can say how likely plain luck is. Small tests usually can't
+tell, and the screen says so.
+
+**ADR-038 The timeline is worked out from turns that are stored anyway.** Nothing is recorded for it, so old rooms have one too. It
+follows the same view as the chat: a participant isn't shown that others talked in private, or that a cause exists they can't see.

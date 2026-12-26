@@ -231,7 +231,7 @@ async fn sharing_a_private_picture_releases_it() {
 #[tokio::test]
 async fn auto_never_sends_pictures_to_another_computer() {
     let (env, _run, _room, stub) = seeing(&[OK]).await;
-    let mut t = roomlab_core::providers::resolve("local/default", &env.e.settings().provider, None, None).unwrap();
+    let mut t = roomlab_core::providers::resolve("local/default", None, &env.e.settings().provider, None, None).unwrap();
     assert!(env.e.can_see(PictureMode::Auto, &t).await, "this server says its model can see");
     // The same willing server, but at an address that isn't this computer.
     t.is_loopback = false;

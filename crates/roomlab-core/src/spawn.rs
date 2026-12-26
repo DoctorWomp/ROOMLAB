@@ -250,6 +250,9 @@ fn try_activate(conn: &Connection, run_id: &str, request_id: &str, from: SpawnSt
         motivation: &req.objective,
         style: "concise",
     });
+    if req.requested_model_route == "room_default_subagent" {
+        prof.model_id = agent::get_profile(conn, run_id, &parent_id)?.model_id;
+    }
     prof.limits.turn_output_tokens = (eff.max_output_tokens_total / eff.max_turns.max(1)).clamp(64, 400);
     agent::create_agent(conn, run_id, &prof, AgentKind::Agent, Some(&parent_id), Some(req.spawn_type))?;
     room::add_member(conn, run_id, &room_id, &child_id, "task_worker", "PARENT_ONLY")?;

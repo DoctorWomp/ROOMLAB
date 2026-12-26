@@ -58,7 +58,7 @@ export interface ShownAttachment { name: string; mime: string; text?: string | n
 export interface AgentSummary {
   id: string; display_name: string; icon: string; kind: string; cognition: Cognition; model_route: string; status: string;
   soma_mode: SomaMode; parent_agent_id?: string | null; spawn_type?: string | null; role: string; queued_jobs: number;
-  running_jobs: number; calls: number; output_tokens: number; demo_turns: number;
+  running_jobs: number; calls: number; output_tokens: number; demo_turns: number; model_id?: string | null;
 }
 
 export interface AgentProfile {
@@ -74,6 +74,39 @@ export interface AgentProfile {
   limits: { turn_output_tokens: number; max_queued_calls: number };
   demo_policy?: string | null;
   thinking?: Thinking | null;
+  /** The agent's own model. Left out: the one chosen in Settings. */
+  model_id?: string | null;
+}
+
+export interface Track { id: string; name: string; icon: string }
+export type ClipState = "SAID" | "QUIET" | "FAILED" | "DROPPED" | "WAITING" | "WRITING";
+export interface Clip {
+  id: string; track: string; asked_ms?: number | null; start_ms?: number | null; end_ms?: number | null; state: ClipState;
+  message_id?: string | null; text?: string | null; private: boolean; blind: boolean; because?: string | null;
+  reason?: string | null; outcome?: string | null; model?: string | null; thinking?: Thinking | null;
+}
+export interface Timeline { tracks: Track[]; clips: Clip[]; now_ms: number; more: boolean }
+
+export type BenchSetting = "NONE" | "THINKING" | "BLIND_FIRST" | "COPY_CHECK" | "SOMA" | "MODEL";
+export type BenchMark = "RIGHT" | "PARTLY" | "UNSURE" | "WRONG" | "CHECK";
+export type BenchStatus = "RUNNING" | "DONE" | "STOPPED" | "FAILED" | "INTERRUPTED";
+export interface BenchPlan { set: string; setting: BenchSetting; agents: number; repeats: number; other_model?: string | null }
+export interface BenchListed { id: string; created_at: string; status: BenchStatus; plan: BenchPlan; arms: string[]; done: number; total: number; revealed: boolean; to_judge: number }
+export interface BenchOverview { sets: { id: string; name: string; about: string; cases: number }[]; tests: BenchListed[]; live?: string | null }
+export interface BenchAnswer {
+  agent_id: string; agent: string; text?: string | null; ms?: number | null; write_ms?: number | null; tokens?: number | null; thinking_tokens?: number | null;
+  model?: string | null; saw_others: number; had_it_in_view?: boolean | null; copied_words?: number | null; auto: BenchMark; mark?: BenchMark | null;
+}
+export interface BenchTrial { n: number; case: string; arm?: number | null; round: number; answers: BenchAnswer[] }
+export interface BenchArm {
+  name: string; expected: number; right: number; partly: number; unsure: number; wrong: number; unjudged: number; silent: number; copied: number;
+  first_ms?: number | null; all_ms?: number | null;
+}
+export interface BenchView {
+  id: string; plan: BenchPlan; app_version: string; created_at: string; finished_at?: string | null; status: BenchStatus; why?: string | null; arms: string[];
+  fixed: Record<string, unknown>; total: number; trials: BenchTrial[]; revealed: boolean; to_judge: number; summary: BenchArm[];
+  verdict?: { first_better: number; second_better: number; same: number; chance: number } | null;
+  cases: { id: string; about: string; before: string[]; filler: number; question: string }[];
 }
 
 export type Thinking = "ON" | "OFF";

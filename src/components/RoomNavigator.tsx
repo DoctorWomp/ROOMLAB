@@ -72,7 +72,7 @@ export default function RoomNavigator(p: {
                   <span className="icon">{m.icon}</span>
                   <span className="grow" style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{m.display_name}</span>
                   {drafting.has(m.agent_id) ? <span className="badge cyan pulse">drafting</span> : a && a.running_jobs > 0 ? <span className="badge cyan">active</span> : a && a.queued_jobs > 0 ? <span className="badge">queued</span> : null}
-                  {m.kind === "HUMAN" ? <span className="badge outline">you</span> : m.kind === "NARRATOR" ? <span className="badge violet">narr.</span> : <CognitionBadge c={m.cognition} route={m.model_route} />}
+                  {m.kind === "HUMAN" ? <span className="badge outline">you</span> : m.kind === "NARRATOR" ? <span className="badge violet">narr.</span> : <CognitionBadge c={m.cognition} route={m.model_route} model={a?.model_id} />}
                 </button>
                 {children(m.agent_id).length > 0 && <div className="faint small" style={{ paddingLeft: 26 }}>▾ sub-agents</div>}
                 {children(m.agent_id).map((c) => (

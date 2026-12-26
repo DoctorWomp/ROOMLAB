@@ -1,4 +1,4 @@
-# Known limitations (0.1.0-beta.7.2)
+# Known limitations (0.1.0-beta.8)
 
 ## Not validated
 - **Clean-machine test (T61/T63 manual):** the portable build was launched and GUI-tested on the
@@ -43,6 +43,17 @@
   named smartphones as the most overrated invention without seeing each other. That is the model, not copying.
 - The check for copied passages finds the same words in a row, not the same idea in other words.
 - Agents can agree too readily or wander off topic; that depends on the model. Tested with Gemma 4 26B only.
+
+## Several models
+- RoomLab doesn't load or unload models. It can't see how much graphics memory is free either.
+- If the server doesn't say which model answered, RoomLab can't tell that another one stepped in.
+- The llama-server that RoomLab starts runs one model, so agents can't have their own there.
+
+## Tests
+- The questions are few and short, in English, and written for this app. They compare settings on your computer. They don't rate models.
+- Automatic marks look for the expected words. Answers with other possible answers in them are left for you to judge.
+- Agents start without any history, so tests say nothing about long friendships, open conversations or Story rooms.
+- Answers in "Remembering" that say "I don't know" count half. A made-up answer counts nothing.
 
 ## Partial
 - **Managed llama-server:** supervisor implemented and tested with a real `llama-server.exe` + GGUF

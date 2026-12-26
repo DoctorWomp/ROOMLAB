@@ -80,8 +80,9 @@ export function StatusDot({ status }: { status: string }) {
   return <span className={`dot ${c}`} role="img" aria-label={status.toLowerCase()} title={status} />;
 }
 
-export function CognitionBadge({ c, route }: { c: string; route: string }) {
+export function CognitionBadge({ c, route, model }: { c: string; route: string; model?: string | null }) {
   if (c === "L0_SCRIPTED") return <span className="badge amber" title="DEMO: plays fixed, scripted lines. It can't think, see pictures or read files.">DEMO</span>;
+  if (model) return <span className="badge cyan" title={`${c}, with its own model: ${model}`} style={{ maxWidth: 130 }}><span className="ellipsis">{model}</span></span>;
   return <span className="badge cyan" title={`Model-backed (${c}) via ${route}`}>{c.split("_")[0]} · model</span>;
 }
 

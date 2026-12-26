@@ -92,6 +92,10 @@ pub struct StubLog {
     pub hold_from: Arc<AtomicUsize>,
     /// Answer this many chat calls with a server error first.
     pub fail_next: Arc<AtomicUsize>,
+    /// Answer as this model, whichever was asked for.
+    pub answers_as: Arc<Mutex<Option<String>>>,
+    /// Fail every request for this model.
+    pub broken_model: Arc<Mutex<Option<String>>>,
     current: Arc<AtomicUsize>,
     calls: Arc<AtomicUsize>,
 }
@@ -197,11 +201,21 @@ pub async fn start_stub(replies: Vec<String>, chunk_delay_ms: u64) -> Stub {
                     let _ = sock.write_all(format!("HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}", b.len()).as_bytes()).await;
                     return;
                 }
+                let broken = log.broken_model.lock().unwrap().clone();
+                if broken.is_some_and(|m| body.contains(&format!("\"model\":\"{m}\""))) {
+                    let _ = sock.write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 6\r\nConnection: close\r\n\r\nbroken").await;
+                    return;
+                }
                 if log.fail_next.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() {
                     let b = r#"{"error":"Model reloaded."}"#;
                     let _ = sock.write_all(format!("HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}", b.len()).as_bytes()).await;
                     return;
                 }
+                // LM Studio lets the loaded model answer for one it doesn't have, and names it.
+                let model = match log.answers_as.lock().unwrap().clone() {
+                    Some(m) => m,
+                    None => serde_json::from_str::<serde_json::Value>(&body).ok().and_then(|b| b["model"].as_str().map(String::from)).unwrap_or_default(),
+                };
                 let idx = log.calls.fetch_add(1, Ordering::SeqCst);
                 let text = replies.get(idx).or(replies.last()).cloned().unwrap_or_default();
                 let (text, finish) = if text == ONLY_THINKS { (String::new(), "length") } else { (text, "stop") };
@@ -211,7 +225,7 @@ pub async fn start_stub(replies: Vec<String>, chunk_delay_ms: u64) -> Stub {
                     tokio::time::sleep(Duration::from_millis(5)).await;
                 }
                 if body.contains("\"stream\":false") {
-                    let j = serde_json::json!({"model": "stub-model", "choices": [{"message": {"role": "assistant", "content": text}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 50, "completion_tokens": 10}}).to_string();
+                    let j = serde_json::json!({"model": model, "choices": [{"message": {"role": "assistant", "content": text}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 50, "completion_tokens": 10}}).to_string();
                     let resp = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{j}", j.len());
                     let _ = sock.write_all(resp.as_bytes()).await;
                 } else {
@@ -219,7 +233,7 @@ pub async fn start_stub(replies: Vec<String>, chunk_delay_ms: u64) -> Stub {
                     let chars: Vec<char> = text.chars().collect();
                     for chunk in chars.chunks(6) {
                         let s: String = chunk.iter().collect();
-                        let ev = serde_json::json!({"model": "stub-model", "choices": [{"delta": {"content": s}, "finish_reason": null}]});
+                        let ev = serde_json::json!({"model": model, "choices": [{"delta": {"content": s}, "finish_reason": null}]});
                         if sock.write_all(format!("data: {ev}\n\n").as_bytes()).await.is_err() {
                             break;
                         }
@@ -228,7 +242,7 @@ pub async fn start_stub(replies: Vec<String>, chunk_delay_ms: u64) -> Stub {
                             tokio::time::sleep(Duration::from_millis(chunk_delay_ms)).await;
                         }
                     }
-                    let fin = serde_json::json!({"model": "stub-model", "choices": [{"delta": {}, "finish_reason": finish}], "usage": {"prompt_tokens": 120, "completion_tokens": (chars.len() / 4).max(1)}});
+                    let fin = serde_json::json!({"model": model, "choices": [{"delta": {}, "finish_reason": finish}], "usage": {"prompt_tokens": 120, "completion_tokens": (chars.len() / 4).max(1)}});
                     let _ = sock.write_all(format!("data: {fin}\n\ndata: [DONE]\n\n").as_bytes()).await;
                 }
                 log.current.fetch_sub(1, Ordering::SeqCst);

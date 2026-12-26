@@ -367,9 +367,9 @@ impl Engine {
 
     pub fn agent_inspector(&self, run_id: &str, agent_id: &str) -> Result<AgentInspector> {
         let op = self.view_role() == ViewRole::Operator;
-        let sees = self.model_sees();
         self.read(|c| {
             let profile = agent::get_profile(c, run_id, agent_id)?;
+            let sees = self.model_sees(profile.model_id.as_deref());
             let version: i64 = c.query_row("SELECT version FROM agent_profiles WHERE run_id=?1 AND agent_id=?2", params![run_id, agent_id], |r| r.get(0))?;
             let summary = agent::list_agents(c, run_id)?.into_iter().find(|a| a.id == agent_id);
             let rooms = room::rooms_of_agent(c, run_id, agent_id)?;

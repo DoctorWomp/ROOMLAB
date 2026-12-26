@@ -33,7 +33,8 @@ pub fn authorize_endpoint(cfg: &ProviderConfig) -> Result<()> {
 }
 
 /// Resolve a logical model route to a concrete endpoint. Never substitutes silently (§14.5).
-pub fn resolve(route_id: &str, cfg: &ProviderConfig, api_key: Option<String>, managed_base: Option<String>) -> Result<Target> {
+/// `own` is the model the agent has for itself, instead of the one in the settings.
+pub fn resolve(route_id: &str, own: Option<&str>, cfg: &ProviderConfig, api_key: Option<String>, managed_base: Option<String>) -> Result<Target> {
     if route_id == "demo" {
         return reject(ReasonCode::ModelUnavailable, "route 'demo' has no model");
     }
@@ -42,7 +43,10 @@ pub fn resolve(route_id: &str, cfg: &ProviderConfig, api_key: Option<String>, ma
         ProviderKind::ManagedLocal => managed_base.ok_or_else(|| CoreError::Rejected { code: ReasonCode::ModelUnavailable, message: "Managed llama-server is not running.".into() })?,
         _ => cfg.base_url.clone(),
     };
-    let model = cfg.model_id.clone().filter(|m| !m.is_empty()).ok_or_else(|| CoreError::Rejected { code: ReasonCode::ModelUnavailable, message: "No model selected. Pick one in Settings → Inference.".into() })?;
+    if let Some(m) = own.filter(|m| cfg.provider_kind == ProviderKind::ManagedLocal && cfg.model_id.as_deref() != Some(m)) {
+        return reject(ReasonCode::ModelUnavailable, format!("this agent has its own model, “{m}”, but the llama-server RoomLab started runs only one model. Set the agent's model to “Same as Settings”, or connect LM Studio or Ollama."));
+    }
+    let model = own.map(String::from).or_else(|| cfg.model_id.clone()).filter(|m| !m.is_empty()).ok_or_else(|| CoreError::Rejected { code: ReasonCode::ModelUnavailable, message: "No model selected. Pick one in Settings → Inference.".into() })?;
     let probe = ProviderConfig { base_url: base.clone(), ..cfg.clone() };
     if cfg.provider_kind != ProviderKind::ManagedLocal {
         authorize_endpoint(&probe).map_err(|e| CoreError::Rejected { code: ReasonCode::ModelUnavailable, message: e.to_string() })?;

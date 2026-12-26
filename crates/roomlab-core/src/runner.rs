@@ -77,6 +77,16 @@ pub struct JobReport {
     pub detail: String,
 }
 
+/// What to do with the turns that are waiting when a reply fails.
+#[derive(Clone, Copy)]
+enum Others<'a> {
+    Keep,
+    /// The server is gone: nobody would get an answer.
+    SetAside,
+    /// Only this model fails; agents with another one carry on.
+    SetAsideFor(&'a str),
+}
+
 /// The receipt of the reply being written, and where it is kept.
 struct Note<'a> {
     run_id: &'a str,
@@ -201,16 +211,22 @@ impl Engine {
         Ok(JobReport { job_id: job.job_id.clone(), agent_id: job.agent_id.clone(), room_id: job.room_id.clone(), outcome: outcome.as_str(), model_id: None, accepted, detail })
     }
 
-    fn fail_model_job(&self, run_id: &str, job: &Job, agent_name: &str, why: &str, cancel_others: bool) -> Result<JobReport> {
+    fn fail_model_job(&self, run_id: &str, job: &Job, agent_name: &str, why: &str, others: Others) -> Result<JobReport> {
         let before = self.read(|c| events::current_seq(c, run_id))?;
         self.tx(|c| {
             events::append(c, run_id, NewEvent::new(EventType::InferenceFailed, OriginKind::System, "gateway", AudienceScope::OperatorOnly, json!({"job_id": job.job_id, "agent_id": job.agent_id, "error": why})).room(&job.room_id))?;
+            let only = match others {
+                Others::Keep => Some(None),
+                Others::SetAside => None,
+                Others::SetAsideFor(model) => Some(Some(model)),
+            };
             let mut n = 0;
-            if cancel_others {
+            if only != Some(None) {
                 n = c.execute(
                     "UPDATE jobs SET status='CANCELLED', outcome=?3, finished_wall_ms=?2 WHERE run_id=?1 AND status='QUEUED'
-                     AND agent_id IN (SELECT id FROM agents WHERE run_id=?1 AND cognition != 'L0_SCRIPTED')",
-                    params![run_id, now_ms(), scheduler::MODEL_UNAVAILABLE],
+                     AND agent_id IN (SELECT a.id FROM agents a LEFT JOIN agent_profiles p ON p.run_id=a.run_id AND p.agent_id=a.id
+                                      WHERE a.run_id=?1 AND a.cognition != 'L0_SCRIPTED' AND (?4 IS NULL OR COALESCE(json_extract(p.profile_json,'$.model_id'),?5)=?4))",
+                    params![run_id, now_ms(), scheduler::MODEL_UNAVAILABLE, only.flatten(), self.settings().provider.model_id],
                 )?;
             }
             comms::post(c, run_id, PostSpec {
@@ -374,16 +390,28 @@ impl Engine {
             }
         };
         let key = if s.provider.provider_kind == ProviderKind::ManagedLocal { managed_key } else { self.secret("provider") };
-        let mut target = match providers::resolve(&agent.model_route, &s.provider, key, managed_base) {
+        let own = self.read(|c| crate::agent::get_profile(c, run_id, &agent.id))?.model_id;
+        let mut target = match providers::resolve(&agent.model_route, own.as_deref(), &s.provider, key, managed_base) {
             Ok(t) => t,
             Err(e) => {
                 let msg = match &e {
                     CoreError::Rejected { message, .. } => message.clone(),
                     other => other.to_string(),
                 };
-                return self.fail_model_job(run_id, job, &agent.display_name, &msg, false);
+                return self.fail_model_job(run_id, job, &agent.display_name, &msg, Others::Keep);
             }
         };
+        // Asked for a model it doesn't have, LM Studio lets another one answer. An agent that has its
+        // own model must never speak through someone else's.
+        let offered = match &own {
+            Some(_) => self.unless_cancelled(turn, openai_compat::list_models(&target.endpoint)).await?.ok().map(|v| v.into_iter().map(|m| m.id).collect::<Vec<_>>()),
+            None => None,
+        };
+        if let Some(have) = offered.as_ref().filter(|have| !have.contains(&target.model_id)) {
+            let have = if have.is_empty() { "no model".into() } else { have.join(", ") };
+            let msg = format!("its own model, “{}”, isn't loaded. The server has {have}. Load it there, or give the agent another model.", target.model_id);
+            return self.fail_model_job(run_id, job, &agent.display_name, &msg, Others::Keep);
+        }
         let plain_ok = self.read(|c| room::room_settings(c, run_id, &job.room_id))?.plain_text_as_speak;
         let first = self.read(|c| context::build(c, run_id, &agent.id, &job.room_id, Some(job)))?;
         let mut wanted = first.pictures;
@@ -507,6 +535,10 @@ impl Engine {
             }
         };
         on_draft(DraftUpdate { done: true, ..base.clone() });
+        let res = res.and_then(|r| match (&r.model, &offered) {
+            (Some(m), Some(have)) if *m != target.model_id && have.contains(m) => Err(CoreError::Provider(format!("the server let “{m}” answer instead of this agent's own model, “{}”", target.model_id))),
+            _ => Ok(r),
+        });
         let mut res = match res {
             Ok(r) => r,
             Err(CoreError::Cancelled) => return Err(CoreError::Cancelled),
@@ -518,15 +550,19 @@ impl Engine {
                     Ok(())
                 })?;
                 // One bad reply shouldn't cost the others their turn, unless the next one failed as well.
-                let again = self.failures.fetch_add(1, Ordering::SeqCst) > 0;
-                return self.fail_model_job(run_id, job, &agent.display_name, &e.to_string(), again || openai_compat::is_down(&e));
+                let others = match self.note_answer(&target.model_id, true) {
+                    _ if openai_compat::is_down(&e) => Others::SetAside,
+                    true => Others::SetAsideFor(&target.model_id),
+                    false => Others::Keep,
+                };
+                return self.fail_model_job(run_id, job, &agent.display_name, &e.to_string(), others);
             }
         };
         if res.cancelled {
             return Err(CoreError::Cancelled);
         }
         note.receipt.ended(if ran_out(&res) { "used up its limit thinking, without an answer" } else { "answered" });
-        self.failures.store(0, Ordering::SeqCst);
+        self.note_answer(&target.model_id, false);
         if spent > 0 {
             res.usage.completion_tokens = Some(spent + res.usage.completion_tokens.unwrap_or_else(|| estimate_tokens(&res.text)));
         }

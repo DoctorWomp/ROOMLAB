@@ -215,7 +215,7 @@ export default function App() {
           {isPlayback && <div className="banner playback">PLAYBACK run — recorded events only. No model calls, no new actions.</div>}
           {boot.notice && <div className="banner info">{boot.notice}</div>}
           {view === "observatory" ? (
-            <Observatory runId={runId} rooms={rooms} agents={agents} viewRole={viewRole} tick={tick} />
+            <Observatory runId={runId} rooms={rooms} roomId={roomId} agents={agents} provider={provider} viewRole={viewRole} tick={tick} />
           ) : room ? (
             <>
               <div className="room-head">
@@ -285,7 +285,7 @@ export default function App() {
       {dialog === "diagnostics" && <Diagnostics onClose={() => setDialog(null)} />}
       {dialog === "about" && <About boot={boot} onClose={() => setDialog(null)} />}
       {dialog && typeof dialog === "object" && "foundry" in dialog && (
-        <AgentFoundry runId={runId} rooms={rooms} agentId={dialog.foundry} onClose={() => setDialog(null)} onSaved={() => { setDialog(null); setTick((x) => x + 1); }} />
+        <AgentFoundry runId={runId} rooms={rooms} roomId={roomId} agents={agents} agentId={dialog.foundry} provider={provider} onClose={() => setDialog(null)} onSaved={() => { setDialog(null); setTick((x) => x + 1); }} />
       )}
       {dialog === "you" && you && <EditYou you={you} onClose={() => setDialog(null)} onSaved={() => { setDialog(null); setTick((x) => x + 1); }} />}
       {/* Last, so a question lies on top of the dialog that asks it. */}

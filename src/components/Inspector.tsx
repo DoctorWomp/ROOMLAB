@@ -37,7 +37,7 @@ export default function Inspector(p: { runId: string; agentId: string; rooms: Ro
       </div>
       <div className="row small">
         <StatusDot status={s.status ?? "ACTIVE"} /> {s.status}
-        {!human && <CognitionBadge c={prof.cognition} route={prof.model_route} />}
+        {!human && <CognitionBadge c={prof.cognition} route={prof.model_route} model={prof.model_id} />}
         <span className="badge">route: {prof.model_route}</span>
         <span className="badge violet">SOMA {prof.soma_mode}</span>
         {s.parent_agent_id && <span className="badge outline">child of {s.parent_agent_id}</span>}

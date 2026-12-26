@@ -1,4 +1,14 @@
-# RoomLab 0.1.0-beta.7.2 — release notes
+# RoomLab 0.1.0-beta.8 — release notes
+
+- Give an agent its own model: Edit agent → Model. Load both models in LM Studio first.
+- A new agent now appears in the room you are in. **＋ agent** also adds agents you already have, for example ones that seemed lost.
+- 🔭 Observatory → **Tests**: ask the same questions with one setting on and off, and see whether it makes a difference.
+- 🔭 Observatory → **Timeline**: each agent's turns on its own track.
+
+Update the same way as described for beta.2 below. The database doesn't change. If you give an agent its own model and then go back
+to an older version, that version can't read the agent. Set it to "Same as Settings" first.
+
+# 0.1.0-beta.7.2
 
 - Story rooms: type "go to the great hall" to move there.
 - Story map: participant view shows only the places you have seen. Hidden places are no longer given away.

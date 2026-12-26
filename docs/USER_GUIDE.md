@@ -55,8 +55,12 @@ A worker that answers only to its parent can't be messaged privately, because it
   connected. The notice above the chat switches the room's scripted agents to your model.
 - **L1 reactive:** model is called only when the agent is mentioned, messaged directly or briefed.
 - **L2 agentic:** model also gets group turns.
-Create/edit in the **Agent Foundry** (＋ agent / Edit). Description detail and behavioural rigidity
+Create/edit in the **Agent Foundry** (＋ agent / Edit). A new agent joins the room you are in, unless you choose others. At the top
+you can also add agents you already have. Story rooms have a fixed cast. Description detail and behavioural rigidity
 are separate controls. **Icon:** pick one from the list, or click the box and press Windows + . for every emoji.
+**Model:** leave it on "Same as Settings", or choose one just for this agent. The list shows what your model server offers now, so
+load the model there first. Every model takes graphics memory, and a large context takes more: with two models, 16,000 to 32,000
+tokens of context each is plenty for RoomLab. If the model isn't loaded, the agent says nothing and a notice explains why.
 Allowed actions are explicit grants — org rank grants nothing.
 Suspend makes an agent dormant (no compute; it still receives messages and wakes with that history).
 
@@ -97,6 +101,20 @@ the run contaminated.
 
 Events (filterable, expandable JSON), Who knows what, Manifest, Playback (slider; no model calls),
 Metrics (measured p50/p95 from real calls only), Export/Import, Director (journaled interventions).
+
+**Timeline** shows a room as tracks, one per agent. A block is a turn, as long as the agent worked on it; the thin line before it is
+waiting. Click a block to see what was said, what set it off and what it set off. Pauses over 15 seconds are shortened. It shows the
+newest 400 turns, and in participant view only what you could see.
+
+**Tests** compares two settings, or two models, with the same questions.
+1. Choose the questions, what to compare, how many agents per room and how many rounds. Then Start. It shows how long is left, and
+   you can stop it. It uses your model all the while, so chatting meanwhile makes the times unfair.
+2. RoomLab marks answers it can check. The others you judge: right, partly, doesn't know or wrong. You can't see which setting an
+   answer had, and you can correct RoomLab's marks.
+3. **Show which is which** ends the judging and shows the result, and how often luck alone would split the answers like that. With one
+   round it is nearly always luck. Three to five rounds say much more.
+
+Questions about **remembering** ask for a detail after 5, 25 or 45 other messages. An agent sees its 30 most recent ones.
 
 ## How agents answer, and what they saw
 

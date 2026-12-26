@@ -21,6 +21,8 @@ pub struct DataPaths {
     pub runs: PathBuf,
     pub exports: PathBuf,
     pub logs: PathBuf,
+    /// Results of the test bench. The rooms it uses are made here too, and removed afterwards.
+    pub tests: PathBuf,
     /// Set when the portable folder was not writable and a fallback was chosen.
     pub notice: Option<String>,
     pub portable: bool,
@@ -39,11 +41,12 @@ impl DataPaths {
             runs: data.join("runs"),
             exports: root.join("exports"),
             logs: root.join("logs"),
+            tests: data.join("tests"),
             data,
             notice,
             portable,
         };
-        for d in [&p.data, &p.agents, &p.rooms, &p.knowledge, &p.attachments, &p.runs, &p.exports, &p.logs] {
+        for d in [&p.data, &p.agents, &p.rooms, &p.knowledge, &p.attachments, &p.runs, &p.exports, &p.logs, &p.tests] {
             fs::create_dir_all(d)?;
         }
         Ok(p)

@@ -10,10 +10,10 @@ use roomlab_core::contracts::*;
 use roomlab_core::experiments::{self, DirectorChange, ExportKind};
 use roomlab_core::providers::{self, managed_llama, openai_compat};
 use roomlab_core::runner::MAX_PARALLEL;
-use roomlab_core::{agent, attachments, crucible, events, knowledge, org, room, scenarios, scheduler, spawn, trash, CoreError, Engine, ViewRole, HUMAN_ID};
+use roomlab_core::{agent, attachments, bench, crucible, events, knowledge, org, room, scenarios, scheduler, spawn, trash, CoreError, Engine, ViewRole, HUMAN_ID};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::AppState;
 
@@ -636,19 +636,11 @@ fn agent_inspector(state: State<'_, AppState>, run_id: String, agent_id: String)
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn create_agent(app: AppHandle, state: State<'_, AppState>, run_id: String, profile: AgentProfile, room_ids: Vec<String>) -> R<()> {
+fn create_agent(app: AppHandle, state: State<'_, AppState>, run_id: String, profile: AgentProfile, room_ids: Vec<String>) -> R<String> {
     ident(&run_id)?;
-    let e = eng(&state);
-    e.tx(|c| {
-        agent::create_agent(c, &run_id, &profile, AgentKind::Agent, None, None)?;
-        for r in &room_ids {
-            room::add_member(c, &run_id, r, &profile.agent_id, "member", "ROOM")?;
-        }
-        Ok(())
-    })
-    .map_err(e2s)?;
+    let id = eng(&state).tx(|c| agent::create_in_rooms(c, &run_id, &profile, &room_ids)).map_err(e2s)?;
     changed(&app, &state, &run_id, "agent");
-    Ok(())
+    Ok(id)
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -656,16 +648,20 @@ fn update_agent(app: AppHandle, state: State<'_, AppState>, run_id: String, prof
     ident(&run_id)?;
     let e = eng(&state);
     let controlled = is_controlled(&e, &run_id);
-    let v = e
+    let (v, other_model) = e
         .tx(|c| {
             let before = agent::get_profile(c, &run_id, &profile.agent_id)?;
             let v = agent::update_agent(c, &run_id, &profile)?;
             if controlled {
                 experiments::record_intervention(c, &run_id, HUMAN_ID, &format!("agent {} edited during controlled run", profile.agent_id), &serde_json::to_value(&before)?, &serde_json::to_value(&profile)?, false)?;
             }
-            Ok(v)
+            Ok((v, before.model_id != profile.model_id))
         })
         .map_err(e2s)?;
+    // What the old model failed to answer is worth asking the new one.
+    if other_model {
+        e.retry_lost(&run_id).map_err(e2s)?;
+    }
     changed(&app, &state, &run_id, "agent");
     Ok(v)
 }
@@ -719,7 +715,7 @@ fn set_membership(app: AppHandle, state: State<'_, AppState>, run_id: String, ro
     ident(&room_id)?;
     ident(&agent_id)?;
     let e = eng(&state);
-    e.tx(|c| if member { room::add_member(c, &run_id, &room_id, &agent_id, "member", "ROOM") } else { room::remove_member(c, &run_id, &room_id, &agent_id) }).map_err(e2s)?;
+    e.tx(|c| if member { agent::join_room(c, &run_id, &room_id, &agent_id) } else { room::remove_member(c, &run_id, &room_id, &agent_id) }).map_err(e2s)?;
     changed(&app, &state, &run_id, "membership");
     Ok(())
 }
@@ -972,6 +968,107 @@ fn import_run(app: AppHandle, state: State<'_, AppState>, bundle_text: String) -
     Ok(id)
 }
 
+/// The room as tracks of turns.
+#[tauri::command(rename_all = "snake_case")]
+fn timeline(state: State<'_, AppState>, run_id: String, room_id: String) -> R<roomlab_core::timeline::Timeline> {
+    ident(&run_id)?;
+    ident(&room_id)?;
+    eng(&state).timeline(&run_id, &room_id).map_err(e2s)
+}
+
+// ───────────────────────────── Test bench ─────────────────────────────
+
+fn live_test(s: &State<'_, AppState>) -> Option<String> {
+    s.bench.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|l| l.id.clone())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn bench_overview(state: State<'_, AppState>) -> R<Value> {
+    let live = live_test(&state);
+    let sets: Vec<Value> = bench::sets().iter().map(|s| json!({"id": s.id, "name": s.name, "about": s.about, "cases": s.cases.len()})).collect();
+    let tests = bench::list(&state.engine.paths, live.as_deref()).map_err(e2s)?;
+    Ok(json!({"sets": sets, "tests": tests, "live": live}))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn bench_start(app: AppHandle, state: State<'_, AppState>, plan: bench::Plan) -> R<String> {
+    let e = eng(&state);
+    let set = e.settings();
+    let (mut provider, mut key) = (set.provider.clone(), e.secret("provider"));
+    if provider.provider_kind == ProviderKind::ManagedLocal {
+        let mut g = e.managed.lock().await;
+        let Some((url, k)) = g.as_mut().and_then(|m| m.is_running().then(|| (m.base_url(), m.api_key.clone()))) else { return Err("the managed llama-server is not running".into()) };
+        (provider.base_url, key) = (url, Some(k));
+    }
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let session = {
+        let mut live = state.bench.lock().unwrap_or_else(|e| e.into_inner());
+        if live.is_some() {
+            return Err("a test is already running".into());
+        }
+        let s = bench::plan(&e.paths, plan, &provider, set.soma_default != "OFF").map_err(e2s)?;
+        *live = Some(crate::LiveTest { id: s.id.clone(), stop: stop.clone() });
+        s
+    };
+    let id = session.id.clone();
+    if provider.provider_kind == ProviderKind::ManagedLocal {
+        provider.provider_kind = ProviderKind::LocalConnected;
+    }
+    tauri::async_runtime::spawn(async move {
+        let tell = |_: usize| {
+            let _ = app.emit("roomlab://changed", json!({"reason": "test"}));
+        };
+        if let Err(err) = bench::run(&e.paths, session, provider, key, &stop, &tell).await {
+            roomlab_core::redact::log_line(&e.paths.logs, &e.secret_values(), &format!("test bench: {err}"));
+            let _ = app.emit("roomlab://error", format!("the test could not go on: {err}"));
+        }
+        *app.state::<AppState>().bench.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        tell(0);
+    });
+    Ok(id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn bench_stop(state: State<'_, AppState>) {
+    if let Some(l) = state.bench.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        l.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn bench_get(state: State<'_, AppState>, id: String) -> R<bench::SessionView> {
+    ident(&id)?;
+    bench::load(&state.engine.paths, &id, live_test(&state).as_deref()).map(bench::view).map_err(e2s)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn bench_judge(state: State<'_, AppState>, id: String, trial: usize, agent_id: String, mark: Option<bench::Mark>) -> R<bench::SessionView> {
+    ident(&id)?;
+    bench::judge(&state.engine.paths, &id, live_test(&state).as_deref(), trial, &agent_id, mark).map(bench::view).map_err(e2s)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn bench_reveal(state: State<'_, AppState>, id: String) -> R<bench::SessionView> {
+    ident(&id)?;
+    bench::reveal(&state.engine.paths, &id, live_test(&state).as_deref()).map(bench::view).map_err(e2s)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn bench_delete(state: State<'_, AppState>, id: String) -> R<()> {
+    ident(&id)?;
+    bench::delete(&state.engine.paths, &id, live_test(&state).as_deref()).map_err(e2s)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn bench_report(state: State<'_, AppState>, id: String) -> R<String> {
+    ident(&id)?;
+    let p = &state.engine.paths;
+    let text = bench::load(p, &id, live_test(&state).as_deref()).and_then(|s| bench::report(&s)).map_err(e2s)?;
+    let path = p.exports.join(format!("{id}.md"));
+    std::fs::write(&path, text).map_err(|x| x.to_string())?;
+    Ok(path.display().to_string())
+}
+
 #[tauri::command(rename_all = "snake_case")]
 fn playback(state: State<'_, AppState>, run_id: String, upto_seq: i64) -> R<Value> {
     ident(&run_id)?;
@@ -1002,8 +1099,11 @@ fn compiled_prompt(state: State<'_, AppState>, run_id: String, agent_id: String,
     ident(&room_id)?;
     let e = eng(&state);
     e.require_operator().map_err(e2s)?;
-    let sees = e.model_sees();
-    e.read(|c| roomlab_core::context::preview(c, &run_id, &agent_id, &room_id, sees)).map_err(e2s)
+    e.read(|c| {
+        let sees = e.model_sees(agent::get_profile(c, &run_id, &agent_id)?.model_id.as_deref());
+        roomlab_core::context::preview(c, &run_id, &agent_id, &room_id, sees)
+    })
+    .map_err(e2s)
 }
 
 // ───────────────────────────── Knowledge ─────────────────────────────
@@ -1126,8 +1226,9 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Syn
         list_spawns, decide_spawn, stop_child, operator_spawn, org_graph, org_edit, human_action,
         story_view, story_tick,
         crucible_start, crucible_cases, crucible_export, intent_seal, intent_reveal,
-        list_events, knowledge_matrix, world_truth, export_run, export_room_log, reply_receipt, import_run, playback, director_edit, compiled_prompt,
+        list_events, knowledge_matrix, world_truth, export_run, export_room_log, reply_receipt, import_run, playback, timeline, director_edit, compiled_prompt,
         share_message, set_note_public, knowledge_add, knowledge_list, knowledge_search_as, acl_grant,
+        bench_overview, bench_start, bench_stop, bench_get, bench_judge, bench_reveal, bench_delete, bench_report,
         diagnostics, open_folder
     ]
 }

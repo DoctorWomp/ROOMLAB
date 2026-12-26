@@ -69,6 +69,7 @@ pub fn profile_from_seed(s: &ProfileSeed) -> AgentProfile {
         limits: LimitsSpec { turn_output_tokens: 200, max_queued_calls: 1 },
         demo_policy: s.demo_policy.map(|d| d.to_string()),
         thinking: None,
+        model_id: None,
     }
 }
 
@@ -95,6 +96,9 @@ pub fn validate_profile(p: &AgentProfile) -> Result<()> {
     }
     if p.cognition.uses_model() && p.model_route == "demo" {
         return bad("model-backed cognition requires a non-demo model route");
+    }
+    if p.model_id.as_deref().is_some_and(|m| m.trim().is_empty() || m.len() > 200 || m.chars().any(char::is_control)) {
+        return bad("the agent's own model must be a model name of at most 200 characters");
     }
     if !p.cognition.uses_model() && p.demo_policy.is_none() {
         return bad("L0 scripted agents need a demo policy");
@@ -148,6 +152,54 @@ pub fn create_agent(conn: &Connection, run_id: &str, p: &AgentProfile, kind: Age
     Ok(())
 }
 
+/// An agent the person makes, put into these rooms. Without an id it gets a free one from its name, so
+/// the name of a deleted agent can be used again; the new one is a different agent and knows nothing of it.
+pub fn create_in_rooms(conn: &Connection, run_id: &str, p: &AgentProfile, rooms: &[String]) -> Result<String> {
+    let mut p = p.clone();
+    let name = p.display_name.trim().to_string();
+    let same: Option<String> = list_agents(conn, run_id)?.into_iter().find(|a| a.status != AgentStatus::Archived.as_str() && a.display_name.to_lowercase() == name.to_lowercase()).map(|a| a.display_name);
+    if let Some(n) = same {
+        return Err(CoreError::Invalid(format!("there is already someone called {n}. Choose another name, or add {n} to the room")));
+    }
+    if p.agent_id.trim().is_empty() {
+        let mut base = String::new();
+        for c in name.to_lowercase().chars() {
+            match c {
+                'a'..='z' | '0'..='9' | '-' => base.push(c),
+                _ if !base.is_empty() && !base.ends_with('_') => base.push('_'),
+                _ => {}
+            }
+        }
+        base.truncate(40);
+        let base = Some(base.trim_matches('_')).filter(|b| !b.is_empty()).unwrap_or("agent");
+        let mut id = base.to_string();
+        let mut n = 2;
+        while auth::load_agent(conn, run_id, &id)?.is_some() {
+            id = format!("{base}_{n}");
+            n += 1;
+        }
+        p.agent_id = id;
+    }
+    p.knowledge.private_namespace = format!("agent/{}/private", p.agent_id);
+    p.knowledge.readable_mounts = vec![p.knowledge.private_namespace.clone()];
+    create_agent(conn, run_id, &p, AgentKind::Agent, None, None)?;
+    for r in rooms {
+        join_room(conn, run_id, r, &p.agent_id)?;
+    }
+    Ok(p.agent_id)
+}
+
+/// Put an agent into a room it isn't in yet.
+pub fn join_room(conn: &Connection, run_id: &str, room_id: &str, agent_id: &str) -> Result<()> {
+    if auth::require_agent(conn, run_id, agent_id)?.status == AgentStatus::Archived {
+        return Err(CoreError::Invalid("this agent was deleted".into()));
+    }
+    if crate::room::room_kind(conn, run_id, room_id)? == RoomKind::Story {
+        return Err(CoreError::Invalid("a Story room has a fixed cast: an agent added to it would have no place in its world".into()));
+    }
+    crate::room::add_member(conn, run_id, room_id, agent_id, "member", "ROOM")
+}
+
 /// Edit preserves the stable agent_id (T13); bumps the profile version.
 pub fn update_agent(conn: &Connection, run_id: &str, p: &AgentProfile) -> Result<i64> {
     validate_profile(p)?;
@@ -172,7 +224,7 @@ pub fn update_agent(conn: &Connection, run_id: &str, p: &AgentProfile) -> Result
         run_id,
         NewEvent::new(EventType::AgentUpdated, OriginKind::Human, crate::HUMAN_ID, AudienceScope::OperatorOnly, json!({
             "agent_id": p.agent_id, "version": v, "previous_name": existing.display_name, "display_name": p.display_name,
-            "cognition": p.cognition, "model_route": p.model_route, "soma_mode": p.soma_mode
+            "cognition": p.cognition, "model_route": p.model_route, "model_id": p.model_id, "soma_mode": p.soma_mode
         })),
     )?;
     Ok(v)
@@ -244,6 +296,8 @@ pub struct AgentSummary {
     pub calls: i64,
     pub output_tokens: i64,
     pub demo_turns: i64,
+    /// The agent's own model, if it doesn't use the one from Settings.
+    pub model_id: Option<String>,
 }
 
 pub fn list_agents(conn: &Connection, run_id: &str) -> Result<Vec<AgentSummary>> {
@@ -252,7 +306,7 @@ pub fn list_agents(conn: &Connection, run_id: &str) -> Result<Vec<AgentSummary>>
            COALESCE(json_extract(p.profile_json,'$.character.role'),''),
            (SELECT COUNT(*) FROM jobs j WHERE j.run_id=a.run_id AND j.agent_id=a.id AND j.status='QUEUED'),
            (SELECT COUNT(*) FROM jobs j WHERE j.run_id=a.run_id AND j.agent_id=a.id AND j.status='RUNNING'),
-           COALESCE(u.calls,0), COALESCE(u.output_tokens,0), COALESCE(u.demo_turns,0)
+           COALESCE(u.calls,0), COALESCE(u.output_tokens,0), COALESCE(u.demo_turns,0), json_extract(p.profile_json,'$.model_id')
          FROM agents a LEFT JOIN agent_profiles p ON p.run_id=a.run_id AND p.agent_id=a.id
          LEFT JOIN runtime_usage u ON u.run_id=a.run_id AND u.agent_id=a.id
          WHERE a.run_id=?1 ORDER BY a.kind='HUMAN' DESC, a.created_at, a.id",
@@ -276,6 +330,7 @@ pub fn list_agents(conn: &Connection, run_id: &str) -> Result<Vec<AgentSummary>>
                 calls: r.get(13)?,
                 output_tokens: r.get(14)?,
                 demo_turns: r.get(15)?,
+                model_id: r.get(16)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;

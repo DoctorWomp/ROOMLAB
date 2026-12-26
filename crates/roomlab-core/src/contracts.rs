@@ -349,6 +349,9 @@ pub struct AgentProfile {
     /// Overrides the thinking setting for this agent, so two agents can be compared side by side.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking: Option<ThinkingMode>,
+    /// This agent's own model on the connected server. None: the one chosen in Settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_id: Option<String>,
 }
 
 // ───────────────────────────── World (§6.2) ─────────────────────────────

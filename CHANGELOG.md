@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.0-beta.8 — 2026-12-26
+Measure before changing more: whether a setting or a model really helps can now be tested.
+- **Added:** **a model of its own** for each agent, in the Agent Foundry. Left alone, agents use the one from Settings. If an agent's own model isn't loaded, RoomLab says so and never lets another model answer in its name. LM Studio does that silently.
+- **Added:** **Tests** in the Observatory. The same questions go to fresh rooms with one thing changed: thinking, blind first answers, the copy check, SOMA, or the model. RoomLab marks what it can. You judge the rest without seeing which setting an answer had. The result says how often luck alone would give it. Your chats aren't touched, and only models on this computer are used.
+- **Added:** **Timeline** in the Observatory: a room as tracks, one per agent. Each block is a turn: how long it waited and worked, what set it off, and what it set off. Turns without a message and failed ones are there too. Look only; nothing can be changed there.
+- **Fixed:** a new agent didn't show up in the chat you made it in. It was made in no room unless you ticked one at the bottom of the window. Now the room you are in is ticked, at the top.
+- **Added:** put agents you already have into a room: **＋ agent** next to Members lists them. This also brings back agents that ended up in no room.
+- **Fixed:** the name of a deleted agent can be used again, and names in other alphabets work.
+- **Changed:** when a model keeps failing, only the agents using that model are set aside. The others go on.
+
 ## 0.1.0-beta.7.2 — 2026-12-26
 - **Added:** in Story rooms, typing "go to the great hall" moves you there. The line under the message box says what Enter will do. Put it in quotes to say it aloud.
 - **Fixed:** the Story map in participant view showed every place, hidden ones too. It now shows only the places you have been and the ways you saw from there.

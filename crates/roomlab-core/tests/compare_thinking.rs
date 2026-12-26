@@ -9,6 +9,7 @@ mod common;
 use std::time::Instant;
 
 use common::*;
+use roomlab_core::bench::{self, Mark};
 use roomlab_core::contracts::*;
 use roomlab_core::runner::DraftUpdate;
 use roomlab_core::Engine;
@@ -76,30 +77,13 @@ enum Grade {
     Check,
 }
 
-/// Other answers someone might give; seeing one next to the right answer needs a person.
-const RIVALS: &[&str] = &[
-    "not", "isn't", "north", "south", "west", "bo", "cy", "di", "monday", "tuesday", "wednesday", "friday", "saturday", "sunday", "two", "three", "four", "five", "eight",
-];
-
 fn grade(q: &str, reply: &str, want: &[&[&str]]) -> Grade {
-    let (q, low) = (q.to_lowercase(), reply.to_lowercase());
-    // Whole words only: "16" doesn't contain the answer "6".
-    let has = |text: &str, w: &str| {
-        text.match_indices(w).any(|(i, _)| {
-            let before = text[..i].chars().next_back();
-            let mut after = text[i + w.len()..].chars();
-            let (a, b) = (after.next(), after.next());
-            !before.is_some_and(|c| c.is_alphanumeric()) && !a.is_some_and(char::is_alphanumeric) && !(a == Some('.') && b.is_some_and(|c| c.is_ascii_digit()))
-        })
-    };
-    if !want.iter().all(|any| any.iter().any(|w| has(&low, w))) {
-        return Grade::Wrong;
+    let want = want.iter().map(|any| any.iter().map(|w| w.to_string()).collect()).collect();
+    match bench::mark(&bench::Case { id: String::new(), about: String::new(), before: vec![], filler: 0, question: q.into(), want, check: vec![], strict: true }, reply) {
+        Mark::Right => Grade::Right,
+        Mark::Check => Grade::Check,
+        _ => Grade::Wrong,
     }
-    let accepted = |w: &str| want.iter().any(|any| any.iter().any(|a| has(a, w)));
-    let rival_word = RIVALS.iter().any(|w| has(&low, w) && !accepted(w) && !(has(&q, w) && w.parse::<i64>().is_ok()));
-    let numbers = low.split(|c: char| !c.is_ascii_digit() && c != '.').map(|n| n.trim_matches('.')).filter(|n| !n.is_empty());
-    let rival_number = numbers.into_iter().any(|n| !accepted(n) && !has(&q, n) && !want.iter().any(|any| any.iter().any(|a| a.contains(n))));
-    if rival_word || rival_number { Grade::Check } else { Grade::Right }
 }
 
 #[test]

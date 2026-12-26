@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, errText } from "../lib/api";
-import type { AgentSummary, EventEnvelope, RoomInfo, ViewRole } from "../lib/schemas";
+import type { AgentSummary, EventEnvelope, ProviderConfig, RoomInfo, ViewRole } from "../lib/schemas";
+import TestBench from "./TestBench";
+import TimelineView from "./TimelineView";
 import { useNotify, useRun } from "./ui";
 
-type Tab = "events" | "knowledge" | "manifest" | "playback" | "metrics" | "export" | "director";
+type Tab = "timeline" | "tests" | "events" | "knowledge" | "manifest" | "playback" | "metrics" | "export" | "director";
 
 function pct(v: number[], p: number) {
   if (!v.length) return null;
@@ -11,7 +13,7 @@ function pct(v: number[], p: number) {
   return s[Math.min(s.length - 1, Math.round(p * (s.length - 1)))];
 }
 
-export default function Observatory({ runId, rooms, agents, viewRole, tick }: { runId: string; rooms: RoomInfo[]; agents: AgentSummary[]; viewRole: ViewRole; tick: number }) {
+export default function Observatory({ runId, rooms, roomId, agents, provider, viewRole, tick }: { runId: string; rooms: RoomInfo[]; roomId: string | null; agents: AgentSummary[]; provider: ProviderConfig; viewRole: ViewRole; tick: number }) {
   const run = useRun();
   const notify = useNotify();
   const [tab, setTab] = useState<Tab>("events");
@@ -49,7 +51,7 @@ export default function Observatory({ runId, rooms, agents, viewRole, tick }: { 
       <div className="room-head">
         <span style={{ fontSize: 18 }}>🔭</span><span className="title">Observatory</span>
         <div className="tabs" role="tablist">
-          {(["events", "knowledge", "manifest", "playback", "metrics", "export", "director"] as Tab[]).map((t) => (
+          {(["events", "timeline", "tests", "knowledge", "manifest", "playback", "metrics", "export", "director"] as Tab[]).map((t) => (
             <button key={t} role="tab" aria-selected={tab === t} className={`tab ${tab === t ? "sel" : ""}`} onClick={() => setTab(t)}>
               {t === "knowledge" ? "Who knows what" : t[0].toUpperCase() + t.slice(1)}
             </button>
@@ -60,6 +62,8 @@ export default function Observatory({ runId, rooms, agents, viewRole, tick }: { 
       </div>
       {err && <div className="banner err">{err}</div>}
       <div className="panel" style={{ flex: 1 }}>
+        {tab === "timeline" && <TimelineView key={runId} runId={runId} rooms={rooms} roomId={roomId} operator={op} tick={tick} />}
+        {tab === "tests" && <TestBench provider={provider} tick={tick} />}
         {tab === "events" && (
           <>
             <div className="row" style={{ marginBottom: 8 }}>
