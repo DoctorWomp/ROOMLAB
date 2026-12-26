@@ -213,6 +213,8 @@ pre.json { white-space: pre-wrap; word-break: break-word; background: var(--surf
 .receipt .banner { border: 0; border-radius: var(--radius-s); }
 .receipt .seen { list-style: none; padding: 0; }
 .receipt .seen li { padding: 3px 0; overflow-wrap: anywhere; }
+.memory-text { overflow-wrap: anywhere; }
+.memory .row { margin-top: 6px; gap: 4px; }
 .amber-text { color: var(--amber); }
 .icon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(34px, 1fr)); gap: 2px; margin-top: 4px; }
 .icon-grid .btn { padding: 3px 0; font-size: 18px; justify-content: center; }

@@ -18,10 +18,12 @@ pub mod crucible;
 pub mod db;
 pub mod demo;
 pub mod error;
+pub mod factcheck;
 pub mod events;
 pub mod experiments;
 pub mod ids;
 pub mod knowledge;
+pub mod memory;
 pub mod narrative;
 pub mod ops;
 pub mod org;
@@ -86,6 +88,10 @@ pub struct Engine {
     /// Text replies share the model; a reply with pictures has it to itself. Reading a picture next to
     /// another reply overflowed a nearly full graphics card and stalled the server for minutes.
     pub(crate) model_gate: tokio::sync::RwLock<()>,
+    /// What came of checking a message's facts, by model and message. The agents of a room share it.
+    pub(crate) checked: tokio::sync::Mutex<Vec<(String, Vec<factcheck::Doubt>)>>,
+    /// Only one notebook is brought up to date at a time.
+    pub(crate) reviewing: tokio::sync::Mutex<()>,
     /// Owned llama-server sidecar (MANAGED_LOCAL), if started by this app.
     pub managed: tokio::sync::Mutex<Option<providers::managed_llama::ManagedLlama>>,
 }
@@ -106,6 +112,8 @@ impl Engine {
             failures: Mutex::new(HashMap::new()),
             sight: Mutex::new(HashMap::new()),
             model_gate: tokio::sync::RwLock::new(()),
+            checked: tokio::sync::Mutex::new(vec![]),
+            reviewing: tokio::sync::Mutex::new(()),
             managed: tokio::sync::Mutex::new(None),
         };
         e.bootstrap()?;

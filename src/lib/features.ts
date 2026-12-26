@@ -16,6 +16,8 @@ export const FEATURES: { area: string; feature: string; state: FeatureState; not
   { area: "Knowledge", feature: "Agent-private notes, room docs, ACL-filtered FTS5 search", state: "TESTED", note: "T28, T36–T38" },
   { area: "Knowledge", feature: "Private information blocked from public turns; share per message or note", state: "TESTED", note: "P1 tests; optional experiment mode lifts it" },
   { area: "Rooms", feature: "Blind first answers, shuffled order, copied passages caught, what a reply saw", state: "TESTED", note: "P7 tests; real check with Gemma 4. The second try after copying only with a stand-in model" },
+  { area: "Memory", feature: "Old messages looked up; notes checked against what was said; open questions brought up once", state: "TESTED", note: "P12 tests + GUI; real check with Gemma 4. Knows English phrases only" },
+  { area: "Memory", feature: "Fact check before answering (off unless you switch it on)", state: "PARTIAL", note: "P12 tests; with Gemma 4 it caught 5 of 18 planted mistakes, all about a fact the model knows well" },
   { area: "Scheduler", feature: "Event-driven turns, pause/step/resume, budgets, loop caps", state: "TESTED", note: "T15–T18, T25" },
   { area: "Spawn", feature: "One-level task worker with approval, caps, TTL, archive", state: "TESTED", note: "T30–T35" },
   { area: "Spawn", feature: "Agent-spawned room participants, recursive spawning", state: "FUTURE", note: "Blocked by design in this beta" },

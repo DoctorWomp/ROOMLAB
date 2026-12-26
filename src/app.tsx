@@ -36,7 +36,9 @@ export default function App() {
   const [deleted, setDeleted] = useState<DeletedRoom[]>([]);
   const [view, setView] = useState<View>("room");
   const [dialog, setDialog] = useState<Dialog>(null);
-  const [inspect, setInspect] = useState<string | null>(null);
+  const [inspect, inspectAgent] = useState<string | null>(null);
+  const [openTab, setOpenTab] = useState<"memory" | undefined>();
+  const setInspect = useCallback((id: string | null, tab?: "memory") => { setOpenTab(tab); inspectAgent(id); }, []);
   const [drafts, setDrafts] = useState<Record<string, DraftUpdate>>({});
   const [tick, setTick] = useState(0);
   const [toast, setToast] = useState<{ msg: string; err: boolean } | null>(null);
@@ -246,6 +248,9 @@ export default function App() {
                     🎭 {room.settings.blind_first ? "Blind first answers on" : "How they answer"}
                   </button>
                 )}
+                {viewRole === "OPERATOR" && !isPlayback && (status?.status.notes_waiting.length ?? 0) > 0 && (
+                  <button className="btn sm cyan" title="Notes your agents want to keep" onClick={() => setInspect(status!.status.notes_waiting[0].agent_id, "memory")}>🧠 {status!.status.notes_waiting.reduce((n, w) => n + w.notes, 0)} to approve</button>
+                )}
                 {viewRole === "OPERATOR" && (
                   <button className="btn sm ghost" title="Save this room as a debug log: the chat, and for each reply why that agent spoke, how long it took, what the model used and what went wrong. Contains private messages." onClick={exportLog}>🧾 Export log</button>
                 )}
@@ -273,7 +278,7 @@ export default function App() {
         </main>
 
         <aside className="insp" aria-label="Inspector">
-          {inspect && <Inspector runId={runId} agentId={inspect} rooms={rooms} roomId={roomId} viewRole={viewRole} fixed={isPlayback || status?.status.session_type === "CONTROLLED_TRIAL"} tick={tick} onClose={() => setInspect(null)} onEdit={(id) => setDialog(id === you?.id ? "you" : { foundry: id })} />}
+          {inspect && <Inspector key={`${inspect}${openTab}`} openTab={openTab} runId={runId} agentId={inspect} rooms={rooms} roomId={roomId} viewRole={viewRole} fixed={isPlayback || status?.status.session_type === "CONTROLLED_TRIAL"} tick={tick} onClose={() => setInspect(null)} onEdit={(id) => setDialog(id === you?.id ? "you" : { foundry: id })} />}
         </aside>
 
         <RuntimeStatus status={status} pendingSpawns={pending} drafts={Object.keys(drafts).length} />

@@ -293,6 +293,7 @@ pub fn export_run(conn: &Connection, run_id: &str, kind: ExportKind, secrets: &[
     });
     if op {
         bundle["agent_profiles"] = json!(query_json(conn, "SELECT * FROM agent_profiles WHERE run_id=?1", run_id)?);
+        bundle["memories"] = json!(query_json(conn, &live("SELECT * FROM memories WHERE run_id=?1"), run_id)?);
         bundle["observations"] = json!(query_json(conn, &ordered("SELECT * FROM observations WHERE run_id=?1"), run_id)?);
         bundle["spawn_requests"] = json!(query_json(conn, &live("SELECT * FROM spawn_requests WHERE run_id=?1"), run_id)?);
         bundle["provider_requests"] = json!(query_json(conn, &format!("SELECT * FROM provider_requests WHERE run_id=?1 AND (job_id IS NULL OR job_id NOT IN (SELECT job_id FROM jobs WHERE run_id=?1 AND NOT {NOT_DELETED}))"), run_id)?);
@@ -380,7 +381,7 @@ pub fn playback(conn: &Connection, run_id: &str, upto_seq: i64) -> Result<Playba
 }
 
 const FORK_TABLES: &[&str] = &[
-    "rooms", "channels", "agents", "agent_profiles", "memberships", "agent_subscriptions", "messages", "events", "observations", "beliefs",
+    "rooms", "channels", "agents", "agent_profiles", "memberships", "agent_subscriptions", "messages", "events", "observations", "beliefs", "memories", "memory_reviews",
     "knowledge_resources", "acl_entries", "tasks", "org_edges", "spawn_requests", "spawn_instances", "worlds", "locations", "world_edges",
     "world_entities", "inventories", "intent_envelopes", "runtime_usage", "attachments", "experiment_conditions",
 ];

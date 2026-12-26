@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.0-beta.9 — 2026-12-26
+Agents remember. Each part has its own switch in **🎭 How they answer**.
+- **Added:** **old messages are looked up.** When your message has to do with something said long before, the agent gets up to four of those messages, word for word, with who said them and when.
+- **Added:** **notes.** Each agent keeps a short list of lasting facts. "Remember that …" always saves one. Others are picked by the model when the chat is quiet, and RoomLab checks each against the message it came from. If the model changed a name or number, or added something, the message's own words are kept instead.
+- **Added:** a **Memory** tab for each agent: read, add, edit, pin, delete, or make a note private. With **Ask me before a note is kept**, notes the model picked wait for your yes.
+- **Added:** **open questions.** If an agent's question was never answered, or it said it would come back to something, it is reminded once when the chat goes quiet.
+- **Added:** **Check facts before answering** (off): the model is asked about dates, numbers and names in your message without seeing what you wrote, and speaks up if it disagrees. It catches only mistakes about things the model knows, and takes several seconds.
+- **Added:** Tests can compare looking up, notes and the fact check, and have a harder set of remembering questions.
+- **Private stays private.** What was said in private is never looked up or noted for a reply others can read, unless you release it. Other rooms are left out unless you switch them on, and then only what every agent in the room had heard.
+
 ## 0.1.0-beta.8 — 2026-12-26
 Measure before changing more: whether a setting or a model really helps can now be tested.
 - **Added:** **a model of its own** for each agent, in the Agent Foundry. Left alone, agents use the one from Settings. If an agent's own model isn't loaded, RoomLab says so and never lets another model answer in its name. LM Studio does that silently.

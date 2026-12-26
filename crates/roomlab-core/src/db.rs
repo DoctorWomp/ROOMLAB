@@ -8,7 +8,25 @@ use crate::error::Result;
 use crate::ids::now_utc;
 
 /// Ordered, forward-only migrations. Never edit a shipped migration; append a new one.
-pub const MIGRATIONS: &[(i64, &str)] = &[(1, MIGRATION_1), (2, MIGRATION_2), (3, MIGRATION_3), (4, MIGRATION_4), (5, MIGRATION_5), (6, MIGRATION_6)];
+pub const MIGRATIONS: &[(i64, &str)] = &[(1, MIGRATION_1), (2, MIGRATION_2), (3, MIGRATION_3), (4, MIGRATION_4), (5, MIGRATION_5), (6, MIGRATION_6), (7, MIGRATION_7)];
+
+/// What agents remember, and how far their notebook has been brought up to date.
+const MIGRATION_7: &str = r#"
+CREATE TABLE memories (
+  run_id TEXT NOT NULL REFERENCES experiment_runs(id) ON DELETE CASCADE,
+  id TEXT NOT NULL, agent_id TEXT NOT NULL, room_id TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL,
+  message_id TEXT, author_id TEXT NOT NULL, about_id TEXT, private INTEGER NOT NULL, status TEXT NOT NULL,
+  pinned INTEGER NOT NULL DEFAULT 0, made_by TEXT NOT NULL, replaces TEXT, seq INTEGER NOT NULL, created_at TEXT NOT NULL,
+  PRIMARY KEY (run_id, id)
+);
+CREATE INDEX memories_agent ON memories(run_id, agent_id, status);
+CREATE TABLE memory_reviews (
+  run_id TEXT NOT NULL REFERENCES experiment_runs(id) ON DELETE CASCADE,
+  room_id TEXT NOT NULL, agent_id TEXT NOT NULL, scope TEXT NOT NULL, upto_seq INTEGER NOT NULL,
+  failures INTEGER NOT NULL DEFAULT 0, not_before_ms INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (run_id, room_id, agent_id, scope)
+);
+"#;
 
 /// When a room was deleted, and its members, so it can be brought back.
 const MIGRATION_6: &str = "ALTER TABLE rooms ADD COLUMN deleted_json TEXT;";

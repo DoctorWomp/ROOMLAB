@@ -39,6 +39,10 @@ export default function ReplyReceipt({ runId, message, onClose }: { runId: strin
                   {r.earlier > 0 && <span className="amber-text"> · {r.earlier} earlier message{r.earlier === 1 ? " was" : "s were"} out of view</span>}
                 </td>
               </tr>
+              {r.recalled.length > 0 && <tr><th>Looked up</th><td>{r.recalled.map((s) => <div key={s.message_id}><span className="faint">#{s.seq}</span> <b>{s.author}</b> {s.start}</div>)}</td></tr>}
+              {x.saw.remembered.length > 0 && <tr><th>Its notes</th><td>{x.saw.remembered.map((n, i) => <div key={i}>{n.replace(/^- /, "")}</div>)}</td></tr>}
+              {x.saw.reminded && <tr><th>Reminded</th><td>of a question or promise it had left open</td></tr>}
+              {x.saw.doubts.map((d, i) => <tr key={i}><th>Fact check</th><td>{d.question} The message says “{d.said}”. Asked without seeing it, the model said “{d.known}”.</td></tr>)}
               <tr><th>Files</th><td>{x.saw.files.length ? x.saw.files.map((f) => <div key={f.id}>📄 {f.name}: <span className={f.shown < f.total ? "amber-text" : ""}>{shownOf(f)}</span></div>) : "none in view"}</td></tr>
               <tr><th>Pictures</th><td>{x.pictures.length ? x.pictures.map((p) => <div key={p.id}>🖼 {p.name}: <span className={p.status === "SENT" ? "" : "amber-text"}>{pictureOf(p)}</span></div>) : "none in view"}</td></tr>
               {x.saw.notes.length > 0 && <tr><th>Knowledge</th><td>{x.saw.notes.map((n) => <div key={n.id}>{n.title} (version {n.version}, a short excerpt)</div>)}</td></tr>}

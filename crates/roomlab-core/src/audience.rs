@@ -12,6 +12,7 @@ use crate::comms;
 use crate::contracts::*;
 use crate::error::{CoreError, Result};
 use crate::knowledge::{self, Resource};
+use crate::memory::Memory;
 use crate::room;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,6 +100,35 @@ impl<'a> Gate<'a> {
             // Answering another agent: only what that agent has also been shown.
             Audience::Private(other) => comms::observed(self.conn, self.run_id, other, &m.message_id),
         }
+    }
+
+    /// Something said in this room or another one. From elsewhere it may be used only if everyone who
+    /// will read the reply was given it as well.
+    pub fn allows_from_anywhere(&self, agent_id: &str, m: &MessageRecord) -> Result<bool> {
+        Ok(self.allows_message(m)? && (m.room_id == self.room_id || self.all_heard(agent_id, &m.message_id)?))
+    }
+
+    fn all_heard(&self, agent_id: &str, message_id: &str) -> Result<bool> {
+        let readers = match self.audience {
+            Audience::Private(id) => vec![id.clone()],
+            Audience::Room => room::members(self.conn, self.run_id, self.room_id)?.into_iter().map(|m| m.agent_id).collect(),
+        };
+        // The person was in every room and may know everything.
+        for r in readers.iter().filter(|r| *r != agent_id && *r != crate::HUMAN_ID) {
+            if !comms::observed(self.conn, self.run_id, r, message_id)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// A note in an agent's memory. `private` was set from the message it came from; only the person changes it.
+    pub fn allows_memory(&self, m: &Memory) -> Result<bool> {
+        let heard = |id: &str| comms::observed(self.conn, self.run_id, id, m.message_id.as_deref().unwrap_or(""));
+        if m.private && !self.unrestricted() && !matches!(self.audience, Audience::Private(other) if heard(other)?) {
+            return Ok(false);
+        }
+        Ok(m.room_id == self.room_id || self.all_heard(&m.agent_id, m.message_id.as_deref().unwrap_or(""))?)
     }
 
     /// Tool results and rejections carry the audience of the turn that produced them. Rows from

@@ -190,3 +190,26 @@ tell, and the screen says so.
 
 **ADR-038 The timeline is worked out from turns that are stored anyway.** Nothing is recorded for it, so old rooms have one too. It
 follows the same view as the chat: a participant isn't shown that others talked in private, or that a cause exists they can't see.
+
+**ADR-039 Memory is what was said, never what is true.** Every note has the person who said it and the message it rests on, and is shown to
+the agent that way. Small models repeat whatever stands in their prompt as fact, so a note without its source would turn one mistake into many.
+
+**ADR-040 RoomLab saves, the model only points.** Small models say "saved" without saving, and change numbers when they retell something. So the
+model names a message and a wording. The wording is kept only if every word that carries meaning is in that message; otherwise a sentence of the message
+is kept. "Remember that …" needs no model at all.
+
+**ADR-041 The original messages are searched, not summaries.** Looking up is a word search over what this agent really received. It needs no model and no index,
+takes a few milliseconds, and can be explained. Rare words count more, a question counts less than a statement. Finding by meaning would need another model.
+
+**ADR-042 Memory goes through the same gate as everything else** (ADR-015). Private messages and notes are left out before the prompt is built. Something from another
+room may be used only if everyone who will read the reply was given it as well. Public and private messages are reviewed in separate
+requests, so that a public note can't pick up something private.
+
+**ADR-043 Notes are written only when nobody needs the model.** It stops at once when a turn is waiting, and doesn't start in a chat that ended more than ten minutes ago.
+It costs tokens, which are counted, but no turns.
+
+**ADR-044 An open question is brought up once.** The agent is told what it asked, not made to ask again. After that the question is closed, whatever the agent did with it.
+
+**ADR-045 The fact check asks without showing the claim.** Gemma 4 E4B knows when Apollo 11 landed, but repeats a wrong year it has just read, whatever the instructions
+say. Asked separately it gives its own answer. It counts only if it says the same twice and both differ from the claim, and the agent is told that its memory can
+be wrong too. Off by default: it costs several requests and helps only where the model knows better.

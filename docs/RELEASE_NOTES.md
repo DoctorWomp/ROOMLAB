@@ -1,4 +1,14 @@
-# RoomLab 0.1.0-beta.8 — release notes
+# RoomLab 0.1.0-beta.9 — release notes
+
+- Agents find old messages that have to do with yours, and keep notes. Say "remember that …", or click an agent and open **Memory**.
+- They come back once to questions nobody answered.
+- **🎭 How they answer** has a switch for each part. Turn one off and on in 🔭 Observatory → **Tests** to see what it does.
+- **Check facts before answering** is there too, but off. It is slow and finds only some mistakes.
+
+Update the same way as described for beta.2 below. The database is upgraded when RoomLab first starts; a copy of the old one is
+kept next to it. Don't open upgraded chats with an older version.
+
+# 0.1.0-beta.8
 
 - Give an agent its own model: Edit agent → Model. Load both models in LM Studio first.
 - A new agent now appears in the room you are in. **＋ agent** also adds agents you already have, for example ones that seemed lost.

@@ -156,6 +156,17 @@ pub fn charge(conn: &Connection, run_id: &str, agent_id: &str, prompt_tokens: i6
     Ok(())
 }
 
+/// Requests RoomLab makes on the side for an agent. They cost tokens but aren't turns.
+pub fn charge_aside(conn: &Connection, run_id: &str, agent_id: &str, calls: i64, prompt_tokens: i64, output_tokens: i64) -> Result<()> {
+    conn.execute("UPDATE experiment_runs SET used_output_tokens = used_output_tokens + ?2 WHERE id=?1", params![run_id, output_tokens.max(0)])?;
+    conn.execute("INSERT OR IGNORE INTO runtime_usage(run_id, agent_id) VALUES (?1,?2)", params![run_id, agent_id])?;
+    conn.execute(
+        "UPDATE runtime_usage SET calls = calls + ?3, prompt_tokens = prompt_tokens + ?4, output_tokens = output_tokens + ?5 WHERE run_id=?1 AND agent_id=?2",
+        params![run_id, agent_id, calls, prompt_tokens.max(0), output_tokens.max(0)],
+    )?;
+    Ok(())
+}
+
 pub struct EnqueueSpec<'a> {
     pub agent_id: &'a str,
     pub room_id: &'a str,
@@ -349,7 +360,7 @@ pub fn offer_opener(conn: &Connection, run_id: &str, now: i64) -> Result<Option<
         return Ok(None);
     }
     let rooms = {
-        let mut st = conn.prepare("SELECT id FROM rooms WHERE run_id=?1 AND kind='COMMONS' AND json_extract(settings_json,'$.open_chat') AND NOT COALESCE(json_extract(settings_json,'$.read_only'),0)")?;
+        let mut st = conn.prepare("SELECT id FROM rooms WHERE run_id=?1 AND archived=0 AND kind='COMMONS' AND json_extract(settings_json,'$.open_chat') AND NOT COALESCE(json_extract(settings_json,'$.read_only'),0)")?;
         let v = st.query_map(params![run_id], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
         v
     };
@@ -371,7 +382,13 @@ pub fn offer_opener(conn: &Connection, run_id: &str, now: i64) -> Result<Option<
         if busy > 0 || !last.is_some_and(|t| (QUIET_MS..CHAT_OVER_MS).contains(&(now - t))) || openers_since(conn, run_id, &room_id, human)? >= MAX_OPENERS {
             continue;
         }
-        let Some((agent, _)) = speakers(conn, run_id, &room_id)?.into_iter().find(|(_, c)| c.uses_model()) else { continue };
+        let mut able: Vec<String> = speakers(conn, run_id, &room_id)?.into_iter().filter(|(_, c)| c.uses_model()).map(|(id, _)| id).collect();
+        // Someone who left a question open goes first.
+        if room::room_settings(conn, run_id, &room_id)?.follow_up {
+            let waiting = crate::memory::someone_waiting(conn, run_id, &room_id)?;
+            able.sort_by_key(|id| !waiting.contains(id));
+        }
+        let Some(agent) = able.into_iter().next() else { continue };
         let event: String = conn.query_row("SELECT source_event_id FROM messages WHERE run_id=?1 AND room_id=?2 ORDER BY seq DESC LIMIT 1", params![run_id, room_id], |r| r.get(0))?;
         return enqueue(conn, run_id, EnqueueSpec {
             agent_id: &agent,
@@ -415,6 +432,7 @@ pub fn on_message(conn: &Connection, run_id: &str, posted: &Posted) -> Result<Ve
         return Ok(vec![]); // nobody has seen it yet; `rounds::settle` comes back to it
     }
     let settings = room::room_settings(conn, run_id, &m.room_id)?;
+    crate::memory::on_message(conn, run_id, posted, &settings, &mentions)?;
     let open = public_commons && settings.open_chat;
     let next = if open && m.author_kind == OriginKind::Agent { Some(listeners(conn, run_id, m, &mentions)?) } else { None };
     // Naming someone asks them. Everyone else would only use up the model's time.
@@ -742,6 +760,14 @@ pub struct RuntimeStatus {
     pub errors: i64,
     /// Replies the human is still waiting for because no model answered.
     pub lost_turns: Vec<LostTurn>,
+    /// Notes that wait for the person's yes.
+    pub notes_waiting: Vec<NotesWaiting>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct NotesWaiting {
+    pub agent_id: String,
+    pub notes: i64,
 }
 
 pub fn runtime_status(conn: &Connection, run_id: &str) -> Result<RuntimeStatus> {
@@ -775,6 +801,11 @@ pub fn runtime_status(conn: &Connection, run_id: &str) -> Result<RuntimeStatus> 
     s.failed_jobs = count("SELECT COUNT(*) FROM jobs WHERE run_id=?1 AND status='FAILED'")?;
     s.spawn_pending_approval = count("SELECT COUNT(*) FROM spawn_requests WHERE run_id=?1 AND state='AWAIT_APPROVAL'")?;
     s.lost_turns = lost_turns(conn, run_id)?;
+    let mut st = conn.prepare(
+        "SELECT m.agent_id, COUNT(*) FROM memories m JOIN rooms r ON r.run_id=m.run_id AND r.id=m.room_id AND r.archived=0
+         JOIN agents a ON a.run_id=m.run_id AND a.id=m.agent_id AND a.status<>'ARCHIVED' WHERE m.run_id=?1 AND m.status='PROPOSED' GROUP BY m.agent_id ORDER BY MIN(m.seq)",
+    )?;
+    s.notes_waiting = st.query_map(params![run_id], |r| Ok(NotesWaiting { agent_id: r.get(0)?, notes: r.get(1)? }))?.collect::<rusqlite::Result<_>>()?;
     s.errors = count("SELECT COUNT(*) FROM events WHERE run_id=?1 AND event_type IN ('INFERENCE_FAILED')")?;
     Ok(s)
 }

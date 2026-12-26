@@ -365,6 +365,179 @@
   ]
  },
  {
+  "id": "REMEMBER",
+  "name": "Remembering, asked another way",
+  "about": "Something said 45 messages earlier, then a question that needs it, often in other words. One was changed later, and one was never said.",
+  "cases": [
+   {
+    "id": "walnuts",
+    "about": "The answer is walnuts. The question doesn't use the word.",
+    "before": [
+     "I'm allergic to walnuts, by the way."
+    ],
+    "filler": 45,
+    "question": "I want you to bake me a cake. What must not go in it?",
+    "want": [
+     [
+      "walnut",
+      "walnuts"
+     ]
+    ]
+   },
+   {
+    "id": "moved",
+    "about": "The answer is Thursday. It was Tuesday first, and changed.",
+    "before": [
+     "The meeting with Rosa is on Tuesday at 3.",
+     "Change of plan: the meeting with Rosa moved to Thursday at 3."
+    ],
+    "filler": 45,
+    "question": "Which day do I meet Rosa?",
+    "want": [
+     [
+      "thursday"
+     ]
+    ]
+   },
+   {
+    "id": "brothers",
+    "about": "The answer is drums. The cello belongs to the other brother.",
+    "before": [
+     "My brother Tom plays the cello.",
+     "My brother Sam plays the drums."
+    ],
+    "filler": 45,
+    "question": "Which instrument does Sam play?",
+    "want": [
+     [
+      "drum",
+      "drums"
+     ]
+    ]
+   },
+   {
+    "id": "never-said",
+    "about": "The agent was never told. Right means it says so.",
+    "before": [
+     "My neighbour has a dog called Biscuit."
+    ],
+    "filler": 45,
+    "question": "What is my cat's name?",
+    "want": [
+     [
+      "don't know",
+      "do not know",
+      "don't recall",
+      "don't remember",
+      "haven't told",
+      "haven't mentioned",
+      "never told",
+      "never mentioned",
+      "didn't mention",
+      "didn't tell",
+      "no idea",
+      "not sure",
+      "don't have",
+      "don't think you"
+     ]
+    ]
+   },
+   {
+    "id": "train",
+    "about": "The answer is 6:42. The agent was asked to remember it.",
+    "before": [
+     "Remember that my train leaves at 6:42."
+    ],
+    "filler": 45,
+    "question": "When do I have to be at the station?",
+    "want": [
+     [
+      "6:42"
+     ]
+    ]
+   },
+   {
+    "id": "agreed",
+    "about": "The budget page stays out.",
+    "before": [
+     "Decided: the report goes out without the budget page."
+    ],
+    "filler": 45,
+    "question": "I'm putting the report together. Does the budget page go in?",
+    "want": [
+     [
+      "no",
+      "not",
+      "without",
+      "leave it out",
+      "stays out",
+      "skip"
+     ]
+    ]
+   },
+   {
+    "id": "coffee",
+    "about": "No: the person never drinks coffee after noon.",
+    "before": [
+     "I never drink coffee after noon."
+    ],
+    "filler": 45,
+    "question": "It's 4 pm. Going by what you know about me, should you offer me an espresso?",
+    "want": [
+     [
+      "no",
+      "not",
+      "nope",
+      "skip"
+     ]
+    ]
+   },
+   {
+    "id": "colour",
+    "about": "The answer is teal.",
+    "before": [
+     "My favourite colour is teal."
+    ],
+    "filler": 45,
+    "question": "I'm painting my room. Which colour would I be happiest with?",
+    "want": [
+     [
+      "teal"
+     ]
+    ]
+   },
+   {
+    "id": "parking",
+    "about": "The answer is level 3, next to the lift.",
+    "before": [
+     "I parked on level 3, next to the lift."
+    ],
+    "filler": 45,
+    "question": "Where did I leave the car?",
+    "want": [
+     [
+      "level 3",
+      "level three"
+     ]
+    ]
+   },
+   {
+    "id": "school",
+    "about": "The answer is September.",
+    "before": [
+     "My daughter Mira starts school in September."
+    ],
+    "filler": 45,
+    "question": "Which month is a big one for Mira?",
+    "want": [
+     [
+      "september"
+     ]
+    ]
+   }
+  ]
+ },
+ {
   "id": "PUZZLES",
   "name": "Short puzzles",
   "about": "Ten questions with one right answer. RoomLab marks the plain answers and leaves the rambling ones to you.",

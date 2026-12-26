@@ -24,7 +24,9 @@ use crate::crucible;
 use crate::demo::{self, DemoInput};
 use crate::error::{CoreError, Result};
 use crate::events::{self, NewEvent};
+use crate::factcheck::{self, Doubt};
 use crate::ids::{estimate_tokens, new_id, now_ms, sha256_hex};
+use crate::memory;
 use crate::providers::{self, openai_compat};
 use crate::receipt::{self, CopiedFrom, Receipt, SawPicture, Sent};
 use crate::room;
@@ -85,6 +87,14 @@ enum Others<'a> {
     SetAside,
     /// Only this model fails; agents with another one carry on.
     SetAsideFor(&'a str),
+}
+
+/// What requests on the side cost.
+#[derive(Default)]
+struct Aside {
+    calls: i64,
+    prompt: i64,
+    output: i64,
 }
 
 /// The receipt of the reply being written, and where it is kept.
@@ -268,7 +278,9 @@ impl Engine {
         }
         // Read together with the claim, so a Cancel right after it isn't missed.
         let (job, epoch) = self.tx(|c| Ok((scheduler::claim(c, run_id, lane)?, self.cancel_epoch.load(Ordering::SeqCst))))?;
-        let Some(job) = job else { return Ok(None) };
+        let Some(job) = job else {
+            return if lane == Lane::Scripted { Ok(None) } else { self.review_memory(run_id, now_ms(), epoch).await };
+        };
         let done = self.run_claimed(run_id, &job, epoch, on_draft).await;
         if let Err(e) = &done {
             // Never leave a turn marked as running: it would hold up its agent, and its whole room in Story.
@@ -376,6 +388,173 @@ impl Engine {
         self.tx(|c| receipt::save(c, note.run_id, note.request_id, &note.receipt))
     }
 
+    /// A short request on the side: about the chat, not a turn in it. Without hidden thinking, unless
+    /// the server can't leave that out.
+    async fn aside(&self, target: &providers::Target, messages: Vec<ChatMsg>, max_tokens: i64, temperature: f32, used: &mut Aside) -> Result<String> {
+        let key = format!("{}{}", target.model_id, crate::NO_THINKING);
+        let mut gen = openai_compat::GenRequest { model: target.model_id.clone(), messages, pictures: vec![], no_thinking: self.sight(&key) != Some(false), max_tokens, temperature };
+        if !gen.no_thinking {
+            gen.max_tokens += THINKING_ROOM;
+        }
+        let r = match openai_compat::chat_once(&target.endpoint, &gen).await {
+            Err(e) if gen.no_thinking && openai_compat::is_refusal(&e) && mentions_thinking(&e) => {
+                gen.no_thinking = false;
+                gen.max_tokens += THINKING_ROOM;
+                let r = openai_compat::chat_once(&target.endpoint, &gen).await?;
+                self.note_sight(key, false);
+                r
+            }
+            other => other?,
+        };
+        used.calls += 1;
+        used.prompt += r.usage.prompt_tokens.unwrap_or(0);
+        used.output += r.usage.completion_tokens.unwrap_or_else(|| estimate_tokens(&r.text));
+        Ok(r.text)
+    }
+
+    /// Facts in the person's message on which the model, asked without seeing it, says something else.
+    /// Checked once per message and model. If the server fails here, the turn itself will find out.
+    async fn check_facts(&self, turn: Turn<'_>, run_id: &str, job: &Job, target: &providers::Target) -> Result<Vec<Doubt>> {
+        let Some(id) = &job.trigger_message_id else { return Ok(vec![]) };
+        let text = self.read(|c| {
+            let on = memory::applies(c, run_id, room::room_kind(c, run_id, &job.room_id)?)? && room::room_settings(c, run_id, &job.room_id)?.fact_check;
+            let m = comms::get_message(c, run_id, id)?.record;
+            Ok((on && m.author_kind == OriginKind::Human && factcheck::LENGTH.contains(&m.text.chars().count())).then_some(m.text))
+        })?;
+        let Some(text) = text else { return Ok(vec![]) };
+        let key = format!("{}/{run_id}/{id}", target.model_id);
+        let mut checked = self.unless_cancelled(turn, self.checked.lock()).await?;
+        if let Some((_, known)) = checked.iter().find(|c| c.0 == key) {
+            return Ok(known.clone());
+        }
+        let mut used = Aside::default();
+        let found = self.unless_cancelled(turn, async {
+            let _turn_at_the_model = self.model_gate.read().await;
+            let mut out = vec![];
+            for (question, said) in factcheck::claims(&self.aside(target, factcheck::claims_prompt(&text), 400, 0.1, &mut used).await?, &text) {
+                let a = self.aside(target, factcheck::question_prompt(&question), 40, 0.1, &mut used).await?;
+                let b = self.aside(target, factcheck::question_prompt(&question), 40, 0.9, &mut used).await?;
+                if factcheck::unsure(&a) || factcheck::unsure(&b) {
+                    continue;
+                }
+                let differ = match factcheck::differ(&said, &a, &b) {
+                    Some(d) => d,
+                    None => {
+                        let mut no = 0;
+                        for (x, y) in [(&said, &a), (&said, &b)] {
+                            no += self.aside(target, factcheck::compare_prompt(&question, x, y), 5, 0.1, &mut used).await?.trim().to_lowercase().starts_with("no") as usize;
+                        }
+                        no == 2 && !self.aside(target, factcheck::compare_prompt(&question, &a, &b), 5, 0.1, &mut used).await?.trim().to_lowercase().starts_with("no")
+                    }
+                };
+                if differ {
+                    out.push(Doubt { question, said, known: a.trim().chars().take(200).collect() });
+                }
+            }
+            Result::Ok(out)
+        }).await;
+        self.tx(|c| scheduler::charge_aside(c, run_id, &job.agent_id, used.calls, used.prompt, used.output))?;
+        match found? {
+            Ok(d) => {
+                checked.push((key, d.clone()));
+                let old = checked.len().saturating_sub(50);
+                checked.drain(..old);
+                Ok(d)
+            }
+            Err(_) => Ok(vec![]),
+        }
+    }
+
+    /// When nobody needs the model: let it pick what one agent should remember of the last messages.
+    /// Stops as soon as someone does. Returns a report if there was something to do.
+    pub async fn review_memory(&self, run_id: &str, now: i64, epoch: u64) -> Result<Option<JobReport>> {
+        let s = self.settings();
+        if s.provider.provider_kind == ProviderKind::Demo {
+            return Ok(None);
+        }
+        let Ok(_only_one) = self.reviewing.try_lock() else { return Ok(None) };
+        let Some(review) = self.read(|c| memory::due(c, run_id, now))? else { return Ok(None) };
+        self.review(run_id, &review, now, epoch).await
+    }
+
+    pub async fn review(&self, run_id: &str, review: &memory::Review, now: i64, epoch: u64) -> Result<Option<JobReport>> {
+        let s = self.settings();
+        let agent = self.read(|c| auth::require_agent(c, run_id, &review.agent_id))?;
+        let own = self.read(|c| crate::agent::get_profile(c, run_id, &agent.id))?.model_id;
+        let managed = {
+            let mut g = self.managed.lock().await;
+            g.as_mut().and_then(|m| m.is_running().then(|| (m.base_url(), m.api_key.clone())))
+        };
+        let key = if s.provider.provider_kind == ProviderKind::ManagedLocal { managed.as_ref().map(|m| m.1.clone()) } else { self.secret("provider") };
+        let Ok(target) = providers::resolve(&agent.model_route, own.as_deref(), &s.provider, key, managed.map(|m| m.0)) else { return Ok(None) };
+        let messages = self.read(|c| Ok(review.prompt(c, run_id)))?;
+        let mut used = Aside::default();
+        let work = async {
+            let _turn_at_the_model = self.model_gate.read().await;
+            // Another model must not answer in its place, see `run_model_job`.
+            if own.is_some() && !openai_compat::list_models(&target.endpoint).await?.iter().any(|m| m.id == target.model_id) {
+                return Err(CoreError::Provider("its own model isn't loaded".into()));
+            }
+            self.aside(&target, messages, 600, 0.2, &mut used).await
+        };
+        let needed = async {
+            loop {
+                let waiting: i64 = self.read(|c| Ok(c.query_row("SELECT COUNT(*) FROM jobs WHERE run_id=?1 AND status='QUEUED'", [run_id], |r| r.get(0))?)).unwrap_or(0);
+                if waiting > 0 || self.cancelled_since(epoch) {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+        };
+        let answer = tokio::select! {
+            biased;
+            _ = needed => return Ok(None),
+            r = work => r,
+        };
+        let mut why = None;
+        let notes = self.tx(|c| {
+            scheduler::charge_aside(c, run_id, &agent.id, used.calls, used.prompt, used.output)?;
+            // The room may be gone, or its switch off, by now.
+            if trash::is_deleted(c, run_id, &review.room_id)? || !room::room_settings(c, run_id, &review.room_id)?.memory_card {
+                return Ok(None);
+            }
+            let ask = room::room_settings(c, run_id, &review.room_id)?.memory_ask;
+            match answer.map(|text| review.store(c, run_id, &text, ask)) {
+                Ok(Ok(notes)) => Ok(Some(notes)),
+                Ok(Err(CoreError::Provider(e))) => {
+                    why = Some(e);
+                    review.failed(c, run_id, now, true).map(|_| None)
+                }
+                Ok(Err(e)) => Err(e),
+                Err(e) => {
+                    why = Some(e.to_string());
+                    review.failed(c, run_id, now, false).map(|_| None)
+                }
+            }
+        })?;
+        if let Some(why) = why {
+            crate::redact::log_line(&self.paths.logs, &self.secret_values(), &format!("notes for {}: {why}", agent.id));
+        }
+        Ok(notes.map(|n| JobReport { job_id: String::new(), agent_id: agent.id, room_id: review.room_id.clone(), outcome: "REMEMBERED".into(), model_id: Some(target.model_id), accepted: vec![], detail: format!("{} note(s)", n.len()) }))
+    }
+
+    /// Bring every notebook in a room up to date now, however little there is to read.
+    pub async fn review_now(&self, run_id: &str, room_id: &str) -> Result<usize> {
+        let agents = self.read(|c| Ok(room::members(c, run_id, room_id)?.into_iter().filter(|m| m.agent_id != crate::HUMAN_ID).map(|m| m.agent_id).collect::<Vec<_>>()))?;
+        let epoch = self.cancel_epoch.load(Ordering::SeqCst);
+        let mut done = 0;
+        for a in agents {
+            loop {
+                let r = self.read(|c| memory::unread(c, run_id, &a, room_id, false))?;
+                if r.lines.is_empty() || self.review(run_id, &r, now_ms(), epoch).await?.is_none() {
+                    break;
+                }
+                done += 1;
+            }
+        }
+        Ok(done)
+    }
+
     async fn run_model_job(&self, run_id: &str, job: &Job, agent: &auth::AgentRow, epoch: u64, on_draft: &mut (dyn FnMut(DraftUpdate) + Send)) -> Result<JobReport> {
         let turn = Turn { epoch, job_id: &job.job_id };
         let cancelled = || self.stopped(turn);
@@ -412,6 +591,7 @@ impl Engine {
             let msg = format!("its own model, “{}”, isn't loaded. The server has {have}. Load it there, or give the agent another model.", target.model_id);
             return self.fail_model_job(run_id, job, &agent.display_name, &msg, Others::Keep);
         }
+        let doubts = self.check_facts(turn, run_id, job, &target).await?;
         let plain_ok = self.read(|c| room::room_settings(c, run_id, &job.room_id))?.plain_text_as_speak;
         let first = self.read(|c| context::build(c, run_id, &agent.id, &job.room_id, Some(job)))?;
         let mut wanted = first.pictures;
@@ -431,13 +611,13 @@ impl Engine {
             };
             // In one read, so no permission can change between choosing the pictures and writing the text.
             let prompt = self.read(|c| {
-                let p = context::build_turn(c, run_id, &agent.id, &job.room_id, job, None, file_chars)?;
+                let p = context::build_turn(c, run_id, &agent.id, &job.room_id, job, None, file_chars, &doubts)?;
                 ready.retain(|(id, _)| p.pictures.contains(id));
                 if !sees || p.pictures.is_empty() {
                     return Ok(p);
                 }
                 let ids: Vec<String> = ready.iter().map(|(id, _)| id.clone()).collect();
-                context::build_turn(c, run_id, &agent.id, &job.room_id, job, Some(&ids), file_chars)
+                context::build_turn(c, run_id, &agent.id, &job.room_id, job, Some(&ids), file_chars, &doubts)
             })?;
             if prompt.pictures != wanted && (sees || wanted.is_empty()) && tries < 4 {
                 wanted = prompt.pictures;
@@ -526,7 +706,7 @@ impl Engine {
                     note.receipt.ended(format!("refused: {e}"));
                     why = "again, without the pictures";
                     gen.pictures.clear();
-                    prompt = self.read(|c| context::build_turn(c, run_id, &agent.id, &job.room_id, job, None, file_chars))?;
+                    prompt = self.read(|c| context::build_turn(c, run_id, &agent.id, &job.room_id, job, None, file_chars, &doubts))?;
                     gen.messages = prompt.messages.clone();
                     note.receipt.saw = prompt.saw.clone();
                     note.receipt.pictures.iter_mut().filter(|p| p.status == "SENT").for_each(|p| p.status = "REFUSED".into());
@@ -743,6 +923,9 @@ impl Engine {
                 Ok(())
             })?;
             return Ok(JobReport { job_id: job.job_id.clone(), agent_id: agent.id.clone(), room_id: job.room_id.clone(), outcome: "REQUEUED".into(), model_id: Some(resolved_model), accepted, detail: detail.into() });
+        }
+        if let Some(h) = &prompt.saw.reminded {
+            self.tx(|c| memory::raised(c, run_id, h))?;
         }
         // The turn is over, but the question isn't settled. Say so instead of marking it done.
         if owes_answer && (said_nothing || rejected.is_some()) {

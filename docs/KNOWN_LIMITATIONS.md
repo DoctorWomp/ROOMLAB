@@ -1,4 +1,4 @@
-# Known limitations (0.1.0-beta.8)
+# Known limitations (0.1.0-beta.9)
 
 ## Not validated
 - **Clean-machine test (T61/T63 manual):** the portable build was launched and GUI-tested on the
@@ -36,13 +36,25 @@
 - Rooms of controlled trials can be deleted and restored, but not deleted for good.
 
 ## Open chat
-- Agents remember only their 30 most recent messages. Ask about the beginning of a long chat and they answer from what
-  they still see, without saying that the rest is gone. **What it saw** on a reply shows how far back that was.
+- Agents see their 30 most recent messages, and what memory adds. Ask about the beginning of a long chat and they answer from
+  that, without saying that the rest is missing. **What it saw** on a reply shows how far back it went.
 - **What it saw** shows what was sent to the model, not what the model made of it.
 - **Blind answers can still agree.** Agents that share a model often have the same first idea. In a test with Gemma 4 E4B all three
   named smartphones as the most overrated invention without seeing each other. That is the model, not copying.
 - The check for copied passages finds the same words in a row, not the same idea in other words.
 - Agents can agree too readily or wander off topic; that depends on the model. Tested with Gemma 4 26B only.
+
+## Memory
+- Looking up goes by words, not meaning. "Which day is the big one?" doesn't find "the wedding is in May". Notes help there.
+- "Remember that …", promises such as "I'll get back to you", and the check of yes and no know English phrases only. In other languages
+  notes are still picked, and mostly kept in the message's own words.
+- The check makes sure a note says nothing that wasn't in the message. It can't tell a joke or a mistake from a fact.
+- Whether a question was answered is judged by its words and its place in the chat. It can be wrong; the agent is told to leave settled ones alone.
+- Notes the model picks need a chat that is quiet for 20 seconds, and are given up after 10 minutes, so that a model you unloaded isn't loaded again.
+  What was missed is read after your next visit.
+- An agent can still misuse a good note. One test told it that the person never drinks coffee after noon, and it offered an espresso at 4 pm because of that.
+- Commons rooms only. Controlled trials don't use memory, so that they stay repeatable.
+- **Check facts** finds only mistakes in what the model knows well.
 
 ## Several models
 - RoomLab doesn't load or unload models. It can't see how much graphics memory is free either.

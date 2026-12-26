@@ -98,6 +98,12 @@ pub enum Setting {
     CopyCheck,
     Soma,
     Model,
+    /// Older messages are looked up.
+    Recall,
+    /// Agents keep notes, and bring them up to date before the question.
+    MemoryCard,
+    /// Facts in the message are checked before anyone answers.
+    FactCheck,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -503,6 +509,9 @@ fn arms(plan: &Plan, model: &str) -> Vec<String> {
         Setting::BlindFirst => on_off("Blind first answers"),
         Setting::CopyCheck => on_off("Copy check"),
         Setting::Soma => on_off("SOMA"),
+        Setting::Recall => on_off("Looking up old messages"),
+        Setting::MemoryCard => on_off("Memory notes"),
+        Setting::FactCheck => on_off("Fact check"),
         Setting::Model => vec![model.into(), plan.other_model.clone().unwrap_or_default()],
     }
 }
@@ -542,7 +551,7 @@ pub fn plan(p: &DataPaths, plan: Plan, provider: &ProviderConfig, soma: bool) ->
         finished_at: None,
         status: Status::Running,
         why: None,
-        fixed: json!({"model": model, "managed": managed, "thinking": provider.thinking, "temperature": provider.temperature, "reasoning_allowance_tokens": provider.reasoning_allowance_tokens, "parallel_replies": provider.parallel_replies, "independent_first": false, "copy_check": true, "soma": soma, "order": "shuffled", "room": "open chat"}),
+        fixed: json!({"model": model, "managed": managed, "thinking": provider.thinking, "temperature": provider.temperature, "reasoning_allowance_tokens": provider.reasoning_allowance_tokens, "parallel_replies": provider.parallel_replies, "independent_first": false, "copy_check": true, "looking_up_old_messages": true, "memory_notes": false, "fact_check": false, "soma": soma, "order": "shuffled", "room": "open chat"}),
         total: set.cases.len() * arms.len() * plan.repeats,
         arms,
         plan,
@@ -647,6 +656,10 @@ async fn trial(e: &Engine, s: &Session, case: &Case, arm: usize, stop: &AtomicBo
     let settings = RoomSettings {
         blind_first: is(Setting::BlindFirst, false),
         copy_check: is(Setting::CopyCheck, true),
+        recall: is(Setting::Recall, true),
+        memory_card: is(Setting::MemoryCard, false),
+        fact_check: is(Setting::FactCheck, false),
+        follow_up: false,
         soma_enabled: is(Setting::Soma, s.fixed["soma"].as_bool().unwrap_or(true)),
         spawn_policy: SpawnPolicy::Disabled,
         ..Default::default()
@@ -672,6 +685,9 @@ async fn trial(e: &Engine, s: &Session, case: &Case, arm: usize, stop: &AtomicBo
         }
         Ok(())
     })?;
+    if s.plan.setting == Setting::MemoryCard && first && !case.before.is_empty() {
+        e.review_now(&run, &room).await?;
+    }
     let q = e.post_human(&run, &room, &format!("@everyone {}", case.question), AudienceScope::RoomMembers, vec![], vec![])?.record;
 
     // Agents in an open chat go on talking to each other. The test is over once nobody owes the
@@ -737,7 +753,8 @@ fn answers(c: &rusqlite::Connection, run: &str, room: &str, case: &Case, q: &Mes
                 params![run, said.record.source_event_id],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?;
-            let saw = receipt.map(|r| serde_json::from_str::<Receipt>(&r)).transpose()?.unwrap_or_default().saw.messages;
+            let saw = receipt.map(|r| serde_json::from_str::<Receipt>(&r)).transpose()?.unwrap_or_default().saw;
+            let (saw, looked_up) = (saw.messages, saw.recalled);
             let usage: Value = usage.and_then(|u| serde_json::from_str(&u).ok()).unwrap_or_default();
             a.ms = at(said).zip(asked).map(|(t, t0)| t - t0);
             a.write_ms = said.made.as_ref().map(|m| m.ms);
@@ -745,7 +762,7 @@ fn answers(c: &rusqlite::Connection, run: &str, room: &str, case: &Case, q: &Mes
             a.thinking_tokens = usage["reasoning_tokens"].as_i64();
             a.model = said.record.model_id.clone();
             a.saw_others = public.iter().filter(|x| x.record.author_id != m.agent_id && saw.contains(&x.record.message_id)).count() as i64;
-            a.had_it_in_view = before.last().map(|b| saw.contains(b));
+            a.had_it_in_view = before.last().map(|b| saw.contains(b) || looked_up.contains(b));
             a.copied_words = copycheck::find(&said.record.text, &earlier, &[case.question.clone()]).map(|c| c.words);
             a.auto = mark(case, &said.record.text);
             a.text = Some(said.record.text.clone());
@@ -767,7 +784,7 @@ mod tests {
 
     #[test]
     fn the_questions_are_complete() {
-        assert_eq!(sets().iter().map(|s| (s.id.as_str(), s.cases.len())).collect::<Vec<_>>(), [("EVIDENCE", 16), ("MISTAKES", 9), ("MEMORY", 9), ("PUZZLES", 10)]);
+        assert_eq!(sets().iter().map(|s| (s.id.as_str(), s.cases.len())).collect::<Vec<_>>(), [("EVIDENCE", 16), ("MISTAKES", 9), ("MEMORY", 9), ("REMEMBER", 10), ("PUZZLES", 10)]);
         for s in sets() {
             let ids: std::collections::HashSet<_> = s.cases.iter().map(|c| &c.id).collect();
             assert_eq!(ids.len(), s.cases.len(), "{}", s.id);

@@ -16,6 +16,7 @@ use crate::error::{CoreError, Result};
 use crate::events::{self, NewEvent};
 use crate::experiments::{self, NewRun};
 use crate::knowledge::{self, NewResource};
+use crate::memory;
 use crate::room::{self, RoomSettings};
 use crate::scenarios;
 use crate::scheduler::{self, EnqueueSpec};
@@ -154,6 +155,27 @@ impl Engine {
             return Ok(false);
         }
         Ok(self.tx(|c| scheduler::offer_opener(c, run_id, now_ms))?.is_some())
+    }
+
+    /// Everything an agent remembers, whatever its state. Operator only: it includes what was said in private.
+    pub fn memories(&self, run_id: &str, agent_id: &str) -> Result<Vec<memory::Memory>> {
+        self.require_operator()?;
+        self.read(|c| memory::of_agent(c, run_id, agent_id))
+    }
+
+    pub fn write_memory(&self, run_id: &str, agent_id: &str, room_id: &str, text: &str, private: bool) -> Result<String> {
+        self.require_operator()?;
+        self.tx(|c| memory::write(c, run_id, agent_id, room_id, text, private))
+    }
+
+    pub fn change_memory(&self, run_id: &str, id: &str, change: &memory::Change) -> Result<()> {
+        self.require_operator()?;
+        self.tx(|c| memory::change(c, run_id, id, change))
+    }
+
+    pub fn forget_memory(&self, run_id: &str, id: &str) -> Result<()> {
+        self.require_operator()?;
+        self.tx(|c| memory::forget(c, run_id, id))
     }
 
     /// First-run: create a sandbox.

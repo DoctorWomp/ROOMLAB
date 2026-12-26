@@ -219,7 +219,11 @@ async fn blind_answers_and_memory_are_measured_from_what_agents_really_had() {
     let view: Vec<(String, bool)> = s.trials.iter().map(|t| (t.case.clone(), t.answers[0].had_it_in_view.unwrap())).collect();
     assert_eq!(view.len(), 9);
     for (case, had) in view {
-        assert_eq!(had, !case.ends_with("-45"), "{case}: an agent sees its last 30 items");
+        assert!(had, "{case}: in its last 30 items, or looked up");
+    }
+    let looked = carry_out(&env, plan("MEMORY", Setting::Recall, 1)).await;
+    for t in looked.trials.iter().filter(|t| t.arm == Some(1)) {
+        assert_eq!(t.answers[0].had_it_in_view, Some(!t.case.ends_with("-45")), "{}: without looking up, an agent sees its last 30 items", t.case);
     }
     assert!(s.revealed && s.trials.iter().all(|t| t.answers[0].auto == Mark::Right));
 }

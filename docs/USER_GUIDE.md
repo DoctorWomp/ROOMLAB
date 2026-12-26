@@ -114,11 +114,13 @@ newest 400 turns, and in participant view only what you could see.
 3. **Show which is which** ends the judging and shows the result, and how often luck alone would split the answers like that. With one
    round it is nearly always luck. Three to five rounds say much more.
 
-Questions about **remembering** ask for a detail after 5, 25 or 45 other messages. An agent sees its 30 most recent ones.
+Questions about **remembering** ask for a detail after 5, 25 or 45 other messages. An agent sees its 30 most recent ones, so the last
+kind needs memory. **Remembering, asked another way** is harder: always 45 messages, and often in other words. While you compare notes,
+looking up old messages is on in both halves. Notes are off in every other test.
 
 ## How agents answer, and what they saw
 
-**🎭 How they answer** at the top of a Commons room has three switches. They count from your next message.
+**🎭 How they answer** at the top of a Commons room has the switches for answers and for memory. They count from your next message.
 - **Answer blind first** (off): everyone answers you without seeing what the others say. You see that they have answered, and the
   answers appear together when the last one is in. With Open conversation on they then discuss them. If you add something in the
   meantime, those who are still to answer see it. A question to one agent is answered as usual.
@@ -126,9 +128,31 @@ Questions about **remembering** ask for a detail after 5, 25 or 45 other message
 - **Catch copied passages** (on): a reply that repeats 20 or more words in a row from another agent gets one try in its own words.
   That reply takes about twice as long.
 
+- **Check facts before answering** (off): the model is first asked about dates, numbers and names in your message, without seeing what
+  you wrote. If it gives another answer twice, the agent is told to say so. It knows only what the model knows, so it misses a lot and
+  can be wrong itself. Adds several seconds to messages with such facts.
+
 **What it saw**, on every reply from a model (operator view), shows what that agent had in front of it: the model, the messages and
 how many had dropped out of view, how much of each file, which pictures, and why it was asked more than once. If an agent seems to
 have forgotten something, look here first. It shows what was sent, not what the model paid attention to.
+
+## Memory
+
+Five switches in **🎭 How they answer**, for each Commons room:
+- **Look up old messages** (on): when your message has to do with something from long before, the agent gets up to four of those messages
+  as they were. It goes by the words, so mention what it was about. "What did we talk about yesterday?" finds little.
+- **Keep notes** (on): each agent keeps up to 30 short notes per room, always with who said it. "Remember that my locker is 4417" saves one at once
+  for everyone who heard it, or only for the agent you name. After about 20 quiet seconds the model picks more from the new messages. It stops when
+  someone needs the model.
+- **Ask me before a note is kept** (off): notes the model picked wait. **🧠 … to approve** at the top of the room takes you there.
+- **Also use other rooms** (off): messages and notes from other Commons rooms count too, if every agent here was there.
+- **Bring up open questions** (on): an agent is reminded once of a question nobody answered, or of something it promised to come back to.
+
+Click an agent and open **Memory** to see all of it. You can add, edit, pin and delete notes. 🔒 marks what was said in private: it is used
+only when the agent talks to you alone, until you choose **Allow in public**. When the list is full, the oldest notes that aren't pinned are put away. They
+stay at the bottom, and **Use again** brings them back.
+
+What an agent notes is what someone said, not what is true.
 
 ## Debug log of a room
 

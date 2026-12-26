@@ -112,6 +112,10 @@ export const api = {
   diagnostics: () => call<Record<string, any>>("diagnostics"),
   exportRoomLog: (run_id: string, room_id: string) => call<string>("export_room_log", { run_id, room_id }),
   replyReceipt: (run_id: string, message_id: string) => call<S.ReplyReceipt>("reply_receipt", { run_id, message_id }),
+  listMemories: (run_id: string, agent_id: string) => call<S.Memory[]>("list_memories", { run_id, agent_id }),
+  writeMemory: (run_id: string, agent_id: string, room_id: string, text: string, secret: boolean) => call<string>("write_memory", { run_id, agent_id, room_id, text, private: secret }),
+  changeMemory: (run_id: string, id: string, change: S.MemoryChange) => call<void>("change_memory", { run_id, id, change }),
+  forgetMemory: (run_id: string, id: string) => call<void>("forget_memory", { run_id, id }),
   openFolder: (which: "data" | "exports" | "logs") => call<void>("open_folder", { which }),
 };
 

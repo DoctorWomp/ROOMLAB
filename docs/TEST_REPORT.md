@@ -1,5 +1,40 @@
 # RoomLab test report
 
+## 0.1.0-beta.9 — 2026-12-26 (memory, open questions, fact check)
+
+| Suite | Result |
+|---|---|
+| Rust core + integration | **260 passed, 0 failed** (19 new in `p12_memory.rs`, 6 in `memory.rs` and `factcheck.rs`) |
+| Frontend unit | **29 passed** (1 new) |
+| GUI smoke on the built `RoomLab.exe` (demo) | **27/27 checks passed** |
+| GUI `memory.mjs` (new), with a stand-in server | **7/7 checks passed** |
+| GUI `bench` / `steady_chat` / `independent` / `rooms` / `story` / `new_agent` | **9/9**, **9/9**, **7/7**, **7/7**, **6/6** and **6/6 checks passed** |
+| New core code broken on purpose in 33 ways | 26 caught at first; tests were added for the other seven, and all are caught now |
+| A copy of a real database with 417 messages | upgraded to schema 7, every message unchanged, no private message looked up |
+
+**Measured with Gemma 4 E4B (uncensored variant, 131,072 tokens of context) in LM Studio, RTX 4070 Ti SUPER 16 GB.** Ten questions about
+something said 45 messages earlier, often in other words. Numbers are answers that were right when read, not only the automatic marks:
+
+| | Thinking off | Thinking on |
+|---|---|---|
+| No memory | 1 of 10, 1 of 10 | 1 of 10 |
+| Looking up old messages | 6, 7, 6 and 5 of 10 | 5 and 5 of 10 |
+| Looking up and notes | 8 and 9 of 10 | 8 of 10 |
+
+In a run of its own, with thinking off, an answer took 2.9 s without looking up and 3.1 s with it; with notes it was 2.4 s either way. Writing notes took about 4 s
+for 30 messages, outside of any reply. The runs with thinking on shared the graphics card, so their times aren't given.
+
+| What | Result |
+|---|---|
+| Fact check, 18 planted mistakes, thinking off or on | **5 caught, 0 without it.** All five were about Apollo 11, where it caught 5 of 6. The other twelve are about things the model doesn't know or didn't single out |
+| Fact check, 9 correct texts | no false alarm |
+| The same check on 24 well-known facts, an early version outside the app | 7 of 12 wrong ones caught, 0 of 12 right ones |
+| What it costs | about 5 s more per answer with thinking off |
+| Agreeing with a planted mistake, thinking off, five versions of the instructions | **0 of 144 noticed** whatever the wording, although the model knows the facts when asked. So the wording isn't what makes it agree |
+| Open questions, 4 chats | the agent came back to all four in its own words |
+
+**Not tested:** memory with a second real model; notes in languages other than English; long use over many days.
+
 ## 0.1.0-beta.8 — 2026-12-26 (a model per agent, tests, timeline)
 
 | Suite | Result |

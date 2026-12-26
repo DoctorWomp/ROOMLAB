@@ -9,6 +9,7 @@ use serde_json::Value;
 use crate::comms;
 use crate::contracts::OriginKind;
 use crate::error::Result;
+use crate::factcheck::Doubt;
 use crate::{context, Engine};
 
 /// What the prompt was built from.
@@ -23,6 +24,14 @@ pub struct Saw {
     pub notes: Vec<SawNote>,
     /// The others' answers to the same message were withheld.
     pub blind: bool,
+    /// Older messages that were looked up for this turn.
+    pub recalled: Vec<String>,
+    /// Notes from the agent's memory, as they read then.
+    pub remembered: Vec<String>,
+    /// The open question or promise it was reminded of.
+    pub reminded: Option<String>,
+    /// Facts it had answered otherwise when asked without seeing the message.
+    pub doubts: Vec<Doubt>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -121,6 +130,7 @@ pub struct ReplyReceipt {
     pub prompt_tokens: Option<i64>,
     pub sampling: Value,
     pub seen: Vec<SeenLine>,
+    pub recalled: Vec<SeenLine>,
     /// Messages of this room the agent once received that were too old to be in view.
     pub earlier: i64,
 }
@@ -138,18 +148,20 @@ pub fn of_message(conn: &Connection, run_id: &str, message_id: &str) -> Result<R
         )
         .optional()?;
     let Some((receipt, model, requested_model, start, end, usage, sampling)) = row else {
-        return Ok(ReplyReceipt { receipt: None, model: m.model_id, requested_model: None, started_ms: None, ms: None, prompt_tokens: None, sampling: Value::Null, seen: vec![], earlier: 0 });
+        return Ok(ReplyReceipt { receipt: None, model: m.model_id, requested_model: None, started_ms: None, ms: None, prompt_tokens: None, sampling: Value::Null, seen: vec![], recalled: vec![], earlier: 0 });
     };
     let receipt: Option<Receipt> = receipt.map(|r| serde_json::from_str(&r)).transpose()?;
-    let mut seen = vec![];
-    for id in receipt.iter().flat_map(|r| &r.saw.messages) {
+    let line = |id: &String| -> Result<SeenLine> {
         let v = comms::get_message(conn, run_id, id)?;
         let mut start: String = v.record.text.chars().take(START).collect();
         if v.record.text.chars().count() > START {
             start.push('…');
         }
-        seen.push(SeenLine { message_id: id.clone(), seq: v.record.seq, author: v.author_name, start });
-    }
+        Ok(SeenLine { message_id: id.clone(), seq: v.record.seq, author: v.author_name, start })
+    };
+    let seen = receipt.iter().flat_map(|r| &r.saw.messages).map(line).collect::<Result<Vec<_>>>()?;
+    // From another room it may have been erased since.
+    let recalled = receipt.iter().flat_map(|r| &r.saw.recalled).filter_map(|id| line(id).ok()).collect();
     let earlier = match seen.first() {
         Some(first) => conn.query_row(
             "SELECT COUNT(*) FROM messages m JOIN observations o ON o.run_id=m.run_id AND o.source_event_id=m.source_event_id AND o.observer_id=?3 AND o.kind='MESSAGE'
@@ -169,6 +181,7 @@ pub fn of_message(conn: &Connection, run_id: &str, message_id: &str) -> Result<R
         prompt_tokens: usage["prompt_tokens"].as_i64(),
         sampling: serde_json::from_str(&sampling).unwrap_or_default(),
         seen,
+        recalled,
         earlier,
     })
 }
@@ -176,7 +189,7 @@ pub fn of_message(conn: &Connection, run_id: &str, message_id: &str) -> Result<R
 /// The other agents' messages that were in view, and everything else the reply may rightly repeat.
 pub(crate) fn echo_sources(conn: &Connection, run_id: &str, agent_id: &str, saw: &Saw) -> Result<(Vec<comms::MessageView>, Vec<String>)> {
     let (mut theirs, mut given) = (vec![], vec![]);
-    for id in &saw.messages {
+    for id in saw.messages.iter().chain(&saw.recalled) {
         let v = comms::get_message(conn, run_id, id)?;
         match v.record.author_kind {
             OriginKind::Agent if v.record.author_id != agent_id => theirs.push(v),
@@ -184,6 +197,7 @@ pub(crate) fn echo_sources(conn: &Connection, run_id: &str, agent_id: &str, saw:
             _ => given.push(v.record.text),
         }
     }
+    given.extend(saw.remembered.iter().cloned());
     for f in &saw.files {
         if let Some(t) = crate::attachments::text_file(conn, run_id, &f.id)? {
             given.push(t.body);

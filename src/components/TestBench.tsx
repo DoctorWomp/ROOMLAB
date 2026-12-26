@@ -12,6 +12,9 @@ const SETTINGS: { id: BenchSetting; name: string; what: string }[] = [
   { id: "BLIND_FIRST", name: "Blind first answers on or off", what: "Do agents do better when they can’t see each other’s answers?" },
   { id: "COPY_CHECK", name: "Copy check on or off", what: "Does it help to send copied passages back once?" },
   { id: "SOMA", name: "SOMA on or off", what: "Do emoji and tone instructions cost anything?" },
+  { id: "RECALL", name: "Looking up old messages on or off", what: "Use it with one of the remembering sets." },
+  { id: "MEMORY_CARD", name: "Notes on or off", what: "Looking up stays on in both halves, so this shows what notes add. Writing them makes a test much slower." },
+  { id: "FACT_CHECK", name: "Fact check on or off", what: "Use it with “Mistakes in my notes” or your own judgement." },
   { id: "MODEL", name: "Two models", what: "The model from Settings against another one." },
 ];
 const STATUS = { RUNNING: "running", DONE: "finished", STOPPED: "stopped by you", FAILED: "ended early", INTERRUPTED: "cut off when RoomLab closed" };

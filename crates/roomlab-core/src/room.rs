@@ -39,6 +39,18 @@ pub struct RoomSettings {
     pub shuffle_order: bool,
     /// Commons only: a reply that copies a long passage from another agent is written once more.
     pub copy_check: bool,
+    /// Commons only, all of these: older messages are looked up when they have to do with the new one.
+    pub recall: bool,
+    /// Agents keep short notes of what matters, see `memory`.
+    pub memory_card: bool,
+    /// What was said in other rooms counts as well, if everyone here was there.
+    pub memory_everywhere: bool,
+    /// Notes the model picked wait for the person's yes.
+    pub memory_ask: bool,
+    /// Open questions and promises are brought up once more.
+    pub follow_up: bool,
+    /// Facts in the person's message are checked before anyone answers, see `factcheck`.
+    pub fact_check: bool,
 }
 
 impl Default for RoomSettings {
@@ -62,6 +74,12 @@ impl Default for RoomSettings {
             blind_first: false,
             shuffle_order: true,
             copy_check: true,
+            recall: true,
+            memory_card: true,
+            memory_everywhere: false,
+            memory_ask: false,
+            follow_up: true,
+            fact_check: false,
         }
     }
 }

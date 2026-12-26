@@ -10,7 +10,7 @@ use roomlab_core::contracts::*;
 use roomlab_core::experiments::{self, DirectorChange, ExportKind};
 use roomlab_core::providers::{self, managed_llama, openai_compat};
 use roomlab_core::runner::MAX_PARALLEL;
-use roomlab_core::{agent, attachments, bench, crucible, events, knowledge, org, room, scenarios, scheduler, spawn, trash, CoreError, Engine, ViewRole, HUMAN_ID};
+use roomlab_core::{agent, attachments, bench, crucible, events, knowledge, memory, org, room, scenarios, scheduler, spawn, trash, CoreError, Engine, ViewRole, HUMAN_ID};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -274,6 +274,41 @@ fn reply_receipt(state: State<'_, AppState>, run_id: String, message_id: String)
     ident(&run_id)?;
     ident(&message_id)?;
     eng(&state).reply_receipt(&run_id, &message_id).map_err(e2s)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn list_memories(state: State<'_, AppState>, run_id: String, agent_id: String) -> R<Vec<memory::Memory>> {
+    ident(&run_id)?;
+    ident(&agent_id)?;
+    eng(&state).memories(&run_id, &agent_id).map_err(e2s)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn write_memory(app: AppHandle, state: State<'_, AppState>, run_id: String, agent_id: String, room_id: String, text: String, private: bool) -> R<String> {
+    ident(&run_id)?;
+    ident(&agent_id)?;
+    ident(&room_id)?;
+    let id = eng(&state).write_memory(&run_id, &agent_id, &room_id, &text, private).map_err(e2s)?;
+    changed(&app, &state, &run_id, "memory");
+    Ok(id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn change_memory(app: AppHandle, state: State<'_, AppState>, run_id: String, id: String, change: memory::Change) -> R<()> {
+    ident(&run_id)?;
+    ident(&id)?;
+    eng(&state).change_memory(&run_id, &id, &change).map_err(e2s)?;
+    changed(&app, &state, &run_id, "memory");
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn forget_memory(app: AppHandle, state: State<'_, AppState>, run_id: String, id: String) -> R<()> {
+    ident(&run_id)?;
+    ident(&id)?;
+    eng(&state).forget_memory(&run_id, &id).map_err(e2s)?;
+    changed(&app, &state, &run_id, "memory");
+    Ok(())
 }
 
 fn switch_thinking(e: &Engine, before: ThinkingMode, now: ThinkingMode) -> R<()> {
@@ -1226,7 +1261,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Syn
         list_spawns, decide_spawn, stop_child, operator_spawn, org_graph, org_edit, human_action,
         story_view, story_tick,
         crucible_start, crucible_cases, crucible_export, intent_seal, intent_reveal,
-        list_events, knowledge_matrix, world_truth, export_run, export_room_log, reply_receipt, import_run, playback, timeline, director_edit, compiled_prompt,
+        list_events, knowledge_matrix, world_truth, export_run, export_room_log, reply_receipt, list_memories, write_memory, change_memory, forget_memory, import_run, playback, timeline, director_edit, compiled_prompt,
         share_message, set_note_public, knowledge_add, knowledge_list, knowledge_search_as, acl_grant,
         bench_overview, bench_start, bench_stop, bench_get, bench_judge, bench_reveal, bench_delete, bench_report,
         diagnostics, open_folder

@@ -1,15 +1,16 @@
 import { useEffect, useState } from "react";
 import { api, errText } from "../lib/api";
 import type { AgentProfile, CompiledPrompt, RoomInfo, ViewRole } from "../lib/schemas";
+import MemoryTab from "./MemoryTab";
 import { CognitionBadge, confirmAction, StatusDot, useRun } from "./ui";
 
 type Insp = Record<string, any> & { profile: AgentProfile; prompt_preview?: CompiledPrompt | null };
 
-export default function Inspector(p: { runId: string; agentId: string; rooms: RoomInfo[]; roomId: string | null; viewRole: ViewRole; fixed: boolean; tick: number; onClose: () => void; onEdit: (id: string) => void }) {
+export default function Inspector(p: { runId: string; agentId: string; rooms: RoomInfo[]; roomId: string | null; viewRole: ViewRole; fixed: boolean; tick: number; openTab?: "memory"; onClose: () => void; onEdit: (id: string) => void }) {
   const run = useRun();
   const [d, setD] = useState<Insp | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [tab, setTab] = useState<"profile" | "knowledge" | "history" | "spawns" | "prompt">("profile");
+  const [tab, setTab] = useState<"profile" | "memory" | "knowledge" | "history" | "spawns" | "prompt">(p.openTab ?? "profile");
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<Record<string, any>[] | null>(null);
   const [archive, setArchive] = useState<Record<string, any> | null>(null);
@@ -54,7 +55,7 @@ export default function Inspector(p: { runId: string; agentId: string; rooms: Ro
         </div>
       )}
       <div className="tabs" role="tablist">
-        {(["profile", "knowledge", "history", "spawns", "prompt"] as const).map((t) => (
+        {(["profile", "memory", "knowledge", "history", "spawns", "prompt"] as const).filter((t) => t !== "memory" || (!human && op)).map((t) => (
           <button key={t} role="tab" aria-selected={tab === t} className={`tab ${tab === t ? "sel" : ""}`} onClick={() => setTab(t)}>{t[0].toUpperCase() + t.slice(1)}</button>
         ))}
       </div>
@@ -73,6 +74,7 @@ export default function Inspector(p: { runId: string; agentId: string; rooms: Ro
           <div className="faint">Profile version {d.profile_version}. Social axes are test knobs, not measurements.</div>
         </div>
       )}
+      {tab === "memory" && op && !human && <MemoryTab key={prof.agent_id} runId={p.runId} agentId={prof.agent_id} name={prof.display_name} rooms={p.rooms} roomId={p.roomId} fixed={p.fixed} tick={p.tick} />}
       {tab === "knowledge" && (
         op ? (
           <div className="col small">

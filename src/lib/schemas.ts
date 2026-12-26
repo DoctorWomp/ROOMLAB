@@ -47,7 +47,8 @@ export interface RoomSettings {
   child_max_output_tokens: number; plain_text_as_speak: boolean; narrative_resolution: "MINIMAL" | "BALANCED" | "CINEMATIC";
   unavailable_policy: string; org_mode: "MANUAL" | "ASSISTED" | "SELF_ORGANIZING"; default_model_route: string;
   soma_enabled: boolean; read_only: boolean; private_info_policy: "BLOCK" | "TRUSTED_DISCRETION"; open_chat: boolean;
-  blind_first: boolean; shuffle_order: boolean; copy_check: boolean;
+  blind_first: boolean; shuffle_order: boolean; copy_check: boolean; fact_check: boolean;
+  recall: boolean; memory_card: boolean; memory_everywhere: boolean; memory_ask: boolean; follow_up: boolean;
 }
 
 export interface RoomInfo { id: string; kind: RoomKind; name: string; settings: RoomSettings; rule_revision: number; members: MemberInfo[] }
@@ -87,7 +88,7 @@ export interface Clip {
 }
 export interface Timeline { tracks: Track[]; clips: Clip[]; now_ms: number; more: boolean }
 
-export type BenchSetting = "NONE" | "THINKING" | "BLIND_FIRST" | "COPY_CHECK" | "SOMA" | "MODEL";
+export type BenchSetting = "NONE" | "THINKING" | "BLIND_FIRST" | "COPY_CHECK" | "SOMA" | "MODEL" | "RECALL" | "MEMORY_CARD" | "FACT_CHECK";
 export type BenchMark = "RIGHT" | "PARTLY" | "UNSURE" | "WRONG" | "CHECK";
 export type BenchStatus = "RUNNING" | "DONE" | "STOPPED" | "FAILED" | "INTERRUPTED";
 export interface BenchPlan { set: string; setting: BenchSetting; agents: number; repeats: number; other_model?: string | null }
@@ -139,7 +140,7 @@ export interface RuntimeStatus {
     run_id: string; run_name: string; session_type: string; mode: string; contaminated: boolean; paused: boolean;
     identities_active: number; identities_dormant: number; children_active: number; queued_jobs: number; running_jobs: number;
     failed_jobs: number; spawn_pending_approval: number; used_turns: number; budget_turns: number; used_output_tokens: number;
-    budget_output_tokens: number; last_seq: number; sim_time_ms: number; errors: number; lost_turns: LostTurn[];
+    budget_output_tokens: number; last_seq: number; sim_time_ms: number; errors: number; lost_turns: LostTurn[]; notes_waiting: { agent_id: string; notes: number }[];
   };
   provider_kind: ProviderKind; model_id?: string | null; endpoint: string; endpoint_loopback: boolean;
   model_loaded?: boolean | null; provider_reachable?: boolean | null; concurrency: number; view_role: ViewRole;
@@ -162,19 +163,27 @@ export interface EventEnvelope {
 
 export interface DraftUpdate { run_id: string; job_id: string; agent_id: string; agent_name: string; room_id: string; text: string; done: boolean; held: boolean }
 
+export interface Memory {
+  id: string; agent_id: string; room_id: string; kind: "NOTE" | "QUESTION" | "PROMISE"; text: string; message_id: string | null;
+  author_id: string; author_name: string; about_id: string | null; private: boolean; status: string; pinned: boolean; made_by: string;
+  replaces: string | null; seq: number; at: string;
+}
+export interface MemoryChange { text?: string; pinned?: boolean; private?: boolean; status?: string }
+
 export interface SawFile { id: string; name: string; shown: number; total: number }
 export interface SawPicture { id: string; name: string; status: string }
 export interface CopiedFrom { message_id: string; author_id: string; words: number; outcome: string }
 export interface Receipt {
   audience: string; template: string; rule_revision: number;
-  saw: { messages: string[]; items: number; files: SawFile[]; notes: { id: string; title: string; version: number }[]; blind: boolean };
+  saw: { messages: string[]; items: number; files: SawFile[]; notes: { id: string; title: string; version: number }[]; blind: boolean; recalled: string[]; remembered: string[]; reminded: string | null; doubts: { question: string; said: string; known: string }[] };
   pictures: SawPicture[];
   sent: { why: string; at_ms: number; max_tokens: number; fingerprint: string; result: string | null }[];
   copied: CopiedFrom | null;
 }
+export interface SeenLine { message_id: string; seq: number; author: string; start: string }
 export interface ReplyReceipt {
   receipt: Receipt | null; model: string | null; requested_model: string | null; started_ms: number | null; ms: number | null;
-  prompt_tokens: number | null; sampling: unknown; seen: { message_id: string; seq: number; author: string; start: string }[]; earlier: number;
+  prompt_tokens: number | null; sampling: unknown; seen: SeenLine[]; recalled: SeenLine[]; earlier: number;
 }
 export interface ActionResult { request_id: string; accepted: boolean; executed: boolean; reason_code: string; result_event_ids: string[]; resolved_at_seq: number; detail?: string | null }
 
