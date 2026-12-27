@@ -43,6 +43,7 @@ pub const MODEL_UNAVAILABLE: &str = "MODEL_UNAVAILABLE";
 pub const CONVERSATION: &str = "conversation";
 /// Why an agent gets a turn after using a tool.
 pub const TOOL_RESULT: &str = "tool result";
+pub const DIRECT: &str = "direct message";
 /// Default job deadline: queued work older than this becomes STALE rather than running late.
 pub const JOB_DEADLINE_MS: i64 = 10 * 60 * 1000;
 /// Questions from the human wait much longer: a late answer beats a silently dropped question.
@@ -277,6 +278,22 @@ pub fn enqueue(conn: &Connection, run_id: &str, s: EnqueueSpec) -> Result<Option
     Ok(Some(job_id))
 }
 
+/// Offer a cancelled turn once more.
+pub fn again(conn: &Connection, run_id: &str, job_id: &str) -> Result<()> {
+    type Row = (String, String, String, Option<String>, i64, i64, String, Option<String>);
+    let j: Option<Row> = conn
+        .query_row(
+            "SELECT agent_id, room_id, trigger_event_id, trigger_message_id, priority, chain_depth, reason, private_with FROM jobs WHERE run_id=?1 AND job_id=?2 AND status IN ('CANCELLED','RUNNING')",
+            params![run_id, job_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)),
+        )
+        .optional()?;
+    if let Some((agent, room, event, message, priority, chain_depth, reason, with)) = j {
+        enqueue(conn, run_id, EnqueueSpec { agent_id: &agent, room_id: &room, trigger_event_id: &event, trigger_message_id: message.as_deref(), priority, chain_depth, reason: &reason, private_with: with.as_deref() })?;
+    }
+    Ok(())
+}
+
 /// A turn that follows a tool still owes the answers its first turn did.
 pub fn carry_questions(conn: &Connection, run_id: &str, job_id: &str, questions: &[String]) -> Result<()> {
     let (last, merged): (Option<String>, String) =
@@ -467,7 +484,7 @@ pub fn on_message(conn: &Connection, run_id: &str, posted: &Posted) -> Result<Ve
             let on = next.contains(rid);
             (on, PRIO_GROUP, if on { CONVERSATION } else { "not next in the conversation" })
         } else if direct {
-            (true, if author_is_human { PRIO_HUMAN_DIRECT } else { PRIO_TASK }, "direct message")
+            (true, if author_is_human { PRIO_HUMAN_DIRECT } else { PRIO_TASK }, DIRECT)
         } else if mentioned {
             (true, if author_is_human { PRIO_HUMAN_DIRECT } else { PRIO_GROUP }, "mentioned")
         } else if someone_named && a.cognition.uses_model() {
@@ -482,6 +499,10 @@ pub fn on_message(conn: &Connection, run_id: &str, posted: &Posted) -> Result<Ve
         };
         if !eligible {
             log_turn(conn, run_id, rid, Some(&m.room_id), Some(&m.source_event_id), TurnOutcome::SuppressedByPolicy, why)?;
+            continue;
+        }
+        if kind == RoomKind::Story && crate::clock::spoken_to(conn, run_id, rid, m, private_with)? {
+            log_turn(conn, run_id, rid, Some(&m.room_id), Some(&m.source_event_id), TurnOutcome::SuppressedByPolicy, "one turn per beat")?;
             continue;
         }
         log_turn(conn, run_id, rid, Some(&m.room_id), Some(&m.source_event_id), TurnOutcome::OfferedTurn, why)?;

@@ -181,10 +181,23 @@ fn noticed(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str) -> Re
     )?;
     let Some(last) = last else { return Ok(vec![]) };
     let mut st = conn.prepare(
-        "SELECT m.text FROM observations o JOIN messages m ON m.run_id=o.run_id AND m.message_id=json_extract(o.data_json,'$.message_id')
-         WHERE o.run_id=?1 AND o.observer_id=?2 AND o.room_id=?3 AND o.kind='MESSAGE' AND o.seq>?4 AND m.author_kind='WORLD' ORDER BY o.seq DESC, o.rowid DESC LIMIT 5",
+        "SELECT m.text, m.author_kind, m.author_id, m.visibility FROM observations o JOIN messages m ON m.run_id=o.run_id AND m.message_id=json_extract(o.data_json,'$.message_id')
+         WHERE o.run_id=?1 AND o.observer_id=?2 AND o.room_id=?3 AND o.kind='MESSAGE' AND o.seq>?4 AND m.author_id<>?2
+           AND (m.author_kind IN ('WORLD','AGENT') OR (m.author_kind='HUMAN' AND m.visibility<>'DIRECT')) ORDER BY o.seq DESC, o.rowid DESC",
     )?;
-    let mut v = st.query_map(params![run_id, agent_id, room_id, last], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let rows = st.query_map(params![run_id, agent_id, room_id, last], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut v = vec![];
+    for (text, kind, author, visibility) in rows {
+        // Of what people said, only what was said to this one: it may have come after its turn.
+        if kind == "WORLD" {
+            v.push(text);
+        } else if visibility == "DIRECT" || comms::parse_mentions(conn, run_id, room_id, &text)?.iter().any(|m| m == agent_id) {
+            v.push(format!("{} {} you: “{text}”", agent::display_name(conn, run_id, &author), if visibility == "DIRECT" { "whispered to" } else { "said to" }));
+        }
+        if v.len() == 5 {
+            break;
+        }
+    }
     v.reverse();
     Ok(v)
 }
@@ -272,11 +285,13 @@ fn compile(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, job: 
     let allowed = auth::allowed_actions(conn, run_id, agent_id)?;
     let story = room_info.kind == RoomKind::Story;
     // What a character sees is always in the prompt. With every turn counting, looking again would waste it.
-    let timed = story && match world::world_for_room(conn, run_id, room_id) {
-        Ok(w) => clock::state(conn, run_id, &w.world_id)?.is_some(),
-        Err(_) => false,
+    let clock = match world::world_for_room(conn, run_id, room_id) {
+        Ok(w) if story => clock::state(conn, run_id, &w.world_id)?,
+        _ => None,
     };
+    let (timed, over) = (clock.is_some(), clock.is_some_and(|s| s.ended));
     let actions: Vec<String> = allowed.iter().filter(|a| match a {
+        ActionKind::Move | ActionKind::Take | ActionKind::Drop | ActionKind::Use | ActionKind::Knock | ActionKind::Summon if over => false,
         ActionKind::Knock | ActionKind::Shout => story,
         ActionKind::Look => !timed,
         _ => true,
@@ -538,7 +553,7 @@ fn compile(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, job: 
         // Someone who asked directly gets their answer and nothing else.
         if let Some(j) = job.filter(|j| j.priority != crate::scheduler::PRIO_HUMAN_DIRECT) {
             let quiet = j.reason == crate::scheduler::QUIET_ROOM;
-            if let Some(h) = memory::held(conn, run_id, agent_id, room_id, quiet)? {
+            if let Some(h) = memory::held(conn, run_id, agent_id, room_id, &gate, quiet)? {
                 let text = memory::held_text(conn, run_id, &h, quiet)?;
                 trig = if quiet { format!("Trigger: nobody has said anything for a while. {text}") } else { format!("{trig}\n{text}") };
                 saw.reminded = Some(h.id);

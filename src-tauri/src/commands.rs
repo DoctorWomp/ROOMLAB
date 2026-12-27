@@ -768,11 +768,8 @@ fn set_membership(app: AppHandle, state: State<'_, AppState>, run_id: String, ro
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn agent_templates() -> R<Vec<Value>> {
-    Ok(["agent_x", "agent_y", "agent_z", "lumen", "moth", "sable", "wren", "aegis", "quill", "arin", "vex", "mira"]
-        .iter()
-        .filter_map(|id| scenarios::seed(id).map(|s| json!({"id": s.id, "name": s.name, "icon": s.icon, "role": s.role, "persona": s.persona, "directive": s.directive})))
-        .collect())
+fn agent_templates(state: State<'_, AppState>) -> R<Vec<Value>> {
+    state.engine.agent_templates().map_err(e2s)
 }
 
 // ───────────────────────────── Spawn / Guild ─────────────────────────────
@@ -1119,13 +1116,7 @@ fn bench_report(state: State<'_, AppState>, id: String) -> R<String> {
 #[tauri::command(rename_all = "snake_case")]
 fn playback(state: State<'_, AppState>, run_id: String, upto_seq: i64) -> R<Value> {
     ident(&run_id)?;
-    let e = eng(&state);
-    let op = e.view_role() == ViewRole::Operator;
-    let mut f = e.read(|c| experiments::playback(c, &run_id, upto_seq)).map_err(e2s)?;
-    if !op {
-        f.events.retain(|x| matches!(x.audience_scope, AudienceScope::RoomMembers | AudienceScope::Public));
-    }
-    Ok(serde_json::to_value(f).unwrap_or_default())
+    Ok(serde_json::to_value(state.engine.playback(&run_id, upto_seq).map_err(e2s)?).unwrap_or_default())
 }
 
 #[tauri::command(rename_all = "snake_case")]

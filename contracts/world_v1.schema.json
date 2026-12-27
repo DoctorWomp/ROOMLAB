@@ -158,6 +158,18 @@
           "format": "int64",
           "type": "integer"
         },
+        "on_knock": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/OnKnock"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Comes earlier, together with the first knock at a certain place."
+        },
         "rule": {
           "default": null,
           "description": "What this moment means, for those who know. That makes it a deadline they can count down to.",
@@ -174,6 +186,31 @@
         "id",
         "minute",
         "text"
+      ],
+      "type": "object"
+    },
+    "OnKnock": {
+      "additionalProperties": false,
+      "properties": {
+        "by": {
+          "description": "Only this character's knock. Without it, anyone's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from": {
+          "description": "Not before this minute.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "location": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "location"
       ],
       "type": "object"
     },
@@ -307,6 +344,14 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "known_as": {
+          "default": null,
+          "description": "What everyone who meets this character knows about it, such as \"the gatekeeper\".",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "location": {
           "type": "string"

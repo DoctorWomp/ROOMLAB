@@ -48,11 +48,16 @@ pub fn save(conn: &Connection, run_id: &str, wid: &str, s: &State) -> Result<()>
     Ok(())
 }
 
-/// A sound the whole place hears, coming within this beat or waiting for a knock here. It covers the last blow.
-pub fn about_to_sound(conn: &Connection, run_id: &str, wid: &str, at: &str) -> Result<Option<Moment>> {
+/// A sound the whole place hears, coming within this beat or waiting for this knock. It covers the last blow.
+/// One that waits for a certain knock isn't used up by another: without that knock it comes at its minute.
+pub fn about_to_sound(conn: &Connection, run_id: &str, wid: &str, by: &str, at: &str) -> Result<Option<Moment>> {
     let (Some(script), Some(s)) = (script(conn, run_id, wid)?, state(conn, run_id, wid)?) else { return Ok(None) };
     let end = s.minute + script.clock.minutes_per_turn;
-    Ok(if s.ended { None } else { script.clock.moments.into_iter().find(|m| m.location.is_none() && !s.done.contains(&m.id) && (m.minute <= end || m.on_knock.as_ref().is_some_and(|k| k.location == at && k.from <= s.minute))) })
+    let due = |m: &Moment| match &m.on_knock {
+        Some(k) => k.location == at && k.by.as_deref().is_none_or(|b| b == by) && k.from <= s.minute,
+        None => m.minute <= end,
+    };
+    Ok(if s.ended { None } else { script.clock.moments.into_iter().find(|m| m.location.is_none() && !s.done.contains(&m.id) && due(m)) })
 }
 
 /// Let a moment happen now.
@@ -61,10 +66,15 @@ pub fn happen(conn: &Connection, run_id: &str, w: &WorldRef, m: &Moment, out: &m
     if s.ended || s.done.contains(&m.id) {
         return Ok(());
     }
+    // A knock can bring it on in the middle of a beat, at the latest when the beat's minutes are up.
+    let now = m.minute.min(s.minute + script.clock.minutes_per_turn);
     s.done.push(m.id.clone());
     s.ended = m.ends;
+    if m.ends {
+        s.minute = s.minute.max(now);
+    }
     save(conn, run_id, &w.world_id, &s)?;
-    let ev = events::append(conn, run_id, NewEvent::new(EventType::WorldStateChanged, OriginKind::World, "world", AudienceScope::OperatorOnly, json!({"moment": m.id, "minute": m.minute, "ends": m.ends})).room(&w.room_id))?;
+    let ev = events::append(conn, run_id, NewEvent::new(EventType::WorldStateChanged, OriginKind::World, "world", AudienceScope::OperatorOnly, json!({"moment": m.id, "minute": now, "ends": m.ends})).room(&w.room_id))?;
     let who = match &m.location {
         Some(l) => world::listeners_at(conn, run_id, &w.world_id, l)?,
         None => world::everyone(conn, run_id, &w.world_id)?.into_iter().map(|c| c.0).collect(),
@@ -77,6 +87,11 @@ pub fn happen(conn: &Connection, run_id: &str, w: &WorldRef, m: &Moment, out: &m
         world::lock(conn, run_id, &w.world_id, &l.object, &l.why, ev.seq)?;
     }
     if m.ends {
+        // Whoever hasn't had this turn yet can no longer do anything with it. They get their last words.
+        conn.execute(
+            "UPDATE jobs SET status='STALE', outcome='SCENE_OVER', finished_wall_ms=?4 WHERE run_id=?1 AND room_id=?2 AND status='QUEUED' AND reason=?3",
+            params![run_id, w.room_id, TURN, crate::ids::now_ms()],
+        )?;
         for o in &script.outcomes {
             if world::entity(conn, run_id, &w.world_id, &o.object)?.is_some_and(|e| e.state == o.state) {
                 world::world_msg(conn, run_id, &w.room_id, &o.text, world::listeners_at(conn, run_id, &w.world_id, &o.location)?, vec![ev.event_id.clone()], out)?;
@@ -103,7 +118,11 @@ pub fn offer_turns(conn: &Connection, run_id: &str, w: &WorldRef, reason: &str) 
             jobs.extend(waiting);
             continue;
         }
-        let spec = EnqueueSpec { agent_id: &m.agent_id, room_id: &w.room_id, trigger_event_id: &ev.event_id, trigger_message_id: None, priority: scheduler::PRIO_GROUP, chain_depth: 0, reason, private_with: None };
+        let whisper = if timed.is_some() && reason == TURN { unanswered(conn, run_id, &w.room_id, &m.agent_id)? } else { None };
+        let spec = match &whisper {
+            Some((id, event)) => EnqueueSpec { agent_id: &m.agent_id, room_id: &w.room_id, trigger_event_id: event, trigger_message_id: Some(id), priority: scheduler::PRIO_HUMAN_DIRECT, chain_depth: 1, reason: scheduler::DIRECT, private_with: Some(crate::HUMAN_ID) },
+            None => EnqueueSpec { agent_id: &m.agent_id, room_id: &w.room_id, trigger_event_id: &ev.event_id, trigger_message_id: None, priority: scheduler::PRIO_GROUP, chain_depth: 0, reason, private_with: None },
+        };
         jobs.extend(scheduler::enqueue(conn, run_id, spec)?);
     }
     if let Some(mut s) = timed {
@@ -111,6 +130,39 @@ pub fn offer_turns(conn: &Connection, run_id: &str, w: &WorldRef, reason: &str) 
         save(conn, run_id, &w.world_id, &s)?;
     }
     Ok(jobs)
+}
+
+/// What the person last whispered to a character, if it came after that character's turn in the beat.
+/// It gets its answer now. (What others whisper is part of the story, and seen in an ordinary turn.)
+fn unanswered(conn: &Connection, run_id: &str, room_id: &str, agent_id: &str) -> Result<Option<(String, String)>> {
+    let last: Option<(String, String)> = conn
+        .query_row(
+            "SELECT message_id, source_event_id FROM messages WHERE run_id=?1 AND room_id=?2 AND author_id=?3 AND visibility='DIRECT'
+             AND EXISTS (SELECT 1 FROM json_each(recipient_ids_json) WHERE value=?4) ORDER BY seq DESC LIMIT 1",
+            params![run_id, room_id, crate::HUMAN_ID, agent_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((id, event)) = last else { return Ok(None) };
+    let taken: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM jobs WHERE run_id=?1 AND agent_id=?2 AND trigger_message_id=?3)", params![run_id, agent_id, id], |r| r.get(0))?;
+    Ok((!taken).then_some((id, event)))
+}
+
+/// Something was said to a character while everyone takes their turn. That doesn't give it another one.
+/// If it hasn't acted yet, a whisper from the person becomes what its turn answers; what is said aloud it
+/// has heard anyway. Returns false if characters get a turn whenever they are spoken to.
+pub fn spoken_to(conn: &Connection, run_id: &str, agent_id: &str, m: &MessageRecord, private_with: Option<&str>) -> Result<bool> {
+    let Ok(w) = world::world_for_room(conn, run_id, &m.room_id) else { return Ok(false) };
+    if !state(conn, run_id, &w.world_id)?.is_some_and(|s| s.open && !s.ended) {
+        return Ok(false);
+    }
+    if private_with == Some(crate::HUMAN_ID) {
+        conn.execute(
+            "UPDATE jobs SET private_with=?4, trigger_event_id=?5, trigger_message_id=?6, priority=?7, reason=?8 WHERE run_id=?1 AND room_id=?2 AND agent_id=?3 AND status='QUEUED' AND private_with IS NULL AND trigger_message_id IS NULL",
+            params![run_id, m.room_id, agent_id, crate::HUMAN_ID, m.source_event_id, m.message_id, scheduler::PRIO_HUMAN_DIRECT, scheduler::DIRECT],
+        )?;
+    }
+    Ok(true)
 }
 
 /// Let the minutes pass in every world whose characters have all had their turn.
@@ -136,13 +188,18 @@ pub fn settle(conn: &Connection, run_id: &str) -> Result<()> {
         for m in script.clock.moments.iter().filter(|m| m.minute <= s.minute) {
             happen(conn, run_id, &w, m, &mut out)?;
         }
-        // Everyone may react once to how it ended.
-        let mut s = state(conn, run_id, &w.world_id)?.unwrap_or_default();
-        if s.ended && !s.last_words {
-            s.last_words = true;
-            save(conn, run_id, &w.world_id, &s)?;
-            offer_turns(conn, run_id, &w, LAST_WORDS)?;
-        }
+        last_words(conn, run_id, &w)?;
+    }
+    Ok(())
+}
+
+/// Everyone may react once to how it ended.
+pub fn last_words(conn: &Connection, run_id: &str, w: &WorldRef) -> Result<()> {
+    let mut s = state(conn, run_id, &w.world_id)?.unwrap_or_default();
+    if s.ended && !s.last_words {
+        s.last_words = true;
+        save(conn, run_id, &w.world_id, &s)?;
+        offer_turns(conn, run_id, w, LAST_WORDS)?;
     }
     Ok(())
 }
@@ -199,7 +256,7 @@ pub fn problem(spec: &WorldSpec) -> Option<String> {
     }
     let mut ids = std::collections::HashSet::new();
     for m in &c.moments {
-        if !ids.insert(&m.id) || m.minute < 1 || m.text.trim().is_empty() || m.location.as_deref().or(m.on_knock.as_ref().map(|k| k.location.as_str())).is_some_and(|l| !place(l)) || m.locks.iter().any(|l| thing(&l.object).is_none()) {
+        if !ids.insert(&m.id) || m.on_knock.as_ref().and_then(|k| k.by.as_ref()).is_some_and(|b| !spec.characters.iter().any(|c| &c.agent_id == b)) || m.minute < 1 || m.text.trim().is_empty() || m.location.as_deref().or(m.on_knock.as_ref().map(|k| k.location.as_str())).is_some_and(|l| !place(l)) || m.locks.iter().any(|l| thing(&l.object).is_none()) {
             return Some(format!("moment {} is a duplicate, has no text, comes before the start, or names something unknown", m.id));
         }
     }

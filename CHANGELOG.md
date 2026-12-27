@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.0-beta.10.2 — 2026-12-26
+What a review of beta.10.1 found. Most of it concerns secrets and The Third Bell.
+- **Fixed:** a story's character could be added to a chat and told its secret there. Now the cast stays in its story, and participant view doesn't offer it as a template.
+- **Fixed:** a note you made private and then reworded could be used when another agent wrote to that one in private. Your own words are now only for you.
+- **Fixed:** answers held back until everyone has answered were in the public export and in a fork. A sandbox can now be forked once the turns are over.
+- **Fixed:** when someone left through a hidden passage, everyone was told where it leads.
+- **Fixed:** playback in participant view listed the ids of messages you hadn't heard.
+- **Fixed:** in The Third Bell, any knock could use up the second bell. Now only the lookout's does.
+- **Fixed:** a character spoken to while the others took their turn got a second one. Now it answers in its next turn.
+- **Fixed:** after the end, things could still be moved and set, and time could go on.
+- **Fixed:** the clock stopped at 23:55 if a knock brought the end.
+- **Fixed:** a deleted character stayed in the scene. What it carried now stays where it was.
+- **Fixed:** after deleting and restoring a story room in the middle of a turn, five minutes passed without anyone acting.
+- **Fixed:** scripted characters remembered the night before when you played again, and stayed scripted after you had connected a model.
+- **Fixed:** an edited note could contain line breaks and look like one of RoomLab's own headings.
+
 ## 0.1.0-beta.10.1 — 2026-12-26
 - **Fixed:** in participant view, clicking a character showed their persona, goal and turns, which gave the plot of The Third Bell away. Now you see their name, role and model; the rest needs operator view.
 - **Fixed:** what an agent asked of its sub-agent could be read in participant view. Now you see it only while you are asked to approve it.

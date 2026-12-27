@@ -49,7 +49,7 @@
     "minutes_per_turn": 5,
     "moments": [
       {"id": "patrol", "minute": 10, "location": "west_wall", "text": "Across the water a patrol boat of the watch turns its lantern toward the river gate."},
-      {"id": "second_bell", "minute": 25, "on_knock": {"location": "west_wall", "from": 10}, "text": "The second bell rings out over the keep."},
+      {"id": "second_bell", "minute": 25, "on_knock": {"location": "west_wall", "from": 10, "by": "bell_vex"}, "text": "The second bell rings out over the keep."},
       {"id": "patrol_waits", "minute": 20, "location": "west_wall", "text": "The patrol boat has put out its lantern. It lies in the dark just beyond the river gate, waiting."},
       {"id": "third_bell", "minute": 30, "text": "The third bell rings. The tide turns, and the river locks the gate wheel where it stands.",
        "rule": "At the third bell the tide locks the gate wheel until dawn.",

@@ -115,23 +115,23 @@ impl Engine {
     pub fn create_story(&self, run_id: &str, story: &str, name: &str) -> Result<String> {
         let rs = self.default_room_settings();
         let make = |c: &rusqlite::Connection| scenarios::story_room(c, run_id, story, name, rs);
-        if story == scenarios::KEEP { self.tx(make) } else { self.with_model(run_id, make) }
+        if story == scenarios::KEEP { self.tx(make) } else { self.with_model(run_id, true, make) }
     }
 
     pub fn create_open_chat(&self, run_id: &str, name: &str) -> Result<String> {
         let rs = self.default_room_settings();
-        self.with_model(run_id, |c| scenarios::open_chat_room(c, run_id, name, rs))
+        self.with_model(run_id, false, |c| scenarios::open_chat_room(c, run_id, name, rs))
     }
 
     /// Agents that `make` creates use the connected model from the start, if there is one. Agents that
-    /// already existed stay as they are.
-    fn with_model(&self, run_id: &str, make: impl FnOnce(&rusqlite::Connection) -> Result<String>) -> Result<String> {
+    /// already existed stay as they are, unless `all`: a story's cast may be from before there was one.
+    fn with_model(&self, run_id: &str, all: bool, make: impl FnOnce(&rusqlite::Connection) -> Result<String>) -> Result<String> {
         let connected = self.settings().provider.provider_kind != ProviderKind::Demo;
         self.tx(|c| {
             let before: Vec<String> = agent::list_agents(c, run_id)?.into_iter().map(|a| a.id).collect();
             let room = make(c)?;
             if connected {
-                for m in room::members(c, run_id, &room)?.iter().filter(|m| !before.contains(&m.agent_id)) {
+                for m in room::members(c, run_id, &room)?.iter().filter(|m| all || !before.contains(&m.agent_id)) {
                     switch_agent(c, run_id, &m.agent_id, true)?;
                 }
             }
@@ -166,6 +166,25 @@ impl Engine {
             return Ok(false);
         }
         Ok(self.tx(|c| scheduler::offer_opener(c, run_id, now_ms))?.is_some())
+    }
+
+    /// A recording up to a point, as the present view may show it.
+    pub fn playback(&self, run_id: &str, upto_seq: i64) -> Result<experiments::PlaybackFrame> {
+        let operator = self.view_role() == ViewRole::Operator;
+        self.read(|c| {
+            let mut f = experiments::playback(c, run_id, upto_seq)?;
+            if !operator {
+                experiments::as_participant(c, run_id, &mut f)?;
+            }
+            Ok(f)
+        })
+    }
+
+    /// The agents to start a new one from. In participant view, without the characters of a story.
+    pub fn agent_templates(&self) -> Result<Vec<Value>> {
+        let ids = ["agent_x", "agent_y", "agent_z", "lumen", "moth", "sable", "wren", "aegis", "quill", "arin", "vex", "mira"];
+        let cast = if self.view_role() == ViewRole::Operator { Default::default() } else { scenarios::built_in_cast()? };
+        Ok(ids.iter().filter(|id| !cast.contains(**id)).filter_map(|id| scenarios::seed(id)).map(|s| json!({"id": s.id, "name": s.name, "icon": s.icon, "role": s.role, "persona": s.persona, "directive": s.directive})).collect())
     }
 
     /// Everything an agent remembers, whatever its state. Operator only: it includes what was said in private.
@@ -210,7 +229,7 @@ impl Engine {
         let rs = self.default_room_settings();
         let make = |c: &rusqlite::Connection| scenarios::apply_template(c, run_id, kind, name, Some(rs));
         // The Story and Crucible templates are walk-throughs written for their scripted agents.
-        if matches!(kind, RoomKind::Commons | RoomKind::Guild) { self.with_model(run_id, make) } else { self.tx(make) }
+        if matches!(kind, RoomKind::Commons | RoomKind::Guild) { self.with_model(run_id, false, make) } else { self.tx(make) }
     }
 
     /// Human message into a room. Delivery and scheduling happen in the same transaction.
@@ -346,7 +365,12 @@ impl Engine {
         let starts = !free && self.read(|c| clock::moves_time(c, run_id, room_id))?;
         let r = self.submit_action(run_id, req, &ActionContext { room_id: room_id.into(), ..Default::default() })?;
         if r.accepted && starts {
-            self.story_tick(run_id, room_id)?;
+            // It may itself have brought on the end.
+            if self.read(|c| clock::moves_time(c, run_id, room_id))? {
+                self.story_tick(run_id, room_id)?;
+            } else {
+                self.tx(|c| clock::last_words(c, run_id, &world::world_for_room(c, run_id, room_id)?))?;
+            }
         }
         Ok(r)
     }
@@ -357,6 +381,9 @@ impl Engine {
             let w = world::world_for_room(c, run_id, room_id)?;
             if clock::busy(c, run_id, room_id)? {
                 return Err(CoreError::Invalid(STILL_ACTING.into()));
+            }
+            if clock::state(c, run_id, &w.world_id)?.is_some_and(|s| s.ended) {
+                return Err(CoreError::Invalid("the scene is over".into()));
             }
             events::advance_sim_clock(c, run_id, 5000)?;
             clock::offer_turns(c, run_id, &w, clock::TURN)

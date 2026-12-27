@@ -30,6 +30,7 @@ export default function StoryPanel({ runId, room, tick, viewRole, playback, onRo
   const clock = s.clock as Clock | null;
   const sounds = (s.sounds ?? []) as Sound[];
   const acting = !!clock?.open;
+  const still = acting || !!clock?.ended;
   const chosen = view?.objects.find((o) => o.id === target);
   const who = (id: string) => room.members.find((m) => m.agent_id === id)?.display_name ?? id;
   const where = (id: string) => locs.find((l) => l[0] === id)?.[1] ?? id;
@@ -60,7 +61,7 @@ export default function StoryPanel({ runId, room, tick, viewRole, playback, onRo
             <span className={acting ? "badge cyan pulse" : "badge"} role="status">{clock.ended ? "The scene is over" : acting ? "The others are taking their turn…" : "Your turn"}</span>
           </div>
           {clock.deadlines.map((d) => <div key={d.rule}>{d.rule} <b>{d.turns === 1 ? "This is your last turn before it." : `${d.turns} turns left.`}</b></div>)}
-          {!clock.ended && <div className="faint small">Each thing you do or say takes {clock.minutes_per_turn} minutes, and everyone else does one thing too. Looking and inspecting take no time.</div>}
+          {!clock.ended && <div className="faint small">Each thing you do or say takes {clock.minutes_per_turn} minutes, and everyone else does one thing too. Looking, inspecting, and talking while the others take their turn cost no time.</div>}
         </div>
       )}
       {s.brief && <div className="card"><b>You</b><div>{s.brief}</div></div>}
@@ -93,7 +94,7 @@ export default function StoryPanel({ runId, room, tick, viewRole, playback, onRo
           <div>You carry: {view.inventory.length ? view.inventory.map((o) => o.name).join(", ") : "nothing"}</div>
           <div className="row">
             <b>Move:</b>
-            {view.exits.map((e) => <button key={e.to} className="btn sm" disabled={e.locked || acting} onClick={() => act("MOVE", { to: e.to })} title={e.locked ? "Locked" : `Go to ${e.name}`}>{e.secret ? "🕳 " : "→ "}{e.name}{e.locked ? " 🔒" : ""}</button>)}
+            {view.exits.map((e) => <button key={e.to} className="btn sm" disabled={e.locked || still} onClick={() => act("MOVE", { to: e.to })} title={e.locked ? "Locked" : `Go to ${e.name}`}>{e.secret ? "🕳 " : "→ "}{e.name}{e.locked ? " 🔒" : ""}</button>)}
           </div>
           <div className="row">
             <button className="btn sm" onClick={() => act("LOOK", {})}>👁 Look</button>
@@ -103,20 +104,20 @@ export default function StoryPanel({ runId, room, tick, viewRole, playback, onRo
               {view.inventory.map((o) => <option key={o.id} value={o.id}>{o.name} (carried)</option>)}
             </select>
             <button className="btn sm" onClick={() => act("INSPECT", { target })}>🔍 Inspect</button>
-            <button className="btn sm" disabled={target === "room" || acting} onClick={() => act("TAKE", { target })}>✋ Take</button>
-            <button className="btn sm" disabled={acting || !view.inventory.some((o) => o.id === target)} onClick={() => act("DROP", { target })}>⤓ Drop</button>
+            <button className="btn sm" disabled={target === "room" || still} onClick={() => act("TAKE", { target })}>✋ Take</button>
+            <button className="btn sm" disabled={still || !view.inventory.some((o) => o.id === target)} onClick={() => act("DROP", { target })}>⤓ Drop</button>
           </div>
           <div className="row">
-            <button className="btn sm" disabled={target === "room" || acting} onClick={() => act("KNOCK", { target, count })}>👊 Knock</button>
+            <button className="btn sm" disabled={target === "room" || still} onClick={() => act("KNOCK", { target, count })}>👊 Knock</button>
             <select value={count} onChange={(e) => setCount(Number(e.target.value))} aria-label="Number of knocks">{[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}×</option>)}</select>
             <span className="faint">on {chosen?.name ?? "something you choose above"}</span>
-            {chosen?.settings?.filter((x) => x !== chosen.state).map((x) => <button key={x} className="btn sm primary" disabled={acting} onClick={() => act("USE", { target, to: x })}>⚙ Set {chosen.name} to {x}</button>)}
+            {chosen?.settings?.filter((x) => x !== chosen.state).map((x) => <button key={x} className="btn sm primary" disabled={still} onClick={() => act("USE", { target, to: x })}>⚙ Set {chosen.name} to {x}</button>)}
           </div>
           {view.inventory.length > 0 && <div className="row">
             <select value={item} onChange={(e) => setItem(e.target.value)} aria-label="Item to use"><option value="">use item…</option>{view.inventory.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select>
             <span className="faint">on</span>
             <span className="faint">{target}</span>
-            <button className="btn sm" disabled={!item || target === "room" || acting} onClick={() => act("USE", { item, target })}>⚙ Use</button>
+            <button className="btn sm" disabled={!item || target === "room" || still} onClick={() => act("USE", { item, target })}>⚙ Use</button>
           </div>}
           {!clock && <div className="row"><button className="btn sm ghost" onClick={() => act("WAIT", {})}>⏸ Wait</button></div>}
           {last && <div className={last.startsWith("✔") ? "ok" : "warn"}>{last}</div>}

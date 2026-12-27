@@ -202,6 +202,7 @@ pub fn remove_member(conn: &Connection, run_id: &str, room_id: &str, agent_id: &
         params![run_id, room_id, agent_id],
     )?;
     if n > 0 {
+        crate::world::take_out(conn, run_id, room_id, agent_id)?;
         events::append(
             conn,
             run_id,

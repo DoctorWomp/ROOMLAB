@@ -1,4 +1,11 @@
-# RoomLab 0.1.0-beta.10.1 — release notes
+# RoomLab 0.1.0-beta.10.2 — release notes
+
+- Fixes what a review of beta.10.1 found: story characters keep to their story, private notes stay private when you reword them, and answers
+  that are held back no longer show up in exports and forks.
+- The Third Bell: one turn each, a second bell that waits for the lookout, and nothing can be changed after the end.
+- Story rooms you already have keep their old second bell. **Play again** gives you the new one.
+
+New in beta.10.1:
 
 - Participant view no longer gives a character's secrets away when you click them. Agents are now edited in operator view.
 

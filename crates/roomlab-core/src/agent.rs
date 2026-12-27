@@ -197,6 +197,9 @@ pub fn join_room(conn: &Connection, run_id: &str, room_id: &str, agent_id: &str)
     if crate::room::room_kind(conn, run_id, room_id)? == RoomKind::Story {
         return Err(CoreError::Invalid("a Story room has a fixed cast: an agent added to it would have no place in its world".into()));
     }
+    if crate::scenarios::casts(conn, run_id)?.contains(agent_id) {
+        return Err(CoreError::Invalid("this is a character of a story and stays in it: elsewhere it would give the story away".into()));
+    }
     crate::room::add_member(conn, run_id, room_id, agent_id, "member", "ROOM")
 }
 
@@ -298,6 +301,8 @@ pub struct AgentSummary {
     pub demo_turns: i64,
     /// The agent's own model, if it doesn't use the one from Settings.
     pub model_id: Option<String>,
+    /// A character of a story. It can't be added to other rooms.
+    pub in_story: bool,
 }
 
 pub fn list_agents(conn: &Connection, run_id: &str) -> Result<Vec<AgentSummary>> {
@@ -311,7 +316,7 @@ pub fn list_agents(conn: &Connection, run_id: &str) -> Result<Vec<AgentSummary>>
          LEFT JOIN runtime_usage u ON u.run_id=a.run_id AND u.agent_id=a.id
          WHERE a.run_id=?1 ORDER BY a.kind='HUMAN' DESC, a.created_at, a.id",
     )?;
-    let v = st
+    let mut v = st
         .query_map(params![run_id], |r| {
             Ok(AgentSummary {
                 id: r.get(0)?,
@@ -331,9 +336,12 @@ pub fn list_agents(conn: &Connection, run_id: &str) -> Result<Vec<AgentSummary>>
                 output_tokens: r.get(14)?,
                 demo_turns: r.get(15)?,
                 model_id: r.get(16)?,
+                in_story: false,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    let cast = crate::scenarios::casts(conn, run_id)?;
+    v.iter_mut().for_each(|a| a.in_story = cast.contains(&a.id));
     Ok(v)
 }
 

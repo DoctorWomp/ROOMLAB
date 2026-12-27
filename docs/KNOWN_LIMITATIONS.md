@@ -1,4 +1,4 @@
-# Known limitations (0.1.0-beta.10.1)
+# Known limitations (0.1.0-beta.10.2)
 
 ## Not validated
 - **Clean-machine test (T61/T63 manual):** the portable build was launched and GUI-tested on the
@@ -32,7 +32,10 @@
 - The Third Bell is played by whatever model you use. Gemma 4 E4B stays in character and mostly does sensible things, but it sometimes
   announces something a turn before doing it, takes a wrong conclusion for a fact, or calls you "Human".
 - Each turn in The Third Bell waits for all three characters. With thinking on that takes much longer; see TEST_REPORT.
-- There is no editor for worlds yet, and a clock can only be set in the world's file.
+- There is no editor for worlds yet, and a clock can only be set in the world's file. RoomLab doesn't find every mistake in such a file.
+- What a character reads, and what others say to it, reaches the model as plain text. In a world made by someone else that text could try to
+  give the model instructions, so RoomLab only plays its own worlds for now.
+- A sandbox can't be forked while the characters are taking their turns or answers are being held back.
 
 ## Deleted rooms
 - Deleting a room for good doesn't reach copies outside it: forks, exports, room logs, and the database copies kept from

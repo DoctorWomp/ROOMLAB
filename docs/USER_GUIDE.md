@@ -86,7 +86,8 @@ Suspend makes an agent dormant (no compute; it still receives messages and wakes
   Everyone nearby notices when two characters whisper, but not what they say. Whispers with you are never mentioned.
 - **The Third Bell** is a story of about six turns that your model plays live: **＋** next to Rooms → *Story: The Third Bell*. You keep the
   river gate. Choose **Play as participant** first, because operator view gives the story away. Whatever you do or say takes five
-  minutes, then the others each do one thing. Looking and inspecting are free. At the third bell the gate can't be moved any more.
+  minutes, then the others each do one thing. Looking and inspecting are free, and so is talking while the others take their turn.
+  Whoever has already had their turn answers you in the next one. After the third bell you can only talk, look and read.
   Afterwards, operator view lists every sound and what each character heard of it. **Play again** starts a new night.
   Turning thinking off makes the turns much quicker. Without a model the characters follow a script.
 - **Crucible:** Cases tab → submit a proposal; steelman → skeptic → mediator take turns; export the

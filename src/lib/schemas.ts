@@ -60,6 +60,8 @@ export interface AgentSummary {
   id: string; display_name: string; icon: string; kind: string; cognition: Cognition; model_route: string; status: string;
   soma_mode: SomaMode; parent_agent_id?: string | null; spawn_type?: string | null; role: string; queued_jobs: number;
   running_jobs: number; calls: number; output_tokens: number; demo_turns: number; model_id?: string | null;
+  /** A character of a story, which can't be added to other rooms. */
+  in_story: boolean;
 }
 
 export interface AgentProfile {

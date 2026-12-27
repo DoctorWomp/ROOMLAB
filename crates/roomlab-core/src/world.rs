@@ -558,6 +558,12 @@ pub fn apply(conn: &Connection, run_id: &str, actor: &AgentRow, req: &ActionRequ
     let loc = char_location(conn, run_id, wid, &actor.id)?.ok_or_else(|| CoreError::Rejected { code: ReasonCode::NotVisible, message: format!("{} is not in this world", actor.display_name) })?;
     let me = &actor.display_name;
     let mut out = WorldOutcome::default();
+    // How it ended has been told. People can still talk, look around and read.
+    let changes = matches!(req.action, ActionKind::Move | ActionKind::Take | ActionKind::Drop | ActionKind::Use | ActionKind::Knock | ActionKind::Summon);
+    if changes && clock::state(conn, run_id, wid)?.is_some_and(|s| s.ended) {
+        let held = arg(req, "target").and_then(|t| resolve_target(conn, run_id, wid, &loc, &actor.id, t).ok()).and_then(|e| e.props.get("locked").and_then(|l| l.as_str()).map(String::from));
+        return reject(ReasonCode::WorldRuleDenied, held.unwrap_or_else(|| "the scene is over: you can only talk, look around and read".into()));
+    }
     // People talk while they do things. What a model's character says with an action is said aloud first.
     let physical = matches!(req.action, ActionKind::Look | ActionKind::Inspect | ActionKind::Move | ActionKind::Take | ActionKind::Drop | ActionKind::Use | ActionKind::Knock);
     let model = actor.kind == AgentKind::Agent && actor.cognition.uses_model();
@@ -606,10 +612,15 @@ pub fn apply(conn: &Connection, run_id: &str, actor: &AgentRow, req: &ActionRequ
             bump(conn, run_id, wid)?;
             out.event_ids.push(ev.event_id.clone());
             let leavers: Vec<String> = before.into_iter().filter(|x| x != &actor.id).collect();
-            world_msg(conn, run_id, ctx.room_id, &format!("{me} leaves {from_name} toward {}.", exit.name), leavers.clone(), vec![ev.event_id.clone()], &mut out)?;
-            for l in &leavers {
-                obs(conn, run_id, ctx.room_id, l, &ev.event_id, ObsKind::ActionSeen, json!({"actor": actor.id, "action": "LEAVE", "toward": to}), ev.seq)?;
+            // Only those who know this way are told where it goes.
+            let (mut know, mut others) = (vec![], vec![]);
+            for l in leavers {
+                let knows = exits_for(conn, run_id, wid, &loc, &l)?.iter().any(|e| e.to == to);
+                obs(conn, run_id, ctx.room_id, &l, &ev.event_id, ObsKind::ActionSeen, if knows { json!({"actor": actor.id, "action": "LEAVE", "toward": to}) } else { json!({"actor": actor.id, "action": "LEAVE"}) }, ev.seq)?;
+                if knows { know.push(l) } else { others.push(l) }
             }
+            world_msg(conn, run_id, ctx.room_id, &format!("{me} leaves {from_name} toward {}.", exit.name), know, vec![ev.event_id.clone()], &mut out)?;
+            world_msg(conn, run_id, ctx.room_id, &format!("{me} leaves {from_name}."), others, vec![ev.event_id.clone()], &mut out)?;
             let arrivals: Vec<String> = listeners_at(conn, run_id, wid, &to)?.into_iter().filter(|x| x != &actor.id).collect();
             world_msg(conn, run_id, ctx.room_id, &format!("{me} arrives in {}.", exit.name), arrivals.clone(), vec![ev.event_id.clone()], &mut out)?;
             for a in &arrivals {
@@ -1035,6 +1046,20 @@ fn summon(conn: &Connection, run_id: &str, w: &WorldRef, actor: &AgentRow, loc: 
     world_msg(conn, run_id, ctx.room_id, &format!("Validated: {} spends a spell slot. A raven familiar, {name}, takes shape.", actor.display_name), here, vec![ev.event_id.clone()], &mut out)?;
     out.summary = format!("summoned {name}");
     Ok(out)
+}
+
+/// Someone who left the room for good is no longer in its world. What they carried stays where they were.
+pub fn take_out(conn: &Connection, run_id: &str, room_id: &str, agent_id: &str) -> Result<()> {
+    let Ok(w) = world_for_room(conn, run_id, room_id) else { return Ok(()) };
+    let Some(loc) = char_location(conn, run_id, &w.world_id, agent_id)? else { return Ok(()) };
+    let seq = events::current_seq(conn, run_id)?;
+    for e in inventory(conn, run_id, &w.world_id, agent_id)? {
+        conn.execute("DELETE FROM inventories WHERE run_id=?1 AND world_id=?2 AND entity_id=?3", params![run_id, w.world_id, e.id])?;
+        conn.execute("UPDATE world_entities SET location_id=?4, visibility='VISIBLE', rev=?5 WHERE run_id=?1 AND world_id=?2 AND id=?3", params![run_id, w.world_id, e.id, loc, seq])?;
+    }
+    conn.execute("UPDATE world_entities SET location_id=NULL, state='gone', rev=?4 WHERE run_id=?1 AND world_id=?2 AND id=?3", params![run_id, w.world_id, agent_id, seq])?;
+    bump(conn, run_id, &w.world_id)?;
+    Ok(())
 }
 
 /// Dismiss a familiar (expiry, completion or operator stop): remove from world.

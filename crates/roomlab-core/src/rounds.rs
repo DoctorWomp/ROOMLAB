@@ -21,6 +21,9 @@ pub fn withheld(since: Option<i64>, reader: Option<&str>, m: &MessageRecord) -> 
     since.is_some_and(|s| m.seq > s) && m.author_kind == OriginKind::Agent && m.visibility == AudienceScope::RoomMembers && Some(m.author_id.as_str()) != reader
 }
 
+/// Use in a WHERE clause on `messages`: an answer that is still withheld.
+pub(crate) const WITHHELD: &str = "(author_kind='AGENT' AND visibility='ROOM_MEMBERS' AND EXISTS (SELECT 1 FROM blind_rounds b WHERE b.run_id=messages.run_id AND b.room_id=messages.room_id AND b.ended_seq IS NULL AND messages.seq>b.began_seq))";
+
 /// Make these turns answer blind. A round needs at least two; what the person adds while one is under
 /// way joins it.
 pub fn begin(conn: &Connection, run_id: &str, room_id: &str, seq: i64, jobs: &[String]) -> Result<()> {

@@ -123,12 +123,14 @@ impl<'a> Gate<'a> {
     }
 
     /// A note in an agent's memory. `private` was set from the message it came from; only the person changes it.
+    /// Having heard that message says nothing about words the person put in its place.
     pub fn allows_memory(&self, m: &Memory) -> Result<bool> {
-        let heard = |id: &str| comms::observed(self.conn, self.run_id, id, m.message_id.as_deref().unwrap_or(""));
+        let source = m.message_id.as_deref().filter(|_| m.made_by != crate::memory::REWORDED).unwrap_or("");
+        let heard = |id: &str| comms::observed(self.conn, self.run_id, id, source);
         if m.private && !self.unrestricted() && !matches!(self.audience, Audience::Private(other) if heard(other)?) {
             return Ok(false);
         }
-        Ok(m.room_id == self.room_id || self.all_heard(&m.agent_id, m.message_id.as_deref().unwrap_or(""))?)
+        Ok(m.room_id == self.room_id || self.all_heard(&m.agent_id, source)?)
     }
 
     /// Tool results and rejections carry the audience of the turn that produced them. Rows from

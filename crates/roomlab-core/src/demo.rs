@@ -116,11 +116,11 @@ fn heard_knocks(conn: &Connection, run_id: &str, agent: &str, room: &str) -> Res
     Ok(v)
 }
 
-fn has_obs(conn: &Connection, run_id: &str, agent: &str, kind: ObsKind, needle: &str) -> Result<bool> {
+fn has_obs(conn: &Connection, run_id: &str, agent: &str, room: &str, kind: ObsKind, needle: &str) -> Result<bool> {
     Ok(conn
         .query_row(
-            "SELECT 1 FROM observations WHERE run_id=?1 AND observer_id=?2 AND kind=?3 AND data_json LIKE ?4 LIMIT 1",
-            params![run_id, agent, kind.as_str(), format!("%{needle}%")],
+            "SELECT 1 FROM observations WHERE run_id=?1 AND observer_id=?2 AND kind=?3 AND data_json LIKE ?4 AND room_id=?5 LIMIT 1",
+            params![run_id, agent, kind.as_str(), format!("%{needle}%"), room],
             |_| Ok(()),
         )
         .optional()?
@@ -311,7 +311,7 @@ pub fn decide(conn: &Connection, inp: &DemoInput) -> Result<Vec<ActionRequest>> 
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?;
             let refs: Vec<String> = refs.and_then(|e| serde_json::from_str::<Value>(&e).ok()).and_then(|v| v.get("handoff_refs").cloned()).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
-            let read_already = has_obs(conn, inp.run_id, me, ObsKind::ActionResult, "READ_RESOURCE")?;
+            let read_already = has_obs(conn, inp.run_id, me, room, ObsKind::ActionResult, "READ_RESOURCE")?;
             if used == 0 && !refs.is_empty() && !read_already {
                 o.act(ActionKind::Tool, json!({"tool": "READ_RESOURCE", "id": refs[0]}), None);
             } else {
@@ -335,7 +335,7 @@ pub fn decide(conn: &Connection, inp: &DemoInput) -> Result<Vec<ActionRequest>> 
                 1 => o.act(ActionKind::Move, json!({"to": "library"}), None),
                 2 => o.act(ActionKind::Inspect, json!({"target": "library_shelf"}), None),
                 3 => {
-                    if has_obs(conn, inp.run_id, me, ObsKind::VisibleObjectState, "clean_rectangle")? {
+                    if has_obs(conn, inp.run_id, me, room, ObsKind::VisibleObjectState, "clean_rectangle")? {
                         o.speak("Someone moved something. 🤨", None, Some(Confidence::Lean));
                     } else {
                         o.speak("Dusty shelves. Nothing worth the walk.", None, None);
@@ -353,7 +353,7 @@ pub fn decide(conn: &Connection, inp: &DemoInput) -> Result<Vec<ActionRequest>> 
         }
         // The Third Bell without a model: the scene as it was first written by hand.
         ("bell_vex", RoomKind::Story) if tick => {
-            let seen = |id: &str| has_obs(conn, inp.run_id, me, ObsKind::VisibleObjectState, id);
+            let seen = |id: &str| has_obs(conn, inp.run_id, me, room, ObsKind::VisibleObjectState, id);
             let done = knocks(conn, inp.run_id, me, room)?;
             let answers = heard_knocks(conn, inp.run_id, me, room)?;
             if seen("patrol")? && done == 0 {

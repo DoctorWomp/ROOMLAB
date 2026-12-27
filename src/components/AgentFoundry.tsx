@@ -48,7 +48,7 @@ export default function AgentFoundry({ runId, rooms, roomId, agents, agentId, pr
 
   // Agents you already have that aren't in the room you are looking at.
   const here = rooms.find((r) => r.id === roomId && r.kind !== "STORY");
-  const known = agents.filter((a) => a.kind === "AGENT" && a.status !== "ARCHIVED" && !a.parent_agent_id);
+  const known = agents.filter((a) => a.kind === "AGENT" && a.status !== "ARCHIVED" && !a.parent_agent_id && !a.in_story);
   const elsewhere = known.filter((a) => !here?.members.some((m) => m.agent_id === a.id));
   const namesake = editing ? undefined : agents.find((a) => a.status !== "ARCHIVED" && a.display_name.toLowerCase() === p.display_name.trim().toLowerCase());
   const nowhere = !rooms.some((r) => r.members.some((m) => m.agent_id === namesake?.id));

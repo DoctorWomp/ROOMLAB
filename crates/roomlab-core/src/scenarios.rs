@@ -1,5 +1,7 @@
 //! Room templates (§4) and the initial scenario pack (§15.2).
 
+use std::collections::HashSet;
+
 use rusqlite::Connection;
 use serde::Serialize;
 
@@ -15,6 +17,7 @@ use crate::world;
 pub const FORGOTTEN_KEEP: &str = include_str!("../../../templates/story/forgotten_keep/world.json");
 pub const THIRD_BELL: &str = include_str!("../../../templates/story/third_bell/world.json");
 pub const KEEP: &str = "forgotten_keep";
+pub const STORIES: [&str; 2] = [KEEP, "third_bell"];
 
 pub fn story(id: &str) -> Result<WorldSpec> {
     let file = match id {
@@ -23,6 +26,29 @@ pub fn story(id: &str) -> Result<WorldSpec> {
         _ => return Err(CoreError::NotFound(format!("story {id}"))),
     };
     Ok(serde_json::from_str(file)?)
+}
+
+/// The characters of this run's stories, and the built-in ones whose room may be gone. What they are
+/// told about themselves holds the plot. Someone's own agent may well be called Mira, so a built-in one
+/// is known by its script as well as its id.
+pub fn casts(conn: &Connection, run_id: &str) -> Result<HashSet<String>> {
+    let mut st = conn.prepare("SELECT json_extract(c.value,'$.agent_id') FROM worlds w, json_each(w.spec_json,'$.characters') c WHERE w.run_id=?1")?;
+    let mut out: HashSet<String> = st.query_map([run_id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    out.remove(crate::HUMAN_ID);
+    let known = built_in_cast()?;
+    let mut st = conn.prepare("SELECT id FROM agents WHERE run_id=?1 AND demo_policy=id")?;
+    let scripted = st.query_map([run_id], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    out.extend(scripted.into_iter().filter(|id| known.contains(id)));
+    Ok(out)
+}
+
+pub fn built_in_cast() -> Result<HashSet<String>> {
+    let mut out = HashSet::new();
+    for s in STORIES {
+        out.extend(story(s)?.characters.into_iter().map(|c| c.agent_id));
+    }
+    out.remove(crate::HUMAN_ID);
+    Ok(out)
 }
 
 fn chat_plus(extra: &[ActionKind]) -> Vec<ActionKind> {

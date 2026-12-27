@@ -1,5 +1,24 @@
 # RoomLab test report
 
+## 0.1.0-beta.10.2 — 2026-12-26 (what the review of beta.10.1 found)
+
+| Suite | Result |
+|---|---|
+| Rust core + integration | **300 passed, 0 failed** (20 new in `p14_review_fixes.rs`) |
+| Frontend unit | **29 passed** |
+| GUI smoke on the built `RoomLab.exe` (demo) | **27/27 checks passed** |
+| GUI `story.mjs`, two checks new | **16/16 checks passed** |
+| GUI `memory` / `bench` / `steady_chat` / `independent` / `rooms` / `new_agent` | **7/7**, **9/9**, **9/9**, **7/7**, **7/7** and **6/6 checks passed** |
+| The fixes broken on purpose in 28 ways, with both edits the review had slipped past the tests | all caught |
+| The review's 39 probes | **28 pass**, 12 before. See below for the other 11 |
+
+Of those 11, three stop because RoomLab now refuses what they try (a cast member in a chat, two forks in the middle of turns). One looks at the
+core below the place where the view is applied. One expects talking during others' turns to cost time; that is meant to be free, and the
+wording is corrected. Six wait for worlds made by others: text from the world in the prompt (2), mistakes in a world's clock (3), a pipe between places without a way (1).
+
+**With Gemma 4 E4B, thinking off:** The Third Bell was played ten times on this version and eight times on beta.10. Every character had one turn per beat. The lookout signalled
+again in 4 of 8 scenes on both versions when compared side by side. One action was refused in those eight scenes, none in beta.10's. Asked aloud or in a whisper, Mira answered once, and whispers were answered in private.
+
 ## 0.1.0-beta.10.1 — 2026-12-26 (character secrets in participant view)
 
 | Suite | Result |

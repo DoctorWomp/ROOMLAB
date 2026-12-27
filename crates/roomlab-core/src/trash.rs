@@ -10,7 +10,7 @@ use crate::contracts::*;
 use crate::error::{CoreError, Result};
 use crate::experiments::{record_intervention, session_type};
 use crate::ids::{now_ms, now_utc};
-use crate::{room, spawn, Engine, HUMAN_ID};
+use crate::{room, scheduler, spawn, Engine, HUMAN_ID};
 
 /// Use in a WHERE clause with the run as ?1: leaves out what belongs to a deleted room.
 pub(crate) const NOT_DELETED: &str = "(room_id IS NULL OR room_id NOT IN (SELECT id FROM rooms WHERE run_id=?1 AND archived=1))";
@@ -20,6 +20,9 @@ const ROOM_DELETED: &str = "ROOM_DELETED";
 struct SetAside {
     at: String,
     members: Vec<Member>,
+    /// Turns of a story beat that was under way.
+    #[serde(default)]
+    turns: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -65,6 +68,13 @@ fn delete(conn: &Connection, run_id: &str, room_id: &str) -> Result<Vec<String>>
     not_a_recording(conn, run_id)?;
     room::room_kind(conn, run_id, room_id)?;
     spawn::close_room(conn, run_id, room_id)?;
+    let turns = if crate::clock::busy(conn, run_id, room_id)? {
+        let mut st = conn.prepare("SELECT job_id FROM jobs WHERE run_id=?1 AND room_id=?2 AND status IN ('QUEUED','RUNNING') ORDER BY rowid")?;
+        let v = st.query_map(params![run_id, room_id], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+        v
+    } else {
+        vec![]
+    };
     conn.execute(
         "UPDATE jobs SET status='CANCELLED', outcome=?3, finished_wall_ms=?4 WHERE run_id=?1 AND room_id=?2 AND status='QUEUED'",
         params![run_id, room_id, ROOM_DELETED, now_ms()],
@@ -77,7 +87,7 @@ fn delete(conn: &Connection, run_id: &str, room_id: &str) -> Result<Vec<String>>
         v
     };
     conn.execute("DELETE FROM memberships WHERE run_id=?1 AND room_id=?2", params![run_id, room_id])?;
-    conn.execute("UPDATE rooms SET archived=1, deleted_json=?3 WHERE run_id=?1 AND id=?2", params![run_id, room_id, serde_json::to_string(&SetAside { at: now_utc(), members })?])?;
+    conn.execute("UPDATE rooms SET archived=1, deleted_json=?3 WHERE run_id=?1 AND id=?2", params![run_id, room_id, serde_json::to_string(&SetAside { at: now_utc(), members, turns })?])?;
     record_intervention(conn, run_id, HUMAN_ID, &format!("room deleted ({room_id})"), &json!(null), &json!({"can_be_restored": true}), false)?;
     let mut st = conn.prepare("SELECT job_id FROM jobs WHERE run_id=?1 AND room_id=?2 AND status='RUNNING'")?;
     let running = st.query_map(params![run_id, room_id], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
@@ -91,17 +101,23 @@ pub fn list(conn: &Connection, run_id: &str) -> Result<Vec<DeletedRoom>> {
 }
 
 /// Bring a deleted room back with its messages and members. Turns that were waiting stay cancelled,
-/// and agents deleted in the meantime stay out.
+/// except in a story, where everyone still gets their turn of the beat. Agents deleted in the meantime stay out.
 pub fn restore(conn: &Connection, run_id: &str, room_id: &str) -> Result<()> {
     not_a_recording(conn, run_id)?;
     let was = set_aside(conn, run_id, room_id)?;
     conn.execute("UPDATE rooms SET archived=0, deleted_json=NULL WHERE run_id=?1 AND id=?2", params![run_id, room_id])?;
     for m in was.members {
-        conn.execute(
+        let back = conn.execute(
             "INSERT OR IGNORE INTO memberships(run_id, room_id, agent_id, role, can_post, post_scope, joined_seq)
              SELECT run_id, ?2, id, ?4, ?5, ?6, ?7 FROM agents WHERE run_id=?1 AND id=?3 AND (status<>'ARCHIVED' OR parent_agent_id IS NOT NULL)",
             params![run_id, room_id, m.agent_id, m.role, m.can_post, m.post_scope, m.joined_seq],
         )?;
+        if back == 0 {
+            crate::world::take_out(conn, run_id, room_id, &m.agent_id)?;
+        }
+    }
+    for t in was.turns {
+        scheduler::again(conn, run_id, &t)?;
     }
     record_intervention(conn, run_id, HUMAN_ID, &format!("deleted room restored ({room_id})"), &json!(null), &json!(null), false)?;
     Ok(())

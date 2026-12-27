@@ -100,7 +100,7 @@ fn capital(s: &str) -> String {
 /// Knocks reach the next room, and the far end of whatever they are made on. If a bell is about to ring
 /// it falls together with the last knock: beside the one knocking you still hear all of them, elsewhere you don't.
 pub fn knock(conn: &Connection, run_id: &str, w: &WorldRef, by: &str, at: &str, on: &Entity, count: i64, parent: &str, out: &mut WorldOutcome) -> Result<()> {
-    let bell = clock::about_to_sound(conn, run_id, &w.world_id, at)?;
+    let bell = clock::about_to_sound(conn, run_id, &w.world_id, by, at)?;
     let carries: Vec<String> = on.props.get("carries_to").and_then(|c| serde_json::from_value(c.clone()).ok()).unwrap_or_default();
     let n = count - bell.is_some() as i64;
     let mut heard = vec![];

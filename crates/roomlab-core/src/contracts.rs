@@ -548,6 +548,9 @@ pub struct OnKnock {
     pub location: String,
     /// Not before this minute.
     pub from: i64,
+    /// Only this character's knock. Without it, anyone's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]

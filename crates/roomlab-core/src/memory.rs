@@ -93,6 +93,9 @@ fn sentences(text: &str) -> Vec<&str> {
     out
 }
 
+/// How a note was made: in the person's own words, not those of the message it came from.
+pub const REWORDED: &str = "HUMAN";
+
 fn cut(s: &str, n: usize) -> String {
     let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if s.chars().count() <= n { s } else { s.chars().take(n - 1).collect::<String>() + "…" }
@@ -511,10 +514,10 @@ fn settle_held(conn: &Connection, run_id: &str, m: &MessageRecord, mentions: &[S
 }
 
 /// The oldest thing this agent left open here. In a turn about something else, only after a while.
-pub fn held(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, quiet: bool) -> Result<Option<Memory>> {
+pub fn held(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, gate: &Gate, quiet: bool) -> Result<Option<Memory>> {
     for h in load(conn, run_id, "m.agent_id=?2 AND m.room_id=?3 AND m.status='OPEN'", &[&agent_id, &room_id])? {
         let since: i64 = conn.query_row("SELECT COUNT(*) FROM messages WHERE run_id=?1 AND room_id=?2 AND seq>?3 AND visibility='ROOM_MEMBERS' AND author_kind IN ('HUMAN','AGENT')", params![run_id, room_id, h.seq], |r| r.get(0))?;
-        if quiet || since >= HELD_FOR {
+        if (quiet || since >= HELD_FOR) && gate.allows_memory(&h)? {
             return Ok(Some(h));
         }
     }
@@ -523,7 +526,7 @@ pub fn held(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, quie
 
 /// The agents that left something open in this room, for when the chat is quiet.
 pub fn someone_waiting(conn: &Connection, run_id: &str, room_id: &str) -> Result<Vec<String>> {
-    Ok(load(conn, run_id, "m.room_id=?2 AND m.status='OPEN'", &[&room_id])?.into_iter().map(|h| h.agent_id).collect())
+    Ok(load(conn, run_id, "m.room_id=?2 AND m.status='OPEN' AND m.private=0", &[&room_id])?.into_iter().map(|h| h.agent_id).collect())
 }
 
 pub fn held_text(conn: &Connection, run_id: &str, h: &Memory, quiet: bool) -> Result<String> {
@@ -776,7 +779,7 @@ pub fn write(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, tex
     if text.trim().is_empty() || text.trim().chars().count() > NOTE_CHARS {
         return Err(CoreError::Invalid(format!("a note has 1 to {NOTE_CHARS} characters")));
     }
-    add(conn, run_id, New { agent_id, room_id, kind: "NOTE", text, from: None, about: None, private, status: "KEPT", made_by: "HUMAN", replaces: None })
+    add(conn, run_id, New { agent_id, room_id, kind: "NOTE", text, from: None, about: None, private, status: "KEPT", made_by: REWORDED, replaces: None })
 }
 
 pub fn change(conn: &Connection, run_id: &str, id: &str, c: &Change) -> Result<()> {
@@ -786,7 +789,10 @@ pub fn change(conn: &Connection, run_id: &str, id: &str, c: &Change) -> Result<(
         if t.trim().is_empty() || t.trim().chars().count() > NOTE_CHARS {
             return Err(CoreError::Invalid(format!("a note has 1 to {NOTE_CHARS} characters")));
         }
-        conn.execute("UPDATE memories SET text=?3 WHERE run_id=?1 AND id=?2", params![run_id, id, t.trim()])?;
+        let t = cut(t, NOTE_CHARS);
+        if t != m.text {
+            conn.execute("UPDATE memories SET text=?3, made_by=?4 WHERE run_id=?1 AND id=?2", params![run_id, id, t, REWORDED])?;
+        }
     }
     if let Some(p) = c.pinned {
         conn.execute("UPDATE memories SET pinned=?3 WHERE run_id=?1 AND id=?2", params![run_id, id, p])?;

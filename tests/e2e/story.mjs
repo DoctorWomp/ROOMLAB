@@ -109,6 +109,9 @@ try {
   const ended = await until(async () => (await chat()).includes("Two wakes cross"));
   record("At the third bell the scene ends with what your choice led to", ended && (await time()) === "00:00", await time());
   await shot("38_third_bell_the_end");
+  const off = async () => (await page.locator(".right").getByRole("button", { name: /Set gate wheel|Knock|Take|Stairwell/ }).evaluateAll((b) => b.map((x) => x.disabled)));
+  const act = await off();
+  record("After the end nothing can be changed, and you can still look", act.length >= 3 && act.every(Boolean) && (await page.getByRole("button", { name: "🔍 Inspect" }).isEnabled()), `${act.length} buttons off`);
   await page.getByRole("button", { name: /Participant view/ }).click();
   const truth = await until(async () => (await page.locator(".right").innerText()).includes("three knocks on the iron pipe; second bell covers the last one"));
   record("Operator view shows what was really knocked and who heard what", truth);
@@ -116,6 +119,26 @@ try {
   await shot("39_who_heard_what");
   await page.getByRole("button", { name: /Play again/ }).click();
   record("Playing again starts a new night in a new room", await until(async () => (await time()) === "23:30" && (await page.locator(".nav-item", { hasText: "the-third-bell" }).count()) === 2));
+
+  // The cast can't be brought into a chat, where it would tell what it knows.
+  await page.getByRole("button", { name: "New room" }).click();
+  await page.getByRole("combobox", { name: "Room type" }).selectOption("COMMONS");
+  await page.getByPlaceholder("Room name").fill("talk");
+  await page.getByRole("button", { name: "Create from template" }).click();
+  await title("talk");
+  await page.getByRole("button", { name: /Operator view/ }).click();
+  await page.getByRole("button", { name: /Participant view/ }).waitFor();
+  await page.getByRole("button", { name: "Create agent" }).click();
+  const foundry = page.getByRole("dialog");
+  const listed = await until(async () => (await foundry.locator("option", { hasText: "Lumen" }).count()) > 0);
+  const offer = await foundry.innerText() + (await foundry.locator("option").allInnerTexts()).join(" ");
+  const forced = await page.evaluate(async () => {
+    const call = window.__TAURI_INTERNALS__.invoke, run_id = (await call("list_runs"))[0].id;
+    const room_id = (await call("list_rooms", { run_id })).find((r) => r.name === "talk").id;
+    return call("set_membership", { run_id, room_id, agent_id: "bell_mira", member: true }).then(() => "added", (e) => String(e));
+  });
+  record("Story characters can't be added to a chat", listed && !/Vex|Mira|Arin/.test(offer) && forced.includes("stays in it"), forced);
+  await shot("41_no_cast_in_foundry");
 
   await browser.close().catch(() => {});
 } catch (e) {

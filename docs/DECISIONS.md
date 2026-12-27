@@ -228,3 +228,12 @@ with an action are said aloud. In a private conversation they are dropped, becau
 
 **ADR-050 Each turn starts with where you are and what is new.** Small models attend to the end of the prompt. With the news of the last beat listed there, the lookout reacts
 when the gate goes up; without it, it said that all was well.
+
+**ADR-051 One turn per beat, whoever speaks to you.** Speaking to a character while the others acted gave it a second action, and so more to do before the deadline than the rest.
+Now what is said to it stands at the top of its next turn. A whisper from the person gets a private turn instead of the ordinary one, because an ordinary turn may not use it.
+
+**ADR-052 A story's cast stays in its story.** What a character is told about itself is the plot, and in a chat it would talk about it. So it can't join other rooms, in either view.
+Participant view stays a point of view and not a lock: it hides what gives something away, and leaves the owner of the app all controls.
+
+**ADR-053 Rewording a note makes it yours.** A private note may be used with another agent if that agent heard the message it came from. That holds for the message's words, not for
+the person's new ones, so after an edit the note counts as written by the person.

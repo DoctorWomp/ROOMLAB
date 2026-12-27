@@ -1,5 +1,7 @@
 //! Runs, manifests, interventions, export/import, playback and fork (§13.1, §15).
 
+use std::collections::HashSet;
+
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -9,6 +11,7 @@ use crate::error::{CoreError, Result};
 use crate::events::{self, EventFilter, NewEvent};
 use crate::ids::{new_id, now_utc};
 use crate::redact;
+use crate::rounds::WITHHELD;
 use crate::trash::NOT_DELETED;
 use crate::{Engine, ViewRole, HUMAN_ID, WORKSPACE_ID};
 
@@ -262,12 +265,12 @@ pub fn export_run(conn: &Connection, run_id: &str, kind: ExportKind, secrets: &[
     let messages = if op {
         query_json(conn, &ordered("SELECT * FROM messages WHERE run_id=?1"), run_id)?
     } else {
-        query_json(conn, &ordered("SELECT * FROM messages WHERE run_id=?1 AND visibility='ROOM_MEMBERS' AND author_kind IN ('HUMAN','AGENT','NARRATOR')"), run_id)?
+        query_json(conn, &ordered(&format!("SELECT * FROM messages WHERE run_id=?1 AND visibility='ROOM_MEMBERS' AND author_kind IN ('HUMAN','AGENT','NARRATOR') AND NOT {WITHHELD}")), run_id)?
     };
     let events = if op {
         query_json(conn, &ordered("SELECT * FROM events WHERE run_id=?1"), run_id)?
     } else {
-        query_json(conn, &ordered("SELECT * FROM events WHERE run_id=?1 AND audience_scope IN ('ROOM_MEMBERS','PUBLIC')"), run_id)?
+        query_json(conn, &ordered(&format!("SELECT * FROM events WHERE run_id=?1 AND audience_scope IN ('ROOM_MEMBERS','PUBLIC') AND event_id NOT IN (SELECT source_event_id FROM messages WHERE run_id=?1 AND {WITHHELD})")), run_id)?
     };
     let knowledge = if op {
         query_json(conn, "SELECT r.* FROM knowledge_resources r WHERE r.run_id=?1 AND NOT (r.kind='HIDDEN_TEST_KEY' AND r.visibility='SEALED') AND r.namespace NOT IN (SELECT 'room/' || id || '/public' FROM rooms WHERE run_id=?1 AND archived=1)", run_id)?
@@ -371,6 +374,22 @@ pub struct PlaybackFrame {
     pub note: String,
 }
 
+/// What the person could see of a recording: public events, and the messages that reached them.
+pub fn as_participant(conn: &Connection, run_id: &str, f: &mut PlaybackFrame) -> Result<()> {
+    let withheld: HashSet<String> = {
+        let mut st = conn.prepare(&format!("SELECT source_event_id FROM messages WHERE run_id=?1 AND {WITHHELD}"))?;
+        let v = st.query_map([run_id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        v
+    };
+    f.events.retain(|x| matches!(x.audience_scope, AudienceScope::RoomMembers | AudienceScope::Public) && !withheld.contains(&x.event_id));
+    let mut st = conn.prepare(&format!(
+        "SELECT message_id FROM messages WHERE run_id=?1 AND seq<=?2 AND NOT {WITHHELD} AND (author_id=?3 OR message_id IN
+         (SELECT json_extract(data_json,'$.message_id') FROM observations WHERE run_id=?1 AND observer_id=?3 AND kind='MESSAGE')) ORDER BY seq"
+    ))?;
+    f.message_ids = st.query_map(params![run_id, f.upto_seq, HUMAN_ID], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    Ok(())
+}
+
 /// Deterministic playback: reads recorded events only; makes no model calls (T54).
 pub fn playback(conn: &Connection, run_id: &str, upto_seq: i64) -> Result<PlaybackFrame> {
     let max_seq = events::current_seq(conn, run_id)?;
@@ -388,6 +407,19 @@ const FORK_TABLES: &[&str] = &[
 
 /// FORK: clone the run's current checkpoint into a new run id. LLM hidden state is not cloned.
 pub fn fork_run(conn: &Connection, run_id: &str, name: &str) -> Result<String> {
+    // Turns aren't copied. A beat or a blind round that is under way would go on without them.
+    let under_way: Option<String> = conn
+        .query_row(
+            "SELECT r.name FROM rooms r WHERE r.run_id=?1 AND r.archived=0 AND EXISTS (SELECT 1 FROM jobs j WHERE j.run_id=r.run_id AND j.room_id=r.id AND j.status IN ('QUEUED','RUNNING'))
+             AND (EXISTS (SELECT 1 FROM worlds w WHERE w.run_id=r.run_id AND w.room_id=r.id AND json_extract(w.clock_json,'$.open')=1)
+               OR EXISTS (SELECT 1 FROM blind_rounds b WHERE b.run_id=r.run_id AND b.room_id=r.id AND b.ended_seq IS NULL)) LIMIT 1",
+            [run_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(name) = under_way {
+        return Err(CoreError::Invalid(format!("the agents in {name} are still taking their turns. Let them finish or stop them, then fork")));
+    }
     let id = new_id("run");
     let mut m = manifest(conn, run_id)?;
     m.run_id = id.clone();
