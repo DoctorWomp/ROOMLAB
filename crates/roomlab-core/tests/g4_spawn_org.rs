@@ -1,6 +1,7 @@
 //! G4 — Spawn Governor and Guild org (T30 T31 T32 T33 T35).
 mod common;
 use common::*;
+use roomlab_core::ViewRole;
 
 use roomlab_core::actions::{new_request, ActionContext};
 use roomlab_core::auth::Principal;
@@ -126,8 +127,17 @@ async fn t33_guild_task_lifecycle_child_reports_and_slot_released() {
     assert_eq!(tasks[0].assignees, vec!["moth".to_string(), "sable".to_string()]);
     let p = pending(&env, &run);
     assert_eq!(p.len(), 1, "scout requested");
+    // In participant view you can read what you are asked to approve, not what became of it between the two.
+    let brief = |role| {
+        env.e.set_view_role(Some(&run), role, false).unwrap();
+        let s = env.e.spawns(&run).unwrap().remove(0);
+        env.e.set_view_role(Some(&run), ViewRole::Operator, false).unwrap();
+        s.objective
+    };
+    assert!(!brief(ViewRole::Participant).is_empty());
     env.e.tx(|c| spawn::decide(c, &run, &p[0], true)).unwrap();
     drain(&env.e, &run).await;
+    assert!(brief(ViewRole::Participant).is_empty() && !brief(ViewRole::Operator).is_empty());
     let rows = env.e.read(|c| spawn::list(c, &run)).unwrap();
     let scout = rows.iter().find(|r| r.display_name == "Counterexample Scout").unwrap();
     assert_eq!(scout.state, "ARCHIVED");

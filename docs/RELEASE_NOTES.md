@@ -1,4 +1,8 @@
-# RoomLab 0.1.0-beta.10 — release notes
+# RoomLab 0.1.0-beta.10.1 — release notes
+
+- Participant view no longer gives a character's secrets away when you click them. Agents are now edited in operator view.
+
+New in beta.10:
 
 - New story, played live by your model: **＋** next to Rooms → *Story: The Third Bell*. Choose **Play as participant** before you begin.
 - Sound carries between rooms, and time passes with each thing you do. You can knock and shout.

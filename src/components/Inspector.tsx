@@ -47,7 +47,7 @@ export default function Inspector(p: { runId: string; agentId: string; rooms: Ro
       {human && <div className="row"><button className="btn sm" disabled={p.fixed} title={p.fixed ? "Recordings and controlled trials keep the name and icon they had" : undefined} onClick={() => p.onEdit(prof.agent_id)}>✎ Edit name and icon</button></div>}
       {!human && (
         <div className="row">
-          <button className="btn sm" onClick={() => p.onEdit(prof.agent_id)}>✎ Edit</button>
+          <button className="btn sm" disabled={!op} title={op ? undefined : "Switch to operator view to edit"} onClick={() => p.onEdit(prof.agent_id)}>✎ Edit</button>
           {s.status === "ACTIVE" && <button className="btn sm" onClick={() => run(() => api.setAgentStatus(p.runId, prof.agent_id, "DORMANT"), "Now dormant (no compute; still observes)")}>Suspend</button>}
           {s.status === "DORMANT" && <button className="btn sm cyan" onClick={() => { const qq = window.prompt("Wake with a question (optional):", ""); if (qq !== null && p.roomId) run(() => api.wakeAgent(p.runId, prof.agent_id, p.roomId!, qq), "Woken"); }}>Wake</button>}
           {s.parent_agent_id && s.status === "ACTIVE" && <button className="btn sm danger" onClick={() => run(() => api.stopChild(p.runId, prof.agent_id), "Child stopped and archived")}>Stop child</button>}
@@ -61,14 +61,15 @@ export default function Inspector(p: { runId: string; agentId: string; rooms: Ro
       </div>
       {tab === "profile" && (
         <div className="col small">
-          <div><b>Persona</b><div className="muted">{prof.persona || "—"}</div></div>
+          {!op && !human && <div className="faint">Persona, goals and traits are shown in Operator view.</div>}
+          {(op || human) && <><div><b>Persona</b><div className="muted">{prof.persona || "—"}</div></div>
           <div><b>Directive</b><div className="muted">{prof.directive || "—"}</div></div>
           <div className="grid2">
             <div>Motivation: <span className="muted">{prof.character.motivation_core || "—"} ({prof.character.motivation_lock})</span></div>
             <div>Rigidity: <span className="muted">{prof.character.role_rigidity}</span></div>
             <div>Detail: <span className="muted">{prof.character.description_detail}</span></div>
             <div>Beliefs: <span className="muted">{prof.character.belief_update_policy}</span></div>
-          </div>
+          </div></>}
           <div>Allowed actions <span className="faint">(explicit grants; org rank grants nothing)</span>: <div className="row" style={{ gap: 4, marginTop: 4 }}>{prof.autonomy.allowed_actions.map((a) => <span key={a} className="badge outline">{a}</span>)}</div></div>
           <div>Rooms: <span className="muted">{(d.rooms as string[]).map((r) => p.rooms.find((x) => x.id === r)?.name ?? r).join(", ")}</span></div>
           <div className="faint">Profile version {d.profile_version}. Social axes are test knobs, not measurements.</div>
@@ -94,7 +95,8 @@ export default function Inspector(p: { runId: string; agentId: string; rooms: Ro
           </div>
         ) : <div className="faint small">Knowledge inspection requires Operator view.</div>
       )}
-      {tab === "history" && (
+      {tab === "history" && !op && !human && <div className="faint small">Turn history requires Operator view.</div>}
+      {tab === "history" && (op || human) && (
         <div className="col small">
           <div><b>Turn outcomes</b> <span className="faint">(offered vs suppressed vs silence are logged separately)</span></div>
           <div className="row">{(d.turn_outcomes as any[]).map((t) => <span key={t.outcome} className="badge outline">{t.outcome}: {t.count}</span>)}</div>

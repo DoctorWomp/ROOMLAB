@@ -692,6 +692,8 @@ fn create_agent(app: AppHandle, state: State<'_, AppState>, run_id: String, prof
 fn update_agent(app: AppHandle, state: State<'_, AppState>, run_id: String, profile: AgentProfile) -> R<i64> {
     ident(&run_id)?;
     let e = eng(&state);
+    // Participant view gets profiles with parts left out; saving one would erase them.
+    e.require_operator().map_err(e2s)?;
     let controlled = is_controlled(&e, &run_id);
     let (v, other_model) = e
         .tx(|c| {
@@ -778,7 +780,7 @@ fn agent_templates() -> R<Vec<Value>> {
 #[tauri::command(rename_all = "snake_case")]
 fn list_spawns(state: State<'_, AppState>, run_id: String) -> R<Vec<spawn::SpawnRow>> {
     ident(&run_id)?;
-    state.engine.read(|c| spawn::list(c, &run_id)).map_err(e2s)
+    state.engine.spawns(&run_id).map_err(e2s)
 }
 
 #[tauri::command(rename_all = "snake_case")]

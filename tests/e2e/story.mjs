@@ -86,6 +86,20 @@ try {
   const heard = await chat();
   record("You hear two knocks, and nothing says a third was lost", (await time()) === "23:45" && heard.includes("Two hard knocks come through the iron pipe.") && heard.includes("The second bell rings") && !/three|patrol/i.test(heard), await time());
   await shot("37_third_bell_two_knocks");
+  // A character's profile holds the secret of the scene.
+  await page.locator(".nav-item", { hasText: "Vex" }).click();
+  await page.getByRole("button", { name: "Close inspector" }).waitFor({ timeout: 5000 });
+  const card = await page.locator(".insp").innerText();
+  const direct = await page.evaluate(async () => {
+    const call = window.__TAURI_INTERNALS__.invoke, run_id = (await call("list_runs"))[0].id;
+    const got = await call("agent_inspector", { run_id, agent_id: "bell_vex" });
+    const saved = await call("update_agent", { run_id, profile: got.profile }).then(() => "saved", (e) => String(e));
+    return { text: JSON.stringify(got), saved };
+  });
+  record("Clicking a character doesn't give the story away", card.includes("Vex") && !/knock|patrol|retirement/i.test(card + direct.text) && direct.text.includes("lookout"));
+  record("A character can't be edited or overwritten in participant view", (await page.getByRole("button", { name: "✎ Edit" }).isDisabled()) && direct.saved !== "saved", direct.saved);
+  await shot("40_character_in_participant_view");
+  await page.getByRole("button", { name: "Close inspector" }).click();
   await page.getByRole("combobox", { name: "Target" }).selectOption("gate_wheel");
   await page.getByRole("button", { name: "Set gate wheel to raised" }).click();
   const acted = await until(async () => (await chat()).includes("the river gate rises") && (await time()) === "23:50");

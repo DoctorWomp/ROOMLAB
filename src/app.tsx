@@ -281,7 +281,7 @@ export default function App() {
         </main>
 
         <aside className="insp" aria-label="Inspector">
-          {inspect && <Inspector key={`${inspect}${openTab}`} openTab={openTab} runId={runId} agentId={inspect} rooms={rooms} roomId={roomId} viewRole={viewRole} fixed={isPlayback || status?.status.session_type === "CONTROLLED_TRIAL"} tick={tick} onClose={() => setInspect(null)} onEdit={(id) => setDialog(id === you?.id ? "you" : { foundry: id })} />}
+          {inspect && <Inspector key={`${inspect}${openTab}${viewRole}`} openTab={openTab} runId={runId} agentId={inspect} rooms={rooms} roomId={roomId} viewRole={viewRole} fixed={isPlayback || status?.status.session_type === "CONTROLLED_TRIAL"} tick={tick} onClose={() => setInspect(null)} onEdit={(id) => setDialog(id === you?.id ? "you" : { foundry: id })} />}
         </aside>
 
         <RuntimeStatus status={status} pendingSpawns={pending} drafts={Object.keys(drafts).length} />

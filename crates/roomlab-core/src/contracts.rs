@@ -354,6 +354,26 @@ pub struct AgentProfile {
     pub model_id: Option<String>,
 }
 
+impl AgentProfile {
+    /// What anyone can see of a character: name, icon, role and which model speaks. The rest drives it from within.
+    pub fn outward(self) -> AgentProfile {
+        let character = CharacterSpec {
+            role: self.character.role,
+            motivation_core: String::new(),
+            motivation_lock: String::new(),
+            secondary_drives: vec![],
+            role_rigidity: String::new(),
+            description_detail: String::new(),
+            expressive_style: String::new(),
+            social_axes: SocialAxes::default(),
+            belief_update_policy: String::new(),
+            temperament_variance: 0.0,
+        };
+        let knowledge = KnowledgeSpec { private_namespace: String::new(), readable_mounts: vec![], initial_beliefs: vec![] };
+        AgentProfile { persona: String::new(), directive: String::new(), demo_policy: None, character, knowledge, ..self }
+    }
+}
+
 // ───────────────────────────── World (§6.2) ─────────────────────────────
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]

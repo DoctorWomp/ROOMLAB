@@ -5,7 +5,7 @@ mod common;
 use common::*;
 use roomlab_core::actions::{new_request, ActionContext};
 use roomlab_core::contracts::*;
-use roomlab_core::{clock, context, room, scenarios, world, Engine, ViewRole, HUMAN_ID};
+use roomlab_core::{agent, clock, context, room, scenarios, world, Engine, ViewRole, HUMAN_ID};
 use serde_json::{json, Value};
 
 fn act(e: &Engine, run: &str, g: &str, a: ActionKind, args: Value) -> ActionResult {
@@ -489,4 +489,27 @@ async fn what_is_being_written_in_a_story_isnt_shown_to_the_player() {
     assert!(seen.iter().all(|d| d.may_be_watched(ViewRole::Operator)));
     assert!(seen.iter().filter(|d| d.may_be_watched(ViewRole::Participant)).all(|d| d.done && !d.text.contains("patrol")));
     assert!(!heard(e, &run, &g, HUMAN_ID, "patrol"));
+}
+
+#[test]
+fn a_player_cannot_look_up_what_drives_a_character() {
+    let env = engine();
+    let (run, g) = bell(&env);
+    let e = &env.e;
+    act(e, &run, &g, ActionKind::Wait, json!({}));
+    let looked = |who: &str| serde_json::to_string(&e.agent_inspector(&run, who).unwrap()).unwrap();
+    assert!(looked("bell_vex").contains("Three knocks") && looked("bell_mira").contains("passenger"));
+    e.set_view_role(Some(&run), ViewRole::Participant, false).unwrap();
+    for who in ["bell_vex", "bell_arin", "bell_mira"] {
+        let (seen, full) = (e.agent_inspector(&run, who).unwrap(), e.read(|c| agent::get_profile(c, &run, who)).unwrap());
+        assert_eq!((&seen.profile.display_name, &seen.profile.character.role), (&full.display_name, &full.character.role));
+        let all = serde_json::to_string(&seen).unwrap();
+        for secret in [&full.persona, &full.directive, &full.character.motivation_core] {
+            assert!(!secret.is_empty() && !all.contains(secret.as_str()), "{who}: {secret}");
+        }
+        assert!(!all.contains("knock") && !all.contains("passenger") && !all.contains("patrol"), "{all}");
+        assert!(seen.recent_jobs.is_empty() && seen.turn_outcomes.is_empty() && seen.prompt_preview.is_none() && seen.resources.is_empty());
+    }
+    // Your own profile is yours.
+    assert_eq!(e.agent_inspector(&run, HUMAN_ID).unwrap().profile, e.read(|c| agent::get_profile(c, &run, HUMAN_ID)).unwrap());
 }

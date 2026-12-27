@@ -409,10 +409,25 @@ impl Engine {
         })
     }
 
+    /// Sub-agents and requests for them. What a parent asked of its worker stays between the two,
+    /// except while the person is asked to approve it.
+    pub fn spawns(&self, run_id: &str) -> Result<Vec<spawn::SpawnRow>> {
+        let op = self.view_role() == ViewRole::Operator;
+        let mut v = self.read(|c| spawn::list(c, run_id))?;
+        for s in v.iter_mut().filter(|s| !op && s.state != "AWAIT_APPROVAL") {
+            s.objective.clear();
+            s.effective = None;
+        }
+        Ok(v)
+    }
+
+    /// What drives a character is for the operator. In participant view you get what anyone could see of it.
     pub fn agent_inspector(&self, run_id: &str, agent_id: &str) -> Result<AgentInspector> {
         let op = self.view_role() == ViewRole::Operator;
+        let children = self.spawns(run_id)?.into_iter().filter(|s| s.parent_agent_id == agent_id).map(|s| serde_json::to_value(s).unwrap_or_default()).collect();
         self.read(|c| {
-            let profile = agent::get_profile(c, run_id, agent_id)?;
+            let mut profile = agent::get_profile(c, run_id, agent_id)?;
+            let hidden = !op && agent_id != HUMAN_ID;
             let sees = self.model_sees(profile.model_id.as_deref());
             let version: i64 = c.query_row("SELECT version FROM agent_profiles WHERE run_id=?1 AND agent_id=?2", params![run_id, agent_id], |r| r.get(0))?;
             let summary = agent::list_agents(c, run_id)?.into_iter().find(|a| a.id == agent_id);
@@ -436,7 +451,10 @@ impl Engine {
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             let mut st = c.prepare("SELECT outcome, COUNT(*) FROM turn_log WHERE run_id=?1 AND agent_id=?2 GROUP BY outcome")?;
             let turn_outcomes = st.query_map(params![run_id, agent_id], |r| Ok(json!({"outcome": r.get::<_, String>(0)?, "count": r.get::<_, i64>(1)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            let children = spawn::list(c, run_id)?.into_iter().filter(|s| s.parent_agent_id == agent_id).map(|s| serde_json::to_value(s).unwrap_or_default()).collect();
+            if hidden {
+                profile = profile.outward();
+            }
+            let (recent_jobs, turn_outcomes) = if hidden { (vec![], vec![]) } else { (recent_jobs, turn_outcomes) };
             Ok(AgentInspector { summary, profile, profile_version: version, rooms, prompt_preview, resources, recent_jobs, turn_outcomes, children })
         })
     }

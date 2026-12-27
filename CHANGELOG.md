@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-beta.10.1 — 2026-12-26
+- **Fixed:** in participant view, clicking a character showed their persona, goal and turns, which gave the plot of The Third Bell away. Now you see their name, role and model; the rest needs operator view.
+- **Fixed:** what an agent asked of its sub-agent could be read in participant view. Now you see it only while you are asked to approve it.
+- **Changed:** agents can be edited in operator view only.
+
 ## 0.1.0-beta.10 — 2026-12-26
 Story rooms get time and sound. One event, and everyone gets their own version of it.
 - **Added:** **The Third Bell**, a short story that your model plays live. You keep a river gate at night, and a lookout signals you by knocking on a pipe. Create it with **＋** next to Rooms.

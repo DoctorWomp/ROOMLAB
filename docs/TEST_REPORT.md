@@ -1,5 +1,18 @@
 # RoomLab test report
 
+## 0.1.0-beta.10.1 — 2026-12-26 (character secrets in participant view)
+
+| Suite | Result |
+|---|---|
+| Rust core + integration | **280 passed, 0 failed** (1 new, 1 extended) |
+| Frontend unit | **29 passed** |
+| GUI smoke on the built `RoomLab.exe` (demo) | **27/27 checks passed** |
+| GUI `story.mjs`, two checks new | **14/14 checks passed**. Against beta.10 both new checks fail, as they should |
+| GUI `memory` / `bench` / `steady_chat` / `independent` / `rooms` / `new_agent` | **7/7**, **9/9**, **9/9**, **7/7**, **7/7** and **6/6 checks passed** |
+| The fix broken on purpose in 7 ways | all caught |
+
+The window checks ask the core directly as well, so they don't only test what the screen hides. No real model was used: nothing about prompts or replies changed.
+
 ## 0.1.0-beta.10 — 2026-12-26 (sound between rooms, story time, The Third Bell)
 
 | Suite | Result |

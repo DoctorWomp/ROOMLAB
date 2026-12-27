@@ -101,7 +101,8 @@ world and everything else recorded about it. Exports leave deleted rooms out.
 
 Operator view shows private messages, operator-only notices, world truth and who-knows-what with an
 `OPERATOR TRUTH` banner. Participant view shows only what the Human identity observed. The backend
-enforces this. In a controlled trial, switching to operator view requires acknowledgement and marks
+enforces this. Click a character there and you see their name, role and model; what drives them, their turns and editing
+need operator view. In a controlled trial, switching to operator view requires acknowledgement and marks
 the run contaminated.
 
 ## Observatory
