@@ -1,4 +1,9 @@
-# RoomLab 0.1.0-beta.10.2 — release notes
+# RoomLab 0.1.0-beta.10.3 — release notes
+
+- The Third Bell: a knock in the last turn no longer cuts the scene short. Everyone gets their turn before the end.
+- **Export log** in a story room now shows who spoke and what they did, instead of "posted nothing".
+
+New in beta.10.2:
 
 - Fixes what a review of beta.10.1 found: story characters keep to their story, private notes stay private when you reword them, and answers
   that are held back no longer show up in exports and forks.

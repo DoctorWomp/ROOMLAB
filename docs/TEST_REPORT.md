@@ -1,5 +1,20 @@
 # RoomLab test report
 
+## 0.1.0-beta.10.3 — 2026-12-27 (story logs, and the last turn)
+
+| Suite | Result |
+|---|---|
+| Rust core + integration | **302 passed, 0 failed** (2 new, 3 changed for the later ending) |
+| Frontend unit | **29 passed** |
+| GUI smoke on the built `RoomLab.exe` (demo) | **27/27 checks passed** |
+| GUI `story.mjs`, one check new | **17/17 checks passed** |
+| GUI `memory` / `bench` / `steady_chat` / `independent` / `rooms` / `new_agent` | **7/7**, **9/9**, **9/9**, **7/7**, **7/7** and **6/6 checks passed** |
+| The fixes broken on purpose in 4 ways | all caught |
+| The logs of the twelve scenes below, written again | what each table counts as spoken, acted, silent and dropped matches the events in all twelve |
+
+**In the app's window with real models:** twelve whole scenes of The Third Bell on beta.10.2, three each with Gemma 4 E4B and 26B, thinking off and on. All reached the end and no turn failed.
+Five of 251 actions were refused. In two scenes a knock in the last turn cost two characters theirs. On this version one more scene was played with E4B, with a knock by the person in the last turn: all three still had their turn, and then the bell rang.
+
 ## 0.1.0-beta.10.2 — 2026-12-26 (what the review of beta.10.1 found)
 
 | Suite | Result |

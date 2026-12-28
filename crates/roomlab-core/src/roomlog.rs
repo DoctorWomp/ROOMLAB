@@ -204,20 +204,44 @@ pub fn render(log: &Value) -> String {
         mechanics(t, r, r.and_then(|r| finished.get(s(r, "id")).copied()), &seq_of)
     };
 
-    o.push_str("\n## Numbers per agent\n\n| Agent | Turns | Spoke | Silent | Failed | Dropped | Median wait | Median model time | Median read | Written | Hidden thinking |\n|---|---|---|---|---|---|---|---|---|---|---|\n");
+    // Which turn a message or action came from. A chat reply is named in the outcome of its turn. In a story
+    // the outcome says what was done, so there it is the turn the character was taking at that moment.
+    let ended: HashMap<&str, i64> = events.iter().filter(|e| s(e, "event_type") == "JOB_FINISHED").map(|e| (s(&e["payload"], "job_id"), n(e, "seq").unwrap_or(0))).collect();
+    let taking = |who: &str, seq: i64| {
+        let end = |t: &&Value| ended.get(s(t, "job_id")).copied().unwrap_or(0);
+        turns.iter().filter(|t| s(t, "agent_id") == who && n(t, "enqueued_seq").unwrap_or(0) < seq && end(t) > seq).min_by_key(end)
+    };
+    let mut said_in: HashMap<&str, &Value> = HashMap::new();
+    for m in messages.iter().filter(|m| s(m, "author_kind") == "AGENT") {
+        let id = s(m, "message_id");
+        if let Some(t) = turns.iter().find(|t| s(t, "outcome").contains(id)).or_else(|| taking(s(m, "author_id"), n(m, "seq").unwrap_or(0))) {
+            said_in.insert(id, t);
+        }
+    }
+    let mut did: HashMap<&str, Vec<&str>> = HashMap::new();
+    for e in events.iter().filter(|e| s(e, "event_type") == "ACTION_EXECUTED" && e["payload"]["accepted"] == true) {
+        let only_words = matches!(s(&e["payload"]["request"], "action"), "" | "SPEAK" | "ASK" | "SHOUT" | "WHISPER" | "WAIT" | "NO_OP");
+        if let Some(t) = taking(s(e, "origin_id"), n(e, "seq").unwrap_or(0)).filter(|_| !only_words) {
+            did.entry(s(t, "job_id")).or_default().push(s(&e["payload"], "detail"));
+        }
+    }
+    let spoke = |t: &Value| said_in.values().any(|x| s(x, "job_id") == s(t, "job_id"));
+    let acts = |t: &Value| did.get(s(t, "job_id")).map(|d| d.join("; "));
+
+    o.push_str("\n## Numbers per agent\n\n| Agent | Turns | Spoke | Only acted | Silent | Failed | Dropped | Median wait | Median model time | Median read | Written | Hidden thinking |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n");
     let mut by_agent: BTreeMap<&str, Vec<&Value>> = BTreeMap::new();
     for t in turns {
         by_agent.entry(t["agent_name"].as_str().unwrap_or(s(t, "agent_id"))).or_default().push(t);
     }
-    let spoke = |t: &Value| messages.iter().any(|m| s(t, "outcome").contains(s(m, "message_id")));
     for (name, ts) in &by_agent {
         let of = |st: &str| ts.iter().filter(|t| s(t, "status") == st).count();
-        let said = ts.iter().filter(|t| spoke(t)).count();
+        let done = |f: &dyn Fn(&Value) -> bool| ts.iter().filter(|t| s(t, "status") == "DONE" && f(t)).count();
+        let (said, acted) = (ts.iter().filter(|t| spoke(t)).count(), done(&|t| !spoke(t) && acts(t).is_some()));
         let rs: Vec<&Value> = ts.iter().filter_map(|t| request.get(s(t, "job_id")).copied()).collect();
         let sum = |k: &str| rs.iter().filter_map(|r| n(&r["usage"], k)).sum::<i64>();
         let (wrote, hidden) = (sum("completion_tokens"), sum("reasoning_tokens"));
-        o.push_str(&format!("| {} | {} | {said} | {} | {} | {} | {} | {} | {} | {wrote} | {}% |\n",
-            cell(name), ts.len(), of("DONE").saturating_sub(said), of("FAILED"), of("CANCELLED") + of("STALE"),
+        o.push_str(&format!("| {} | {} | {said} | {acted} | {} | {} | {} | {} | {} | {} | {wrote} | {}% |\n",
+            cell(name), ts.len(), done(&|t| !spoke(t) && acts(t).is_none()), of("FAILED"), of("CANCELLED") + of("STALE"),
             secs(median(ts.iter().filter_map(|t| n(t, "started_wall_ms").zip(n(t, "enqueued_wall_ms")).map(|(a, b)| (a - b).max(0))).collect())),
             secs(median(rs.iter().filter_map(|r| n(r, "wall_end_ms").zip(n(r, "wall_start_ms")).map(|(a, b)| a - b)).collect())),
             median(rs.iter().filter_map(|r| n(&r["usage"], "prompt_tokens")).collect()).map(|x| format!("{x} tokens")).unwrap_or_else(|| "?".into()),
@@ -249,8 +273,11 @@ pub fn render(log: &Value) -> String {
                 None => e.push_str(&format!("\nAttached: {a} (no longer there)\n")),
             }
         }
-        if let Some(t) = turns.iter().find(|t| s(m, "author_kind") == "AGENT" && s(t, "outcome").contains(id)) {
+        if let Some(t) = said_in.get(id) {
             e.push_str(&format!("\n> {}\n", mech(t)));
+            if let Some(what) = acts(t) {
+                e.push_str(&format!(">   also did: {what}\n"));
+            }
             let missed: Vec<String> = messages.iter().filter(|h| s(h, "author_kind") == "HUMAN" && n(h, "seq") > n(t, "enqueued_seq") && n(h, "seq") < n(m, "seq") && s(h, "message_id") != s(t, "trigger_message_id")).map(|h| format!("#{}", h["seq"])).collect();
             if let Some(q) = by_id.get(s(t, "trigger_message_id")) {
                 e.push_str(&format!(">   answers #{} ({})\n", q["seq"], q["author_name"].as_str().unwrap_or("?")));
@@ -276,12 +303,12 @@ pub fn render(log: &Value) -> String {
         entries.push((n(m, "seq").unwrap_or(0), e));
     }
     // Turns that produced no message.
-    let ended: HashMap<&str, i64> = events.iter().filter(|e| s(e, "event_type") == "JOB_FINISHED").map(|e| (s(&e["payload"], "job_id"), n(e, "seq").unwrap_or(0))).collect();
     let last = messages.last().and_then(|m| n(m, "seq")).unwrap_or(0) + 1;
     for t in turns.iter().filter(|t| !spoke(t)) {
         let at = n(t, "finished_wall_ms").or(n(t, "started_wall_ms")).or(n(t, "enqueued_wall_ms")).map(clock_ms).unwrap_or_default();
         let seq = match s(t, "status") { "QUEUED" | "RUNNING" => i64::MAX, _ => ended.get(s(t, "job_id")).copied().unwrap_or(n(t, "enqueued_seq").unwrap_or(last) + 1) };
-        entries.push((seq, format!("- `{at}` **{}** posted nothing: {} {}\n> {}\n", t["agent_name"].as_str().unwrap_or(s(t, "agent_id")), s(t, "status"), s(t, "outcome"), mech(t))));
+        let what = acts(t).map(|a| format!("said nothing, but acted: {a}")).unwrap_or_else(|| format!("posted nothing: {} {}", s(t, "status"), s(t, "outcome")));
+        entries.push((seq, format!("- `{at}` **{}** {what}\n> {}\n", t["agent_name"].as_str().unwrap_or(s(t, "agent_id")), mech(t))));
     }
     for e in events {
         let p = &e["payload"];
@@ -317,6 +344,7 @@ impl Engine {
         let secrets = self.secret_values();
         let stamp = s(&log, "exported_at").replace([':', '.'], "-");
         let base = format!("roomlog_{}_{stamp}", slug(s(&log["room"], "name")));
+        std::fs::create_dir_all(&self.paths.exports)?; // someone may have tidied it away while RoomLab was open
         let md = self.paths.exports.join(format!("{base}.md"));
         std::fs::write(&md, redact::redact(&render(&log), &secrets))?;
         std::fs::write(self.paths.exports.join(format!("{base}.json")), redact::redact(&serde_json::to_string_pretty(&log)?, &secrets))?;

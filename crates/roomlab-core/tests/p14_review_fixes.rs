@@ -265,11 +265,23 @@ async fn after_the_end_people_talk_look_and_read() {
     assert!(!offered.contains("MOVE") && !offered.contains("KNOCK") && !offered.contains("TAKE"), "{offered}");
 }
 
+/// A story may still tie its end to a knock. Here the third bell waits for one.
+fn ends_with_a_knock(e: &Engine, run: &str, at: &str) {
+    e.tx(|c| {
+        let mut spec = scenarios::story("third_bell")?;
+        let end = spec.clock.as_mut().unwrap().moments.iter_mut().find(|m| m.ends).unwrap();
+        end.on_knock = Some(OnKnock { location: at.into(), from: 25, by: None });
+        Ok(c.execute("UPDATE worlds SET spec_json=?2 WHERE run_id=?1", [run, &serde_json::to_string(&spec)?])?)
+    })
+    .unwrap();
+}
+
 #[tokio::test]
 async fn the_persons_last_knock_ends_it_at_midnight() {
     let env = engine();
     let (run, g) = bell(&env);
     let e = &env.e;
+    ends_with_a_knock(e, &run, "courtyard");
     beats(e, &run, &g, 5).await;
     let before = count(e, "SELECT COUNT(*) FROM jobs WHERE run_id=?1", &run);
     assert!(act(e, &run, &g, ActionKind::Knock, json!({"target": "pipe_courtyard", "count": 1})).accepted);
@@ -281,10 +293,11 @@ async fn the_persons_last_knock_ends_it_at_midnight() {
 }
 
 #[tokio::test]
-async fn the_lookouts_last_knock_ends_everyones_turn() {
+async fn an_end_that_waits_for_a_knock_ends_everyones_turn() {
     let env = engine();
     let (run, g) = bell(&env);
     let e = &env.e;
+    ends_with_a_knock(e, &run, "west_wall");
     beats(e, &run, &g, 5).await;
     act(e, &run, &g, ActionKind::Wait, json!({}));
     assert!(does(e, &run, &g, "bell_vex", ActionKind::Knock, json!({"target": "pipe_wall", "count": 2}), None).accepted);
@@ -293,6 +306,49 @@ async fn the_lookouts_last_knock_ends_everyones_turn() {
     let s = state(e, &run, &g);
     assert!(s.last_words && !s.open && s.minute == 30, "{s:?}");
     assert_eq!(count(e, "SELECT COUNT(*) FROM jobs WHERE run_id=?1 AND reason='the scene is over'", &run), 3);
+}
+
+#[tokio::test]
+async fn a_knock_in_the_last_turn_costs_nobody_theirs() {
+    let env = engine();
+    let (run, g) = bell(&env);
+    let e = &env.e;
+    beats(e, &run, &g, 5).await;
+    let taken = |e: &Engine| count(e, "SELECT COUNT(*) FROM jobs WHERE run_id=?1 AND status='DONE'", &run);
+    let before = taken(e);
+    act(e, &run, &g, ActionKind::Wait, json!({}));
+    assert!(does(e, &run, &g, "bell_vex", ActionKind::Knock, json!({"target": "pipe_wall", "count": 3}), None).accepted);
+    assert!(!state(e, &run, &g).ended && waiting(e, &run) == 3, "the others still have their turn");
+    assert!(heard(e, &run, &g, HUMAN_ID, "Three hard knocks"), "no bell covers it");
+    // What someone does in that turn still counts.
+    place(e, &run, &g, "bell_mira", "courtyard");
+    assert!(does(e, &run, &g, "bell_mira", ActionKind::Use, json!({"target": "gate_wheel", "to": "raised"}), None).accepted);
+    drain(e, &run).await;
+    let s = state(e, &run, &g);
+    assert!(s.ended && s.last_words && s.minute == 30, "{s:?}");
+    assert_eq!((taken(e) - before, count(e, "SELECT COUNT(*) FROM jobs WHERE run_id=?1 AND status='STALE'", &run)), (6, 0), "a turn and a last word each");
+    assert!(heard(e, &run, &g, HUMAN_ID, "The skiff glides out under the raised gate"));
+}
+
+#[tokio::test]
+async fn the_room_log_of_a_story_shows_who_spoke_and_what_they_did() {
+    let env = engine();
+    let e = &env.e;
+    let run = e.first_run("DEMO").unwrap();
+    let does = |a: &str, args: Value, t: Option<&str>| json!({"action": a, "args": args, "message_text": t}).to_string();
+    let stub = start_stub(vec![does("KNOCK", json!({"target": "iron pipe", "count": 3}), Some("Mind the gate!")), does("TAKE", json!({"target": "river_map"}), None), does("WAIT", json!({}), None)], 0).await;
+    point_provider_at(e, &stub.base_url, "stub-model");
+    let g = e.create_story(&run, "third_bell", "one").unwrap();
+    act(e, &run, &g, ActionKind::Wait, json!({}));
+    drain(e, &run).await;
+    std::fs::remove_dir_all(&e.paths.exports).unwrap(); // tidied away while the app was open
+    let log = std::fs::read_to_string(e.export_room_log(&run, &g).unwrap()).unwrap();
+    let row = |who: &str| log.lines().find(|l| l.starts_with(&format!("| {who} | 1 |"))).unwrap_or_else(|| panic!("no row for {who} in\n{log}")).to_string();
+    assert!(row("Vex").starts_with("| Vex | 1 | 1 | 0 | 0 | 0 | 0 |"), "{}", row("Vex"));
+    assert!(row("Arin").starts_with("| Arin | 1 | 0 | 1 | 0 | 0 | 0 |"), "{}", row("Arin"));
+    assert!(row("Mira").starts_with("| Mira | 1 | 0 | 0 | 1 | 0 | 0 |"), "{}", row("Mira"));
+    assert!(log.contains("Mind the gate!\n\n> turn: world tick") && log.contains(">   also did: knocked on the iron pipe three times"), "{log}");
+    assert!(log.contains("**Arin** said nothing, but acted: took river map") && log.contains("**Mira** posted nothing: DONE ACTION; waited") && !log.contains("**Vex** posted nothing"), "{log}");
 }
 
 #[tokio::test]

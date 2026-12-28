@@ -117,6 +117,19 @@ try {
   record("Operator view shows what was really knocked and who heard what", truth);
   await page.getByText("Operator truth: who heard what").scrollIntoViewIfNeeded();
   await shot("39_who_heard_what");
+  // Their last words are turns too.
+  const waiting = () => page.evaluate(async () => {
+    const call = window.__TAURI_INTERNALS__.invoke, { status } = await call("runtime_status", { run_id: (await call("list_runs"))[0].id });
+    return status.queued_jobs + status.running_jobs;
+  });
+  await until(async () => (await waiting()) === 0);
+  const logFile = await page.evaluate(async () => {
+    const call = window.__TAURI_INTERNALS__.invoke, run_id = (await call("list_runs"))[0].id;
+    return call("export_room_log", { run_id, room_id: (await call("list_rooms", { run_id })).find((r) => r.name === "the-third-bell").id });
+  });
+  const log = fs.readFileSync(logFile, "utf8");
+  const numbers = [...log.matchAll(/^\| (Vex|Arin|Mira) \| (\d+) \| (\d+) \| (\d+) \| (\d+) \| (\d+) \| (\d+) \|/gm)].map((m) => m.slice(2).map(Number));
+  record("The saved log says who spoke and what they did", numbers.length === 3 && numbers.every(([turns, spoke, acted, silent]) => turns === 7 && turns === spoke + acted + silent) && numbers.some((n) => n[1] > 0) && log.includes("knocked on the iron pipe three times"), JSON.stringify(numbers));
   await page.getByRole("button", { name: /Play again/ }).click();
   record("Playing again starts a new night in a new room", await until(async () => (await time()) === "23:30" && (await page.locator(".nav-item", { hasText: "the-third-bell" }).count()) === 2));
 

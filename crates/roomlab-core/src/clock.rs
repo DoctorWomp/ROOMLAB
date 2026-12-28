@@ -50,12 +50,13 @@ pub fn save(conn: &Connection, run_id: &str, wid: &str, s: &State) -> Result<()>
 
 /// A sound the whole place hears, coming within this beat or waiting for this knock. It covers the last blow.
 /// One that waits for a certain knock isn't used up by another: without that knock it comes at its minute.
+/// The end comes only once everyone has had their turn, unless the story ties it to a knock.
 pub fn about_to_sound(conn: &Connection, run_id: &str, wid: &str, by: &str, at: &str) -> Result<Option<Moment>> {
     let (Some(script), Some(s)) = (script(conn, run_id, wid)?, state(conn, run_id, wid)?) else { return Ok(None) };
     let end = s.minute + script.clock.minutes_per_turn;
     let due = |m: &Moment| match &m.on_knock {
         Some(k) => k.location == at && k.by.as_deref().is_none_or(|b| b == by) && k.from <= s.minute,
-        None => m.minute <= end,
+        None => m.minute <= end && !m.ends,
     };
     Ok(if s.ended { None } else { script.clock.moments.into_iter().find(|m| m.location.is_none() && !s.done.contains(&m.id) && due(m)) })
 }

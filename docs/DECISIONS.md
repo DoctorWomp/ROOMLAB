@@ -237,3 +237,6 @@ Participant view stays a point of view and not a lock: it hides what gives somet
 
 **ADR-053 Rewording a note makes it yours.** A private note may be used with another agent if that agent heard the message it came from. That holds for the message's words, not for
 the person's new ones, so after an edit the note counts as written by the person.
+
+**ADR-054 The end waits for everyone.** A bell due in the same turn as a knock falls together with it and covers the last blow. For the bell that ends a scene this cost the others
+their last turn, just when it mattered, and in two of twelve recorded scenes it did. So an end only comes when the turn is over, unless the story itself ties it to a knock.

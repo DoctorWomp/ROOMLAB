@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-beta.10.3 — 2026-12-27
+Two faults that came up while playing twelve scenes of The Third Bell to compare models.
+- **Fixed:** in the readable log of a story room, characters who had spoken or acted were listed as "posted nothing" and counted as silent. Now it shows what each turn said and did. The `.json` was right all along.
+- **Fixed:** a knock in the last turn before the third bell ended the scene at once, and whoever came after it lost their turn. Now the end waits until everyone has had theirs, and that knock is heard in full. This also holds for story rooms you already have.
+- **Fixed:** a room's log couldn't be saved if the `exports` folder had been deleted while RoomLab was open.
+
 ## 0.1.0-beta.10.2 — 2026-12-26
 What a review of beta.10.1 found. Most of it concerns secrets and The Third Bell.
 - **Fixed:** a story's character could be added to a chat and told its secret there. Now the cast stays in its story, and participant view doesn't offer it as a template.

@@ -237,7 +237,7 @@ async fn a_stopped_turn_doesnt_stop_the_clock_and_a_restart_keeps_it() {
 }
 
 #[tokio::test]
-async fn a_knock_can_bring_down_the_last_bell() {
+async fn a_knock_in_the_last_turn_doesnt_bring_the_end_forward() {
     let env = engine();
     let (run, g) = bell(&env);
     let e = &env.e;
@@ -245,7 +245,8 @@ async fn a_knock_can_bring_down_the_last_bell() {
     e.tx(|c| clock::save(c, &run, &world::world_id_for_room(&g), &clock::State { done: vec!["patrol".into(), "second_bell".into(), "patrol_waits".into()], minute: 25, ..Default::default() })).unwrap();
     act(e, &run, &g, ActionKind::Knock, json!({"target": "iron pipe", "count": 1}));
     let vex = told(e, &run, &g, "bell_vex");
-    assert!(!vex.iter().any(|t| t.contains("knock")) && vex[0].starts_with("The third bell"), "the only knock is lost: {vex:?}");
+    assert!(vex.iter().any(|t| t.contains("One hard knock")) && !vex.iter().any(|t| t.contains("third bell")), "{vex:?}");
+    assert!(!state(e, &run, &g).ended);
     drain(e, &run).await;
     let s = state(e, &run, &g);
     assert!(s.ended && s.last_words && !s.open, "{s:?}");
