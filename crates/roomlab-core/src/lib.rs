@@ -37,6 +37,7 @@ pub mod rounds;
 pub mod runner;
 pub mod scenarios;
 pub mod scheduler;
+pub mod scout;
 pub mod settings;
 pub mod soma;
 pub mod spawn;
@@ -44,10 +45,12 @@ pub mod timeline;
 pub mod tools;
 pub mod trash;
 pub mod sound;
+pub mod web;
+pub mod webaccess;
 pub mod world;
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, RwLock};
 
 use rusqlite::{params, Connection};
@@ -94,6 +97,11 @@ pub struct Engine {
     pub(crate) checked: tokio::sync::Mutex<Vec<(String, Vec<factcheck::Doubt>)>>,
     /// Only one notebook is brought up to date at a time.
     pub(crate) reviewing: tokio::sync::Mutex<()>,
+    /// Goes up by one when web access is switched off, which stops what is being fetched.
+    pub(crate) web_epoch: AtomicU64,
+    pub(crate) wikipedia: std::sync::Mutex<webaccess::Wikipedia>,
+    /// Port of a pretend web for tests, or 0.
+    pub(crate) web_pretend: AtomicU16,
     /// Owned llama-server sidecar (MANAGED_LOCAL), if started by this app.
     pub managed: tokio::sync::Mutex<Option<providers::managed_llama::ManagedLlama>>,
 }
@@ -116,6 +124,9 @@ impl Engine {
             model_gate: tokio::sync::RwLock::new(()),
             checked: tokio::sync::Mutex::new(vec![]),
             reviewing: tokio::sync::Mutex::new(()),
+            web_epoch: AtomicU64::new(0),
+            web_pretend: AtomicU16::new(0),
+            wikipedia: Default::default(),
             managed: tokio::sync::Mutex::new(None),
         };
         e.bootstrap()?;

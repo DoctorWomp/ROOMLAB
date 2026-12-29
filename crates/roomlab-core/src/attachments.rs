@@ -153,21 +153,81 @@ fn store_text(conn: &Connection, run_id: &str, room_id: &str, uploader: &str, or
     Ok(AttachmentInfo { id, mime: mime.into(), width: 0, height: 0, size_bytes: body.len() as i64, sha256: hash, original_name: name })
 }
 
+/// The web page a text was taken from.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Source {
+    /// The address that was asked for. It may have led on to `url`.
+    pub asked: String,
+    pub url: String,
+    pub title: String,
+    pub read_at: String,
+    /// Named by an agent as the source of what it says. Otherwise the page was shared for everyone to read.
+    pub cited: bool,
+    /// The page is longer than what was kept.
+    pub cut: bool,
+}
+
+impl Source {
+    pub fn of(asked: &str, p: &crate::web::Page, cited: bool) -> Source {
+        Source { asked: asked.into(), url: p.url.clone(), title: p.title.clone(), read_at: now_utc(), cited, cut: p.cut }
+    }
+}
+
+/// Keep a web page like a text file, and remember where it came from.
+pub fn store_page(conn: &Connection, run_id: &str, room_id: &str, by: &str, s: &Source, text: &str) -> Result<AttachmentInfo> {
+    let id = new_id("att");
+    let text = crate::comms::sanitize_text(text);
+    let hash = sha256_hex(text.as_bytes());
+    let name = if s.title.chars().any(char::is_alphanumeric) { safe_name(&s.title) } else { safe_name(&crate::web::site(&s.url)) };
+    let mime = "text/plain";
+    conn.execute(
+        "INSERT INTO attachments(run_id, id, room_id, sha256, mime, width, height, size_bytes, original_name, stored_name, uploader_id, created_at, body, source_json) VALUES (?1,?2,?3,?4,?5,0,0,?6,?7,'',?8,?9,?10,?11)",
+        params![run_id, id, room_id, hash, mime, text.len() as i64, name, by, now_utc(), text, serde_json::to_string(s)?],
+    )?;
+    let from = if by == crate::HUMAN_ID { OriginKind::Human } else { OriginKind::Agent };
+    events::append(conn, run_id, NewEvent::new(EventType::AttachmentAdded, from, by, AudienceScope::OperatorOnly, json!({"attachment_id": id, "mime": mime, "bytes": text.len(), "sha256": hash, "url": s.url})).room(room_id))?;
+    Ok(AttachmentInfo { id, mime: mime.into(), width: 0, height: 0, size_bytes: text.len() as i64, sha256: hash, original_name: name })
+}
+
+/// Where an attachment came from, if it is a web page.
+pub fn source(conn: &Connection, run_id: &str, id: &str) -> Result<Option<Source>> {
+    let j: Option<String> = conn.query_row("SELECT source_json FROM attachments WHERE run_id=?1 AND id=?2", params![run_id, id], |r| r.get(0)).optional()?.flatten();
+    Ok(j.map(|j| serde_json::from_str(&j)).transpose()?)
+}
+
+/// What an attachment is to an agent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Is {
+    Picture,
+    /// A text file or a shared page: its contents are part of the chat.
+    Text,
+    /// A source someone cites. The others see that it is there, not all that is in it.
+    Cited,
+}
+
+pub fn what(conn: &Connection, run_id: &str, id: &str) -> Result<Is> {
+    Ok(match (text_name(conn, run_id, id)?, source(conn, run_id, id)?) {
+        (None, _) => Is::Picture,
+        (_, Some(s)) if s.cited => Is::Cited,
+        _ => Is::Text,
+    })
+}
+
 /// A text file sent with a message.
 #[derive(Clone, Debug)]
 pub struct TextFile {
     pub id: String,
     pub name: String,
     pub body: String,
+    /// For a web page.
+    pub source: Option<Source>,
 }
 
 /// The text file with this id, or None for a picture (or an id that is no longer known).
 pub fn text_file(conn: &Connection, run_id: &str, id: &str) -> Result<Option<TextFile>> {
-    Ok(conn
-        .query_row("SELECT original_name, body FROM attachments WHERE run_id=?1 AND id=?2 AND body IS NOT NULL", params![run_id, id], |r| {
-            Ok(TextFile { id: id.into(), name: r.get(0)?, body: r.get(1)? })
-        })
-        .optional()?)
+    let f: Option<(String, String)> = conn.query_row("SELECT original_name, body FROM attachments WHERE run_id=?1 AND id=?2 AND body IS NOT NULL", params![run_id, id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+    let Some((name, body)) = f else { return Ok(None) };
+    Ok(Some(TextFile { id: id.into(), name, body, source: source(conn, run_id, id)? }))
 }
 
 /// Name of a text file, or None for a picture.
@@ -201,15 +261,17 @@ pub struct Shown {
     pub text: Option<String>,
     /// Data URL of a picture.
     pub url: Option<String>,
+    /// Where a web page came from.
+    pub source: Option<Source>,
 }
 
 pub fn show(conn: &Connection, dir: &std::path::Path, run_id: &str, id: &str, viewer: Option<&str>) -> Result<Shown> {
     check_viewer(conn, run_id, id, viewer)?;
     let (name, mime): (String, String) =
         conn.query_row("SELECT original_name, mime FROM attachments WHERE run_id=?1 AND id=?2", params![run_id, id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?.ok_or_else(|| CoreError::NotFound("attachment".into()))?;
-    let text = text_file(conn, run_id, id)?.map(|f| f.body);
+    let (text, source) = text_file(conn, run_id, id)?.map(|f| (f.body, f.source)).unzip();
     let url = if text.is_none() { Some(data_url(conn, dir, run_id, id, viewer)?) } else { None };
-    Ok(Shown { name, mime, text, url })
+    Ok(Shown { name, mime, text, url, source: source.flatten() })
 }
 
 /// Returns a data URL if `viewer` (None = operator) observed a message carrying the attachment.

@@ -10,6 +10,7 @@ permissions, world truth, budgets and sub-agent spawning; model output is treate
 - **Demo Mode** works with no model: deterministic scripted agents, always labelled `DEMO`.
 - **Real local inference** through any OpenAI-compatible server (LM Studio, Ollama) with streaming,
   or a RoomLab-managed `llama-server` you point at your own GGUF file.
+- **Web access** if you allow it: links you write become pages everyone can read, and Scout looks things up on Wikipedia with sources.
 - **Observatory:** event log, who-knows-what (operator truth), run manifest, measured latency,
   export/import, deterministic playback, fork, Director interventions with contamination tracking.
 

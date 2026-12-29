@@ -49,6 +49,21 @@ pub fn invoke(conn: &Connection, run_id: &str, room_id: &str, agent_id: &str, au
             }
             let hits = knowledge::search_for(conn, run_id, &me, &gate, &q, 5)?;
             let n = hits.len();
+            if n == 0 && tool == "SEARCH_KNOWLEDGE" {
+                // Small models look for facts about the world here, and again and again.
+                if let Some(scout) = crate::context::scout(conn, run_id, agent_id, room_id, audience)? {
+                    return reject(ReasonCode::TargetUnknown, format!("this only finds notes in RoomLab, and none fits. To have it looked up on the web, SPEAK exactly this: “@{scout} ” and your question"));
+                }
+                let before: i64 = conn.query_row(
+                    "SELECT COUNT(*) FROM tool_results WHERE run_id=?1 AND agent_id=?2 AND tool=?3 AND lower(json_extract(args_json,'$.query'))=lower(?4)
+                     AND seq > COALESCE((SELECT MAX(seq) FROM messages WHERE run_id=?1 AND room_id=?5 AND author_kind='HUMAN'),0)",
+                    params![run_id, agent_id, tool, q, room_id],
+                    |r| r.get(0),
+                )?;
+                if before > 0 {
+                    return reject(ReasonCode::TargetUnknown, "you have already searched for this and found nothing. Say what you know, and that you couldn't check it");
+                }
+            }
             (json!({"label": if tool == "LOOKUP_ARCHIVE" { "archived material" } else { "search results" }, "hits": hits}), format!("{n} authorized result(s) for “{q}”"))
         }
         "READ_RESOURCE" => {

@@ -17,12 +17,13 @@ import SimpleAdvancedSettings from "./components/SimpleAdvancedSettings";
 import RunsModal from "./components/RunsModal";
 import Diagnostics from "./components/Diagnostics";
 import About from "./components/About";
+import WebAccess from "./components/WebAccess";
 import AgentFoundry from "./components/AgentFoundry";
 import EditYou from "./components/EditYou";
 import RoomNotice from "./components/RoomNotice";
 
 type View = "room" | "observatory";
-type Dialog = null | "answers" | "runs" | "settings" | "diagnostics" | "about" | "you" | { foundry: string | null };
+type Dialog = null | "answers" | "web" | "runs" | "settings" | "diagnostics" | "about" | "you" | { foundry: string | null };
 
 export default function App() {
   const [boot, setBoot] = useState<Boot | null>(null);
@@ -251,6 +252,9 @@ export default function App() {
                     🎭 {room.settings.blind_first ? "Blind first answers on" : "How they answer"}
                   </button>
                 )}
+                {(room.kind === "COMMONS" || room.kind === "GUILD") && !isPlayback && (
+                  <button className={`btn sm ${boot.web_access ? "cyan" : ""}`} title="Let RoomLab open links you write, and look things up with Scout" onClick={() => setDialog("web")}>🌐 Web {boot.web_access ? "on" : "off"}</button>
+                )}
                 {viewRole === "OPERATOR" && !isPlayback && (status?.status.notes_waiting.length ?? 0) > 0 && (
                   <button className="btn sm cyan" title="Notes your agents want to keep" onClick={() => setInspect(status!.status.notes_waiting[0].agent_id, "memory")}>🧠 {status!.status.notes_waiting.reduce((n, w) => n + w.notes, 0)} to approve</button>
                 )}
@@ -264,7 +268,7 @@ export default function App() {
               <div className="split">
                 <div className="left">
                   <ChatTimeline runId={runId} room={room} tick={tick} drafts={Object.values(drafts).filter((d) => d.room_id === room.id)} operator={viewRole === "OPERATOR"} onInspect={setInspect} />
-                  <MessageComposer key={room.id} runId={runId} room={room} tick={tick} disabledReason={isPlayback ? "Playback runs are read-only" : room.settings.read_only ? "Room is read-only" : null} thinking={provider.provider_kind === "DEMO" ? null : provider.thinking ?? "ON"} onThinking={loadBoot} />
+                  <MessageComposer key={room.id} runId={runId} room={room} tick={tick} disabledReason={isPlayback ? "Playback runs are read-only" : room.settings.read_only ? "Room is read-only" : null} thinking={provider.provider_kind === "DEMO" ? null : provider.thinking ?? "ON"} onThinking={loadBoot} web={boot.web_access} onWeb={() => setDialog("web")} />
                 </div>
                 {room.kind !== "COMMONS" && roomTab === "panel" && (
                   <div className="right">
@@ -288,8 +292,9 @@ export default function App() {
       </div>
 
       {dialog === "answers" && room && <AnswerSettings runId={runId} room={room} onClose={() => setDialog(null)} />}
+      {dialog === "web" && <WebAccess on={boot.web_access} runId={runId} room={room ?? null} operator={viewRole === "OPERATOR"} onClose={() => setDialog(null)} onChanged={() => { loadBoot(); setTick((x) => x + 1); }} />}
       {dialog === "runs" && <RunsModal current={runId} onClose={() => setDialog(null)} onSwitch={async (id) => { await switchRun(id); setDialog(null); }} />}
-      {dialog === "settings" && <SimpleAdvancedSettings onAbout={() => setDialog("about")} boot={boot} runId={runId} room={room} you={you} onClose={() => setDialog(null)} onSaved={() => { loadBoot(); setTick((x) => x + 1); }} />}
+      {dialog === "settings" && <SimpleAdvancedSettings onAbout={() => setDialog("about")} onWeb={() => setDialog("web")} boot={boot} runId={runId} room={room} you={you} onClose={() => setDialog(null)} onSaved={() => { loadBoot(); setTick((x) => x + 1); }} />}
       {dialog === "diagnostics" && <Diagnostics onClose={() => setDialog(null)} />}
       {dialog === "about" && <About boot={boot} onClose={() => setDialog(null)} />}
       {dialog && typeof dialog === "object" && "foundry" in dialog && (

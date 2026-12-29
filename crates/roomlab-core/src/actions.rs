@@ -6,6 +6,7 @@ use rusqlite::Connection;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
+use crate::attachments;
 use crate::audience::{self, Audience};
 use crate::auth::{self, AgentRow};
 use crate::comms::{self, PostSpec, Posted};
@@ -37,6 +38,8 @@ pub struct ActionContext {
     pub cancel_epoch: Option<u64>,
     /// The turn this belongs to, which may be outdated by now.
     pub job_id: Option<String>,
+    /// Pages this message names as its sources, and what was read of them.
+    pub sources: Vec<(attachments::Source, String)>,
 }
 
 pub fn new_request(run_id: &str, agent_id: &str, based_on: i64, action: ActionKind) -> ActionRequest {
@@ -215,7 +218,9 @@ pub fn apply_in_tx(conn: &Connection, run_id: &str, req: &ActionRequest, ctx: &A
                 Audience::Room => (AudienceScope::RoomMembers, vec![]),
                 Audience::Private(with) => (AudienceScope::Direct, vec![with.clone()]),
             };
+            let sources = ctx.sources.iter().map(|(s, t)| Ok(attachments::store_page(conn, run_id, &ctx.room_id, &actor.id, s, t)?.id)).collect::<Result<Vec<_>>>()?;
             let p = comms::post(conn, run_id, PostSpec {
+                attachments: sources,
                 room_id: ctx.room_id.clone(),
                 author_id: actor.id.clone(),
                 text,

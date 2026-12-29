@@ -52,6 +52,13 @@ export const api = {
     call<{ id: string; mime: string; width: number; height: number; size_bytes: number }>("attach_file", { run_id, room_id, file_name, base64_data }),
   getAttachment: (run_id: string, attachment_id: string) => call<S.ShownAttachment>("get_attachment", { run_id, attachment_id }),
 
+  webLog: () => call<S.WebAsked[]>("web_log"),
+  setWebAccess: (on: boolean) => call<void>("set_web_access", { on }),
+  scoutIn: (run_id: string, room_id: string) => call<string | null>("scout_in", { run_id, room_id }),
+  setScout: (run_id: string, room_id: string, here: boolean) => call<void>("set_scout", { run_id, room_id, here }),
+  readLink: (run_id: string, room_id: string, url: string) => call<{ id: string; title: string; site: string; chars: number; cut: boolean }>("read_link", { run_id, room_id, url }),
+  openSource: (run_id: string, attachment_id: string) => call<void>("open_source", { run_id, attachment_id }),
+
   listAgents: (run_id: string) => call<S.AgentSummary[]>("list_agents", { run_id }),
   agentInspector: (run_id: string, agent_id: string) => call<Record<string, unknown> & { profile: S.AgentProfile; prompt_preview?: S.CompiledPrompt | null }>("agent_inspector", { run_id, agent_id }),
   createAgent: (run_id: string, profile: S.AgentProfile, room_ids: string[]) => call<string>("create_agent", { run_id, profile, room_ids }),

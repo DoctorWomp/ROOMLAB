@@ -15,7 +15,12 @@
 | Narrator cannot add facts | `narrative::validate_grounding`; deterministic renderer receives observable facts only | T43 |
 | Spawn is a request; depth 1; caps; explicit handoff only | `spawn.rs` | T30–T35, T60 |
 | Org rank ≠ permissions | capabilities from profile `allowed_actions`; org edges only gate ASSIGN_TASK routing | T35 |
-| No shell/code/network/file tools (S1 only) | `tools.rs` allowlist; unknown ⇒ UNSAFE_TOOL_DISABLED | T56 |
+| No shell/code/network/file tools for agents (S1 only) | `tools.rs` allowlist; unknown ⇒ UNSAFE_TOOL_DISABLED | T56 |
+| Nothing is fetched while web access is off (the default); each request is written down before it goes out | `webaccess.rs` `fetch`, the only caller of `web.rs` | `p16_web.rs`, `web.mjs` |
+| Only public web addresses: no IP numbers, home network, other ports, sign-ins or the model server, checked again on each redirect and after the name is looked up | `web.rs` `check`, `PublicOnly` | `web::tests`, `p16_web.rs` |
+| Agents can't have an address opened. Only the person's links and what a Wikipedia search returned | `webaccess.rs` `read_link`, `runner/lookup.rs` | `p16_web.rs` |
+| A search is written from what the whole room has read; no DMs, notes, memories or withheld answers. In a room on *Trusted discretion* only the person can ask, and agents' words are left out | `scout.rs` `brief`, `wanted` | `p16_web.rs`, `p15_random_rules.rs` |
+| Pages are data: they can't close their block, invisible text is removed, and Scout's answer is posted as words only, without addresses or mentions | `web.rs` `parse`, `scout.rs` `inside`, `tidy` | `p16_web.rs`, `scout::tests` |
 | Path traversal, symlinks, junctions | `knowledge::safe_join` (component walk, reparse-point check, canonical prefix) | T37 |
 | Transactions roll back fully on rejection | `Engine::tx` + `submit_action` two-phase journaling | T60 |
 | Backend-enforced operator vs participant view | `Engine::view_role`, `require_operator()` on truth commands | GUI smoke, T55 |

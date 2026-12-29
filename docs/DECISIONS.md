@@ -240,3 +240,18 @@ the person's new ones, so after an edit the note counts as written by the person
 
 **ADR-054 The end waits for everyone.** A bell due in the same turn as a knock falls together with it and covers the last blow. For the bell that ends a scene this cost the others
 their last turn, just when it mattered, and in two of twelve recorded scenes it did. So an end only comes when the turn is over, unless the story itself ties it to a knock.
+
+**ADR-055 RoomLab takes the steps, the model only writes.** A small model that decides for itself when to search, what to open and when to stop loses its way, and it could be talked into
+opening an address that carries a secret. So Scout's steps are fixed: the model writes searches, RoomLab fetches, the model answers from what it is given. It never names an address.
+
+**ADR-056 What can't be seen can't be searched for.** A filter on finished searches would miss a secret in other words. Instead, the request that writes the search contains only what everyone in the
+room has read. For the same reason Scout refuses private chats, although a careful search would often be harmless there.
+
+**ADR-057 Links are opened before the message goes out.** Afterwards the agents would already be answering without the page. It also lets the person see that a page can't be read, while the
+message can still be changed.
+
+**ADR-058 A cited page is shown by name, a shared page in full.** Everyone gets the text of a page the person shares. Of Scout's sources the others see only the titles, or three articles would push
+the chat out of a small model's view.
+
+**ADR-059 RoomLab doesn't tell sites who runs it.** Wikipedia allows twenty times as many requests to programs that give a contact address. That would be the user's, so it stays out unless they choose
+otherwise. Instead Scout gets the introductions of all hits in one request, reuses articles it has read, and waits for its turn.

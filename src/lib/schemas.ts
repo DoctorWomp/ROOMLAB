@@ -54,7 +54,10 @@ export interface RoomSettings {
 export interface RoomInfo { id: string; kind: RoomKind; name: string; settings: RoomSettings; rule_revision: number; members: MemberInfo[] }
 
 /** An attachment as the chat shows it: `text` for a text file, `url` for a picture. */
-export interface ShownAttachment { name: string; mime: string; text?: string | null; url?: string | null }
+/** The web page a text came from. Cited: a source an agent named, with the part it read. */
+export interface PageSource { asked: string; url: string; title: string; read_at: string; cited: boolean; cut: boolean }
+export interface ShownAttachment { name: string; mime: string; text?: string | null; url?: string | null; source?: PageSource | null }
+export interface WebAsked { at: string; kind: "LINK" | "SEARCH" | "PAGE"; what: string; who: string; room: string; result: string | null }
 
 export interface AgentSummary {
   id: string; display_name: string; icon: string; kind: string; cognition: Cognition; model_route: string; status: string;
@@ -79,6 +82,8 @@ export interface AgentProfile {
   thinking?: Thinking | null;
   /** The agent's own model. Left out: the one chosen in Settings. */
   model_id?: string | null;
+  /** Looks things up when asked, instead of taking part in the talk. */
+  researcher?: boolean;
 }
 
 export interface Track { id: string; name: string; icon: string }
@@ -129,7 +134,7 @@ export interface Settings {
 
 export interface Boot {
   app_version: string; exe?: string | null; schema_version: string; settings: Settings; data_dir: string; exports_dir: string;
-  notice?: string | null; portable: boolean; view_role: ViewRole; webview_version?: string | null; secret_set: boolean;
+  notice?: string | null; portable: boolean; view_role: ViewRole; webview_version?: string | null; secret_set: boolean; web_access: boolean;
 }
 
 export interface ModelInfo { id: string; loaded?: boolean | null; vision?: boolean | null; context?: number | null }
@@ -181,6 +186,7 @@ export interface Receipt {
   pictures: SawPicture[];
   sent: { why: string; at_ms: number; max_tokens: number; fingerprint: string; result: string | null }[];
   copied: CopiedFrom | null;
+  looked_up: { kind: "SHARED" | "SEARCH" | "PAGE"; what: string; result: string }[];
 }
 export interface SeenLine { message_id: string; seq: number; author: string; start: string }
 export interface ReplyReceipt {

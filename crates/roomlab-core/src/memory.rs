@@ -426,7 +426,7 @@ fn note_what_was_asked(conn: &Connection, run_id: &str, posted: &Posted, mention
     let keep = |agent: &str, from: &MessageRecord, text: &str| -> Result<()> {
         let there: i64 = conn.query_row("SELECT COUNT(*) FROM memories WHERE run_id=?1 AND agent_id=?2 AND message_id=?3 AND kind='NOTE'", params![run_id, agent, from.message_id], |r| r.get(0))?;
         let uses_model = auth::load_agent(conn, run_id, agent)?.is_some_and(|a| a.kind == AgentKind::Agent && a.cognition.uses_model());
-        if there == 0 && uses_model {
+        if there == 0 && uses_model && !agent::is_researcher(conn, run_id, agent)? {
             add(conn, run_id, New { agent_id: agent, room_id: &from.room_id, kind: "NOTE", text, from: Some(from), about: None, private: is_private(from), status: "KEPT", made_by: "ASKED", replaces: None })?;
         }
         Ok(())
@@ -453,7 +453,7 @@ fn note_what_was_asked(conn: &Connection, run_id: &str, posted: &Posted, mention
 // ───────────────────────────── Open questions and promises ─────────────────────────────
 
 fn hold(conn: &Connection, run_id: &str, m: &MessageRecord, mentions: &[String]) -> Result<()> {
-    if m.author_kind != OriginKind::Agent {
+    if m.author_kind != OriginKind::Agent || agent::is_researcher(conn, run_id, &m.author_id)? {
         return Ok(());
     }
     let to = answered_to(conn, run_id, m)?;
@@ -600,7 +600,8 @@ pub fn due(conn: &Connection, run_id: &str, now: i64) -> Result<Option<Review>> 
         let mut st = conn.prepare(
             "SELECT r.id, a.id FROM rooms r JOIN memberships m ON m.run_id=r.run_id AND m.room_id=r.id JOIN agents a ON a.run_id=m.run_id AND a.id=m.agent_id
              WHERE r.run_id=?1 AND r.archived=0 AND r.kind='COMMONS' AND COALESCE(json_extract(r.settings_json,'$.memory_card'),1) AND NOT COALESCE(json_extract(r.settings_json,'$.read_only'),0)
-               AND a.kind='AGENT' AND a.status='ACTIVE' AND a.cognition<>'L0_SCRIPTED' AND a.parent_agent_id IS NULL ORDER BY m.joined_seq, a.id",
+               AND a.kind='AGENT' AND a.status='ACTIVE' AND a.cognition<>'L0_SCRIPTED' AND a.parent_agent_id IS NULL
+               AND NOT EXISTS (SELECT 1 FROM agent_profiles p WHERE p.run_id=a.run_id AND p.agent_id=a.id AND json_extract(p.profile_json,'$.researcher')) ORDER BY m.joined_seq, a.id",
         )?;
         let v = st.query_map([run_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
         v

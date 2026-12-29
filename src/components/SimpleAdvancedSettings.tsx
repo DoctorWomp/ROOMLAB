@@ -14,7 +14,7 @@ const same = (a: object, b: object) => {
   return [...new Set([...Object.keys(x), ...Object.keys(y)])].every((k) => (x[k] ?? null) === (y[k] ?? null));
 };
 
-export default function SimpleAdvancedSettings({ boot, runId, room, you, onClose, onSaved, onAbout }: { boot: Boot; runId: string; room: RoomInfo | null; you: AgentSummary | null; onClose: () => void; onSaved: () => void; onAbout: () => void }) {
+export default function SimpleAdvancedSettings({ boot, runId, room, you, onClose, onSaved, onAbout, onWeb }: { boot: Boot; runId: string; room: RoomInfo | null; you: AgentSummary | null; onClose: () => void; onSaved: () => void; onAbout: () => void; onWeb: () => void }) {
   const notify = useNotify();
   const run = useRun();
   const s = boot.settings;
@@ -214,6 +214,12 @@ export default function SimpleAdvancedSettings({ boot, runId, room, you, onClose
             </div>
           </>
         )}
+
+        <h3>Web access</h3>
+        <div className="card row">
+          <span className="grow small">{boot.web_access ? "On. RoomLab opens links you write, and Scout can search Wikipedia." : "Off. RoomLab opens no web pages."}</span>
+          <button className="btn sm" onClick={onWeb}>Web access…</button>
+        </div>
 
         <h3>You and new rooms</h3>
         <div className="card grid3">

@@ -8,7 +8,19 @@ use crate::error::Result;
 use crate::ids::now_utc;
 
 /// Ordered, forward-only migrations. Never edit a shipped migration; append a new one.
-pub const MIGRATIONS: &[(i64, &str)] = &[(1, MIGRATION_1), (2, MIGRATION_2), (3, MIGRATION_3), (4, MIGRATION_4), (5, MIGRATION_5), (6, MIGRATION_6), (7, MIGRATION_7), (8, MIGRATION_8)];
+pub const MIGRATIONS: &[(i64, &str)] = &[(1, MIGRATION_1), (2, MIGRATION_2), (3, MIGRATION_3), (4, MIGRATION_4), (5, MIGRATION_5), (6, MIGRATION_6), (7, MIGRATION_7), (8, MIGRATION_8), (9, MIGRATION_9)];
+
+/// Web access: whether it is on, everything that was asked for, and where a page in the chat came from.
+const MIGRATION_9: &str = r#"
+ALTER TABLE workspaces ADD COLUMN web_on INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE attachments ADD COLUMN source_json TEXT;
+CREATE TABLE web_log (
+  run_id TEXT NOT NULL REFERENCES experiment_runs(id) ON DELETE CASCADE,
+  id TEXT NOT NULL, room_id TEXT NOT NULL, agent_id TEXT NOT NULL, kind TEXT NOT NULL, what TEXT NOT NULL,
+  at TEXT NOT NULL, result TEXT,
+  PRIMARY KEY (run_id, id)
+);
+"#;
 
 /// Story time: how far a world's clock has run. Empty for worlds without one.
 const MIGRATION_8: &str = "ALTER TABLE worlds ADD COLUMN clock_json TEXT;";

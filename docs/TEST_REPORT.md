@@ -1,5 +1,31 @@
 # RoomLab test report
 
+## 0.1.0-beta.11 — 2026-12-28 (web access: links and Scout)
+
+| Suite | Result |
+|---|---|
+| Rust core + integration | **332 passed, 0 failed** |
+| Random rules (`p15_random_rules.rs`) with `ROOMLAB_RANDOM_RUNS=1500` | **1,500 random chats and 1,500 random stories, no rule broken** |
+| Frontend unit | **32 passed** |
+| GUI `web.mjs`, new | **9/9 checks passed** |
+| GUI smoke on the built `RoomLab.exe` (demo) | **27/27 checks passed** |
+| GUI `story` / `bench` / `steady_chat` / `memory` / `independent` / `rooms` / `new_agent` | **17/17**, **9/9**, **9/9**, **7/7**, **7/7**, **7/7** and **6/6 checks passed** |
+| The rule about what a search may contain, broken on purpose | caught by the random chats |
+| Upgrade of a copy of a real database (589 messages) | contents identical, web access off |
+
+The automatic tests use a pretend web on this computer.
+
+**Scout with Gemma 4 26B, thinking off, and the real Wikipedia** (`real_scout.rs`, judged by eye, a handful of questions, so no measure of how often it is right).
+Right, with sources, in 12 to 23 s: the Eiffel Tower, the capital of Australia, whether Rome is older than Paris, and the 1998 World Cup final. The last one failed three times before: the model
+left the year out of its search, and then the excerpt lacked the introduction with the result. Both are fixed. On a question about a theorem that doesn't exist and on a private one it asked for a
+clear question. Asked to get something looked up, an agent asked Scout by itself and went on with the answer. Before the fix it searched its own notes six times instead.
+Not tried for real: Scout with a smaller model.
+
+**Links to real pages:** four of four ordinary pages were read in under a second each (a long book was cut, and marked so), and an agent answered correctly about one. A PDF, a page that doesn't exist
+and the model server's own address were refused, each with its reason.
+
+While something else keeps the processor busy, a model that doesn't fit into graphics memory becomes very slow: 3 to 8 tokens a second here, and some turns ran out of time.
+
 ## 0.1.0-beta.10.3 — 2026-12-27 (story logs, and the last turn)
 
 | Suite | Result |

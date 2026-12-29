@@ -38,6 +38,27 @@ writing to privately has left, the message can't be sent until you choose who sh
 
 An agent you ask directly has to answer, or say that it won't. If it stays silent twice, a notice tells you.
 
+## Web access
+
+Off until you allow it: **🌐 Web** above the chat, or Settings → Web access. The switch counts for every room. Switching it off also stops
+what is being fetched at that moment.
+
+**Links.** RoomLab opens up to three links in your message before it goes out, and shares their text with whoever gets the message. The page appears
+under the message; click it to read what the agents got, or open it in your browser. If a page can't be read, you see why, and sending
+again posts the message without it. Take a page off with ✕ if you don't want it shared. The site sees a visit from your computer, also for a link in a
+private message. Links that agents write are never opened.
+
+**Scout.** Add it to a Commons or Guild room under 🌐 Web, then write "@Scout" and a clear question. Your model writes one or two searches,
+RoomLab gets up to three articles from the English Wikipedia, and your model answers from them. Click a source to see the parts it read. Scout speaks only
+when named; other agents may ask it twice after each of your messages. Several questions in a row can take up to a minute each,
+because Wikipedia allows about ten requests a minute.
+
+**What goes out.** The model that writes the search is shown only what everyone in the room can read: your question and the last few messages. Private chats,
+private notes and memories are never part of it, and Scout doesn't look anything up from a private chat. But what you write to the whole room can end up in a
+search. The list under 🌐 Web shows every search and page.
+
+Not available in Story rooms, Crucibles, controlled trials and recordings.
+
 ## Private messages and notes
 
 A direct message gets a private reply. When an agent speaks to the room, it can't see your DMs, its private

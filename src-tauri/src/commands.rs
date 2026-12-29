@@ -10,7 +10,7 @@ use roomlab_core::contracts::*;
 use roomlab_core::experiments::{self, DirectorChange, ExportKind};
 use roomlab_core::providers::{self, managed_llama, openai_compat};
 use roomlab_core::runner::MAX_PARALLEL;
-use roomlab_core::{agent, attachments, bench, crucible, events, knowledge, memory, org, room, scenarios, scheduler, spawn, trash, CoreError, Engine, ViewRole, HUMAN_ID};
+use roomlab_core::{agent, attachments, bench, crucible, events, knowledge, memory, org, room, scenarios, scheduler, spawn, trash, web, webaccess, CoreError, Engine, ViewRole, HUMAN_ID};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -78,6 +78,7 @@ fn bootstrap(state: State<'_, AppState>) -> R<Value> {
         "view_role": e.view_role(),
         "webview_version": tauri::webview_version().ok(),
         "secret_set": e.secret("provider").is_some(),
+        "web_access": e.web_access().map_err(e2s)?,
     }))
 }
 
@@ -663,6 +664,61 @@ fn get_attachment(state: State<'_, AppState>, run_id: String, attachment_id: Str
     let e = eng(&state);
     let v = viewer(&e);
     e.read(|c| attachments::show(c, &e.paths.attachments, &run_id, &attachment_id, v)).map_err(e2s)
+}
+
+// ───────────────────────────── Web access ─────────────────────────────
+
+#[tauri::command(rename_all = "snake_case")]
+fn set_web_access(state: State<'_, AppState>, on: bool) -> R<()> {
+    state.engine.set_web_access(on).map_err(e2s)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn web_log(state: State<'_, AppState>) -> R<Vec<webaccess::Asked>> {
+    state.engine.web_log(200).map_err(e2s)
+}
+
+/// The name of whoever looks things up in this room.
+#[tauri::command(rename_all = "snake_case")]
+fn scout_in(state: State<'_, AppState>, run_id: String, room_id: String) -> R<Option<String>> {
+    ident(&run_id)?;
+    ident(&room_id)?;
+    state.engine.read(|c| Ok(webaccess::scout_in(c, &run_id, &room_id)?.map(|id| agent::display_name(c, &run_id, &id)))).map_err(e2s)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn set_scout(app: AppHandle, state: State<'_, AppState>, run_id: String, room_id: String, here: bool) -> R<()> {
+    ident(&run_id)?;
+    ident(&room_id)?;
+    state.engine.set_scout(&run_id, &room_id, here).map_err(e2s)?;
+    changed(&app, &state, &run_id, "membership");
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn read_link(state: State<'_, AppState>, run_id: String, room_id: String, url: String) -> R<webaccess::LinkRead> {
+    ident(&run_id)?;
+    ident(&room_id)?;
+    short(&url, 4000, "the link")?;
+    let e = eng(&state);
+    e.read_link(&run_id, &room_id, &url).await.map_err(|x| match x {
+        CoreError::Invalid(why) => why,
+        x => e2s(x),
+    })
+}
+
+/// Show a source in the person's own browser. Only an address that RoomLab itself has read, never one
+/// that the window passes in.
+#[tauri::command(rename_all = "snake_case")]
+fn open_source(state: State<'_, AppState>, run_id: String, attachment_id: String) -> R<()> {
+    ident(&run_id)?;
+    ident(&attachment_id)?;
+    let e = eng(&state);
+    let v = viewer(&e);
+    let shown = e.read(|c| attachments::show(c, &e.paths.attachments, &run_id, &attachment_id, v)).map_err(e2s)?;
+    let url = web::check(&shown.source.ok_or("this isn't a web page")?.url, &[])?;
+    std::process::Command::new("rundll32.exe").args(["url.dll,FileProtocolHandler", url.as_str()]).spawn().map_err(|x| x.to_string())?;
+    Ok(())
 }
 
 // ───────────────────────────── Agents ─────────────────────────────
@@ -1260,6 +1316,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Syn
         provider_test, provider_set, retry_lost, set_you, set_thinking, fit_window, cancel_inflight, managed_start, managed_stop, managed_status,
         list_runs, set_active_run, new_sandbox_run, list_scenarios, start_scenario, fork_run, manifest, runtime_status, run_control,
         list_rooms, delete_room, list_deleted_rooms, restore_room, erase_room, create_room, create_story, create_open_chat, set_room_model, update_room_settings, list_messages, chose_silence, post_message, attach_file, get_attachment,
+        set_web_access, web_log, scout_in, set_scout, read_link, open_source,
         list_agents, agent_inspector, create_agent, update_agent, delete_agent, set_agent_status, wake_agent, lookup_archive, set_membership, agent_templates,
         list_spawns, decide_spawn, stop_child, operator_spawn, org_graph, org_edit, human_action,
         story_view, story_tick,

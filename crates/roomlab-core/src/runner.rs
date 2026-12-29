@@ -34,7 +34,10 @@ use crate::rounds;
 use crate::scheduler::{self, Job, Lane};
 use crate::spawn;
 use crate::trash;
+use crate::web;
 use crate::Engine;
+
+mod lookup;
 
 #[derive(Serialize, Clone, Debug)]
 pub struct DraftUpdate {
@@ -105,6 +108,8 @@ struct Aside {
     calls: i64,
     prompt: i64,
     output: i64,
+    /// The model that answered, as the server names it.
+    model: Option<String>,
 }
 
 /// The receipt of the reply being written, and where it is kept.
@@ -317,7 +322,12 @@ impl Engine {
         if !agent.cognition.uses_model() {
             return self.execute_demo_job(run_id, job);
         }
-        match self.run_model_job(run_id, job, &agent, epoch, on_draft).await {
+        let done = if self.read(|c| crate::agent::is_researcher(c, run_id, &agent.id))? {
+            self.run_lookup(run_id, job, &agent, epoch, on_draft).await
+        } else {
+            self.run_model_job(run_id, job, &agent, epoch, on_draft).await
+        };
+        match done {
             Err(CoreError::Cancelled) => self.close_cancelled(run_id, job, epoch),
             other => {
                 self.forget_outdated(&job.job_id);
@@ -417,6 +427,7 @@ impl Engine {
             other => other?,
         };
         used.calls += 1;
+        used.model = r.model.or(used.model.take());
         used.prompt += r.usage.prompt_tokens.unwrap_or(0);
         used.output += r.usage.completion_tokens.unwrap_or_else(|| estimate_tokens(&r.text));
         Ok(r.text)
@@ -488,21 +499,14 @@ impl Engine {
     }
 
     pub async fn review(&self, run_id: &str, review: &memory::Review, now: i64, epoch: u64) -> Result<Option<JobReport>> {
-        let s = self.settings();
         let agent = self.read(|c| auth::require_agent(c, run_id, &review.agent_id))?;
-        let own = self.read(|c| crate::agent::get_profile(c, run_id, &agent.id))?.model_id;
-        let managed = {
-            let mut g = self.managed.lock().await;
-            g.as_mut().and_then(|m| m.is_running().then(|| (m.base_url(), m.api_key.clone())))
-        };
-        let key = if s.provider.provider_kind == ProviderKind::ManagedLocal { managed.as_ref().map(|m| m.1.clone()) } else { self.secret("provider") };
-        let Ok(target) = providers::resolve(&agent.model_route, own.as_deref(), &s.provider, key, managed.map(|m| m.0)) else { return Ok(None) };
+        let Ok((target, own)) = self.target_for(run_id, &agent).await? else { return Ok(None) };
         let messages = self.read(|c| Ok(review.prompt(c, run_id)))?;
         let mut used = Aside::default();
         let work = async {
             let _turn_at_the_model = self.model_gate.read().await;
             // Another model must not answer in its place, see `run_model_job`.
-            if own.is_some() && !openai_compat::list_models(&target.endpoint).await?.iter().any(|m| m.id == target.model_id) {
+            if own && !openai_compat::list_models(&target.endpoint).await?.iter().any(|m| m.id == target.model_id) {
                 return Err(CoreError::Provider("its own model isn't loaded".into()));
             }
             self.aside(&target, messages, 600, 0.2, &mut used).await
@@ -565,36 +569,35 @@ impl Engine {
         Ok(done)
     }
 
+    /// The model an agent uses, and whether it is its own instead of the one from Settings. Or why it has none.
+    async fn target_for(&self, run_id: &str, agent: &auth::AgentRow) -> Result<std::result::Result<(providers::Target, bool), String>> {
+        let s = self.settings();
+        let own = self.read(|c| crate::agent::get_profile(c, run_id, &agent.id))?.model_id;
+        let managed = {
+            let mut g = self.managed.lock().await;
+            g.as_mut().and_then(|m| m.is_running().then(|| (m.base_url(), m.api_key.clone())))
+        };
+        let key = if s.provider.provider_kind == ProviderKind::ManagedLocal { managed.as_ref().map(|m| m.1.clone()) } else { self.secret("provider") };
+        Ok(match providers::resolve(&agent.model_route, own.as_deref(), &s.provider, key, managed.map(|m| m.0)) {
+            Ok(t) => Ok((t, own.is_some())),
+            Err(CoreError::Rejected { message, .. }) => Err(message),
+            Err(e) => Err(e.to_string()),
+        })
+    }
+
     async fn run_model_job(&self, run_id: &str, job: &Job, agent: &auth::AgentRow, epoch: u64, on_draft: &mut (dyn FnMut(DraftUpdate) + Send)) -> Result<JobReport> {
         let turn = Turn { epoch, job_id: &job.job_id };
         let cancelled = || self.stopped(turn);
         let s = self.settings();
-        let (managed_base, managed_key) = {
-            let mut g = self.managed.lock().await;
-            match g.as_mut() {
-                Some(m) => {
-                    if m.is_running() { (Some(m.base_url()), Some(m.api_key.clone())) } else { (None, None) }
-                }
-                None => (None, None),
-            }
-        };
-        let key = if s.provider.provider_kind == ProviderKind::ManagedLocal { managed_key } else { self.secret("provider") };
-        let own = self.read(|c| crate::agent::get_profile(c, run_id, &agent.id))?.model_id;
-        let mut target = match providers::resolve(&agent.model_route, own.as_deref(), &s.provider, key, managed_base) {
+        let (mut target, own) = match self.target_for(run_id, agent).await? {
             Ok(t) => t,
-            Err(e) => {
-                let msg = match &e {
-                    CoreError::Rejected { message, .. } => message.clone(),
-                    other => other.to_string(),
-                };
-                return self.fail_model_job(run_id, job, &agent.display_name, &msg, Others::Keep);
-            }
+            Err(why) => return self.fail_model_job(run_id, job, &agent.display_name, &why, Others::Keep),
         };
         // Asked for a model it doesn't have, LM Studio lets another one answer. An agent that has its
         // own model must never speak through someone else's.
-        let offered = match &own {
-            Some(_) => self.unless_cancelled(turn, openai_compat::list_models(&target.endpoint)).await?.ok().map(|v| v.into_iter().map(|m| m.id).collect::<Vec<_>>()),
-            None => None,
+        let offered = match own {
+            true => self.unless_cancelled(turn, openai_compat::list_models(&target.endpoint)).await?.ok().map(|v| v.into_iter().map(|m| m.id).collect::<Vec<_>>()),
+            false => None,
         };
         if let Some(have) = offered.as_ref().filter(|have| !have.contains(&target.model_id)) {
             let have = if have.is_empty() { "no model".into() } else { have.join(", ") };
@@ -869,7 +872,7 @@ impl Engine {
             }
         }
         let resolved_model = res.model.clone().unwrap_or_else(|| target.model_id.clone());
-        let ctx = ActionContext { room_id: job.room_id.clone(), chain_depth: job.chain_depth, is_demo: false, model_id: Some(resolved_model.clone()), trigger_event_id: Some(job.trigger_event_id.clone()), private_with: job.private_with.clone(), questions, cancel_epoch: Some(epoch), job_id: Some(job.job_id.clone()) };
+        let ctx = ActionContext { room_id: job.room_id.clone(), chain_depth: job.chain_depth, is_demo: false, model_id: Some(resolved_model.clone()), trigger_event_id: Some(job.trigger_event_id.clone()), private_with: job.private_with.clone(), questions, cancel_epoch: Some(epoch), job_id: Some(job.job_id.clone()), ..Default::default() };
         let before = self.read(|c| events::current_seq(c, run_id))?;
         let execute = |parsed: ParseOutcome, raw: &str| -> Result<(Option<ActionResult>, &'static str)> { Ok(match parsed {
             ParseOutcome::Action(a) => (Some(self.submit_action(run_id, &actions::to_request(run_id, &agent.id, prompt.built_seq, a), &ctx)?), "ACTION"),

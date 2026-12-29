@@ -352,6 +352,9 @@ pub struct AgentProfile {
     /// This agent's own model on the connected server. None: the one chosen in Settings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_id: Option<String>,
+    /// Looks things up on the web for the others instead of taking part in the talk.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub researcher: bool,
 }
 
 impl AgentProfile {

@@ -1,4 +1,4 @@
-# Known limitations (0.1.0-beta.10.3)
+# Known limitations (0.1.0-beta.11)
 
 ## Not validated
 - **Clean-machine test (T61/T63 manual):** the portable build was launched and GUI-tested on the
@@ -23,6 +23,17 @@
 - A file is sent again on each turn while its message is among the agent's 30 most recent, which makes replies slower.
 - Exported runs and room logs contain neither files nor pictures. Backups and forks do.
 - Not available in Story rooms.
+
+## Web access
+- Pages that build themselves in the browser, pages behind a sign-in, PDFs and videos can't be read. RoomLab says so instead of guessing.
+- Of a long page the first 60,000 characters are kept.
+- Scout knows only the English Wikipedia. It reads excerpts, so it can miss a fact that is in the article, and then says that the sources don't tell.
+  It can also misread one: check the source when it matters.
+- Wikipedia allows about ten requests a minute to a program that doesn't say who runs it. RoomLab keeps to that and waits, up to a minute.
+- Names of people in the room are taken out of searches unless you ask about them. Other personal details you write to the whole room are left out only by
+  the model's judgement.
+- A page can try to give agents orders. It can't get at private material or tools that way, but it can influence what an agent says.
+- Agents can't browse by themselves, and don't get web search as a tool. Only Scout looks things up.
 
 ## Story rooms
 - Only moving can be typed. Looking, taking and using things still need the World tab.

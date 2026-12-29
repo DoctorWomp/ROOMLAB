@@ -277,6 +277,10 @@
     "persona": {
       "type": "string"
     },
+    "researcher": {
+      "description": "Looks things up on the web for the others instead of taking part in the talk.",
+      "type": "boolean"
+    },
     "schema_version": {
       "type": "string"
     },

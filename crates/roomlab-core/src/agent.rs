@@ -70,6 +70,7 @@ pub fn profile_from_seed(s: &ProfileSeed) -> AgentProfile {
         demo_policy: s.demo_policy.map(|d| d.to_string()),
         thinking: None,
         model_id: None,
+        researcher: false,
     }
 }
 
@@ -99,6 +100,9 @@ pub fn validate_profile(p: &AgentProfile) -> Result<()> {
     }
     if p.model_id.as_deref().is_some_and(|m| m.trim().is_empty() || m.len() > 200 || m.chars().any(char::is_control)) {
         return bad("the agent's own model must be a model name of at most 200 characters");
+    }
+    if p.researcher && !p.cognition.uses_model() {
+        return bad("an agent that looks things up needs a model");
     }
     if !p.cognition.uses_model() && p.demo_policy.is_none() {
         return bad("L0 scripted agents need a demo policy");
@@ -197,6 +201,9 @@ pub fn join_room(conn: &Connection, run_id: &str, room_id: &str, agent_id: &str)
     if crate::room::room_kind(conn, run_id, room_id)? == RoomKind::Story {
         return Err(CoreError::Invalid("a Story room has a fixed cast: an agent added to it would have no place in its world".into()));
     }
+    if crate::room::room_kind(conn, run_id, room_id)? == RoomKind::Crucible && is_researcher(conn, run_id, agent_id)? {
+        return Err(CoreError::Invalid("a Crucible works from what it is given, so nobody can look things up there".into()));
+    }
     if crate::scenarios::casts(conn, run_id)?.contains(agent_id) {
         return Err(CoreError::Invalid("this is a character of a story and stays in it: elsewhere it would give the story away".into()));
     }
@@ -231,6 +238,11 @@ pub fn update_agent(conn: &Connection, run_id: &str, p: &AgentProfile) -> Result
         })),
     )?;
     Ok(v)
+}
+
+/// Looks things up instead of talking along (see `scout`).
+pub fn is_researcher(conn: &Connection, run_id: &str, agent_id: &str) -> Result<bool> {
+    Ok(conn.query_row("SELECT COALESCE(json_extract(profile_json,'$.researcher'),0) FROM agent_profiles WHERE run_id=?1 AND agent_id=?2", params![run_id, agent_id], |r| r.get(0)).optional()?.unwrap_or(false))
 }
 
 pub fn get_profile(conn: &Connection, run_id: &str, agent_id: &str) -> Result<AgentProfile> {

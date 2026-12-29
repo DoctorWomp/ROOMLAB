@@ -7,12 +7,17 @@ export interface Draft {
   /** Agent id for a private message, or "" for everyone. */
   to: string;
   toName: string;
-  atts: { id: string; name: string; text?: boolean }[];
+  /** `url`: the link in the text that this page was read from. */
+  atts: { id: string; name: string; text?: boolean; url?: string }[];
+  /** Links that won't be on the message: why they couldn't be opened, or "" if you took the page off. */
+  links: Record<string, string>;
+  /** Links being opened now. */
+  reading: string[];
   sending: boolean;
   uploading: number;
 }
 
-export const EMPTY: Draft = { text: "", to: "", toName: "", atts: [], sending: false, uploading: 0 };
+export const EMPTY: Draft = { text: "", to: "", toName: "", atts: [], links: {}, reading: [], sending: false, uploading: 0 };
 
 const drafts = new Map<string, Draft>();
 const listeners = new Set<() => void>();
@@ -33,6 +38,7 @@ export const useDraft = (key: string) =>
 /** Clear what was sent, and keep what was typed or attached in the meantime. */
 export const afterSending = (now: Draft, sent: Draft): Partial<Draft> => ({
   sending: false,
+  links: {},
   text: now.text.startsWith(sent.text) ? now.text.slice(sent.text.length) : now.text,
   atts: now.atts.filter((a) => !sent.atts.some((s) => s.id === a.id)),
 });

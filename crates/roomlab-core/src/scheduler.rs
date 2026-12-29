@@ -21,6 +21,7 @@ use crate::events::{self, NewEvent};
 use crate::ids::{new_id, now_ms, sha256_hex};
 use crate::room;
 use crate::rounds;
+use crate::webaccess;
 
 pub const PRIO_HUMAN_DIRECT: i64 = 0;
 pub const PRIO_TASK: i64 = 1;
@@ -325,6 +326,7 @@ fn speakers(conn: &Connection, run_id: &str, room_id: &str) -> Result<Vec<(Strin
     let mut st = conn.prepare(
         "SELECT a.id, a.cognition FROM memberships m JOIN agents a ON a.run_id=m.run_id AND a.id=m.agent_id
          WHERE m.run_id=?1 AND m.room_id=?2 AND a.kind='AGENT' AND a.status='ACTIVE' AND a.parent_agent_id IS NULL
+           AND NOT EXISTS (SELECT 1 FROM agent_profiles p WHERE p.run_id=a.run_id AND p.agent_id=a.id AND json_extract(p.profile_json,'$.researcher'))
          ORDER BY (SELECT COALESCE(MAX(seq),0) FROM messages x WHERE x.run_id=m.run_id AND x.room_id=m.room_id AND x.author_id=a.id AND x.visibility='ROOM_MEMBERS'), m.joined_seq, a.id",
     )?;
     let rows = st.query_map(params![run_id, room_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -346,7 +348,9 @@ fn listeners(conn: &Connection, run_id: &str, m: &MessageRecord, mentions: &[Str
     // A question to one agent isn't an invitation to everyone.
     let asked: String = conn.query_row("SELECT text FROM messages WHERE run_id=?1 AND room_id=?2 AND seq=?3", params![run_id, m.room_id, human], |r| r.get(0))?;
     let named = comms::parse_mentions(conn, run_id, &m.room_id, &asked)?;
-    let named = speakers.iter().filter(|(id, _)| named.contains(id)).count();
+    // Whoever looks things up isn't among the speakers, but a question to it is a question to one as well.
+    let looked_up = webaccess::scout_in(conn, run_id, &m.room_id)?.is_some_and(|s| named.contains(&s));
+    let named = speakers.iter().filter(|(id, _)| named.contains(id)).count() + looked_up as usize;
     let expected = if named > 0 { named } else { speakers.len() } as i64;
     if said >= expected + OPEN_FOLLOW_UPS + openers * OPEN_FOLLOW_UPS {
         return Ok(vec![]);
@@ -480,6 +484,12 @@ pub fn on_message(conn: &Connection, run_id: &str, posted: &Posted) -> Result<Ve
         let from_parent = a.parent_agent_id.as_deref() == Some(m.author_id.as_str());
         let (eligible, prio, why) = if is_child {
             (from_parent || mentioned, PRIO_TASK, "parent instruction")
+        } else if crate::agent::is_researcher(conn, run_id, rid)? {
+            // "@all" is an invitation to talk, not something to look up.
+            match crate::scout::wanted(conn, run_id, m, mentions.contains(rid), direct)? {
+                Ok(()) => (true, if author_is_human { PRIO_HUMAN_DIRECT } else { PRIO_GROUP }, if direct { DIRECT } else { "mentioned" }),
+                Err(why) => (false, PRIO_AMBIENT, why),
+            }
         } else if let Some(next) = &next {
             let on = next.contains(rid);
             (on, PRIO_GROUP, if on { CONVERSATION } else { "not next in the conversation" })

@@ -94,7 +94,8 @@ pub fn collect(conn: &Connection, run_id: &str, room_id: &str, settings: &Settin
         "room": {"id": info.id, "name": info.name, "kind": info.kind, "rule_revision": info.rule_revision, "settings": info.settings},
         "members": members,
         "messages": rows(conn, "SELECT m.*, e.wall_time_utc, a.display_name AS author_name FROM messages m LEFT JOIN events e ON e.run_id=m.run_id AND e.event_id=m.source_event_id LEFT JOIN agents a ON a.run_id=m.run_id AND a.id=m.author_id WHERE m.run_id=?1 AND m.room_id=?2 ORDER BY m.seq", run_id, room_id)?,
-        "attachments": rows(conn, "SELECT id, original_name, mime, width, height, size_bytes, length(body) AS text_chars, uploader_id FROM attachments WHERE run_id=?1 AND room_id=?2 ORDER BY created_at", run_id, room_id)?,
+        "attachments": rows(conn, "SELECT id, original_name, mime, width, height, size_bytes, length(body) AS text_chars, uploader_id, source_json FROM attachments WHERE run_id=?1 AND room_id=?2 ORDER BY created_at", run_id, room_id)?,
+        "web": rows(conn, "SELECT at, kind, what, agent_id, result FROM web_log WHERE run_id=?1 AND room_id=?2 ORDER BY at, rowid", run_id, room_id)?,
         "turns": rows(conn, "SELECT j.*, a.display_name AS agent_name FROM jobs j LEFT JOIN agents a ON a.run_id=j.run_id AND a.id=j.agent_id WHERE j.run_id=?1 AND j.room_id=?2 ORDER BY j.enqueued_wall_ms, j.enqueued_seq", run_id, room_id)?,
         "model_requests": rows(conn, "SELECT p.* FROM provider_requests p JOIN jobs j ON j.run_id=p.run_id AND j.job_id=p.job_id WHERE p.run_id=?1 AND j.room_id=?2 ORDER BY p.wall_start_ms", run_id, room_id)?,
         "turn_log": rows(conn, "SELECT t.*, a.display_name AS agent_name FROM turn_log t LEFT JOIN agents a ON a.run_id=t.run_id AND a.id=t.agent_id WHERE t.run_id=?1 AND t.room_id=?2 ORDER BY t.seq, t.rowid", run_id, room_id)?,
@@ -269,6 +270,7 @@ pub fn render(log: &Value) -> String {
         }
         for a in m["attachments"].as_array().unwrap_or(&none).iter().filter_map(|a| a.as_str()) {
             match files.get(a) {
+                Some(f) if !s(&f["source"], "url").is_empty() => e.push_str(&format!("\n{}: {} — {}\n", if f["source"]["cited"] == true { "Source" } else { "Shared page" }, s(f, "original_name"), s(&f["source"], "url"))),
                 Some(f) => e.push_str(&format!("\nAttached: {} ({}, {} bytes)\n", s(f, "original_name"), match n(f, "text_chars") { Some(c) => format!("{c} characters"), None => format!("{}×{}", f["width"], f["height"]) }, f["size_bytes"])),
                 None => e.push_str(&format!("\nAttached: {a} (no longer there)\n")),
             }

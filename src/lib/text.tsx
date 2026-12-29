@@ -42,8 +42,8 @@ function renderToken(tok: Token, key: number): ReactNode {
     case "mention":
       return <span key={key} className="mention">{tok.v}</span>;
     case "url":
-      // Shown as inert text: RoomLab never opens links or loads remote content from chat.
-      return <span key={key} className="inert-url" title="Links in chat are not opened by RoomLab">{tok.v}</span>;
+      // Shown as inert text: clicking a link in chat never opens anything.
+      return <span key={key} className="inert-url" title="Links in the text can’t be clicked. A page that RoomLab opened has its own button under the message.">{tok.v}</span>;
     default:
       return tok.v;
   }

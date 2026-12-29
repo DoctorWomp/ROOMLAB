@@ -292,3 +292,5 @@ pre.json { white-space: pre-wrap; word-break: break-word; background: var(--surf
 .bench-answer.WRONG { border-color: var(--red); }
 .bench-progress { height: 8px; border-radius: 4px; background: var(--surface-3); overflow: hidden; }
 .bench-progress > div { height: 100%; background: var(--cyan); }
+.web-log { max-height: 300px; overflow: auto; }
+.web-log td { vertical-align: top; overflow-wrap: anywhere; }

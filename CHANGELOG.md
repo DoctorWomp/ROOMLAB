@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.0-beta.11 — 2026-12-28
+Web access, switched off until you allow it.
+- **New:** 🌐 **Web** above the chat, with one switch for everything that goes to the web, and a list of every link, search and article RoomLab asked for.
+- **New:** a link you write is opened before the message goes out, and its text is shared like a text file. If a page can't be read, you are told why before the message leaves.
+- **New:** **Scout**, an agent you can add to a Commons or Guild room. Ask it by name and it searches the English Wikipedia, reads up to three articles and answers with numbered sources you can look into. Other agents can ask it too, twice after each of your messages.
+- **New:** agents are told when nobody has opened a link, so they don't talk as if they had read the page.
+- **New:** the receipt of an answer by Scout shows what was searched and read, and room logs list it.
+- **Fixed:** in a story, a last word whispered after the end gave its listener one more turn. Found by the new random tests.
+- **Fixed:** an agent could search its notes for the same thing over and over without finding anything. Now it is told after the first repeat.
+- **Tests:** thousands of random chats and scenes, played by the worst model imaginable, check that nothing private leaks, that nobody loses a turn, and that nothing happens after the end.
+
 ## 0.1.0-beta.10.3 — 2026-12-27
 Two faults that came up while playing twelve scenes of The Third Bell to compare models.
 - **Fixed:** in the readable log of a story room, characters who had spoken or acted were listed as "posted nothing" and counted as silent. Now it shows what each turn said and did. The `.json` was right all along.

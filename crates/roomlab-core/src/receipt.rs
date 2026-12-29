@@ -91,6 +91,16 @@ pub struct Receipt {
     pub pictures: Vec<SawPicture>,
     pub sent: Vec<Sent>,
     pub copied: Option<CopiedFrom>,
+    /// For an answer from the web: what was searched and opened.
+    pub looked_up: Vec<LookedUp>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct LookedUp {
+    /// SEARCH or PAGE
+    pub kind: String,
+    pub what: String,
+    pub result: String,
 }
 
 impl Receipt {

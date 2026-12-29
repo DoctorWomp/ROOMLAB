@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import type { RoomInfo, Thinking } from "../lib/schemas";
 import { afterSending, blocked, draftKey, getDraft, updateDraft, useDraft } from "../lib/drafts";
+import { LEFT_OUT, linksIn, openLinks, site, troubles, unopened } from "../lib/links";
 import { mentionQuery } from "../lib/text";
 import { typedMove } from "../lib/move";
 import { useRun } from "./ui";
@@ -17,7 +18,7 @@ const toB64 = (buf: ArrayBuffer) => {
 const MAX_FILES = 4;
 const ACCEPT = ".md,.markdown,.txt,image/png,image/jpeg,image/webp,image/gif";
 
-export default function MessageComposer({ runId, room, tick, disabledReason, thinking, onThinking }: { runId: string; room: RoomInfo; tick: number; disabledReason: string | null; thinking: Thinking | null; onThinking: () => void }) {
+export default function MessageComposer({ runId, room, tick, disabledReason, thinking, onThinking, web, onWeb }: { runId: string; room: RoomInfo; tick: number; disabledReason: string | null; thinking: Thinking | null; onThinking: () => void; web: boolean; onWeb: () => void }) {
   const run = useRun();
   const key = draftKey(runId, room.id);
   const draft = useDraft(key);
@@ -44,18 +45,30 @@ export default function MessageComposer({ runId, room, tick, disabledReason, thi
 
   const deliver = async () => {
     const m = story && !to ? typedMove(text, await loadPlaces()) : null;
-    if (m?.does !== "move") return api.postMessage(runId, room.id, text, to ? "DIRECT" : "ROOM_MEMBERS", to ? [to] : [], atts.map((a) => a.id));
+    if (m?.does !== "move") return api.postMessage(runId, room.id, text, to ? "DIRECT" : "ROOM_MEMBERS", to ? [to] : [], getDraft(key).atts.map((a) => a.id));
     const r = await api.humanAction(runId, room.id, "MOVE", { to: m.to });
     if (!r.accepted) throw `You didn't move: ${r.detail ?? r.reason_code}`;
     return r;
   };
 
+  // Pages can't be shared in stories, and a recording takes no messages.
+  const opens = web && !story && !disabledReason;
+  const links = linksIn(text);
+  const failed = troubles(draft);
+
   const send = async () => {
     if (reason) return;
     updateDraft(key, () => ({ sending: true }));
+    if (opens) {
+      const before = failed.length;
+      await openLinks(key, runId, room.id);
+      // Say so before it goes out. Sending again posts the message without that page.
+      if (troubles({ ...getDraft(key), text }).length > before) return updateDraft(key, () => ({ sending: false }));
+    }
+    const sent = { ...getDraft(key), text };
     const ok = await run(deliver);
     // The recipient stays chosen for the next message in this room.
-    updateDraft(key, (d) => (ok ? afterSending(d, draft) : { sending: false }));
+    updateDraft(key, (d) => (ok ? afterSending(d, sent) : { sending: false }));
   };
 
   const shout = async () => {
@@ -135,7 +148,7 @@ export default function MessageComposer({ runId, room, tick, disabledReason, thi
       )}
       {atts.length > 0 && (
         <div className="row small" style={{ marginBottom: 6 }}>
-          {atts.map((a) => <span key={a.id} className="badge outline">{a.text ? "📄" : "🖼"} {a.name} <button className="btn ghost sm" onClick={() => updateDraft(key, (d) => ({ atts: d.atts.filter((x) => x.id !== a.id) }))} aria-label="Remove attachment">✕</button></span>)}
+          {atts.map((a) => <span key={a.id} className="badge outline">{a.url ? "🌐" : a.text ? "📄" : "🖼"} {a.name} <button className="btn ghost sm" onClick={() => updateDraft(key, (d) => ({ atts: d.atts.filter((x) => x.id !== a.id), links: a.url ? { ...d.links, [a.url]: LEFT_OUT } : d.links }))} aria-label="Remove attachment">✕</button></span>)}
           <span className="faint">Agents that use a model get these (pictures only if the model can see). Scripted DEMO agents can’t open them.</span>
         </div>
       )}
@@ -150,6 +163,7 @@ export default function MessageComposer({ runId, room, tick, disabledReason, thi
           placeholder={disabledReason ?? (room.kind === "STORY" ? `Say something, or “go to …” to move. Only characters in your location hear you.` : `Message #${room.name} — @mention to address someone…`)}
           disabled={!!disabledReason}
           onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setSel(0); }}
+          onPaste={() => opens && setTimeout(() => unopened(getDraft(key)).length > 0 && openLinks(key, runId, room.id), 0)}
           onKeyUp={(e) => setCaret(e.currentTarget.selectionStart)}
           onClick={(e) => setCaret(e.currentTarget.selectionStart)}
           onKeyDown={(e) => {
@@ -180,6 +194,9 @@ export default function MessageComposer({ runId, room, tick, disabledReason, thi
         {story && <button className="btn" onClick={shout} disabled={!!reason || !!to} title="Also understood one room away. Two rooms away they only hear that someone shouts.">📣 Shout</button>}
         <button className="btn primary" onClick={send} disabled={!!reason} title={reason ?? "Send (Enter). Shift+Enter for a new line."}>Send ➤</button>
       </div>
+      {opens && draft.reading.map((l) => <div key={l} className="why" role="status">Opening {site(l)}…</div>)}
+      {opens && failed.map(([l, why]) => <div key={l} className="why" role="status">⚠ {site(l)} wasn’t opened: {why.replace(/\.?$/, ".")} You can still send the message. The agents will be told that nobody has seen the page.</div>)}
+      {!web && !story && !disabledReason && links.length > 0 && <div className="why row" role="status"><span>Agents can’t see what is behind a link.</span><button className="btn ghost sm" onClick={onWeb}>Web access…</button></div>}
       {typed && <div className="why" role="status">{typed.does === "move" ? `Enter moves you to ${typed.name}. To say it aloud instead, put it in quotes.` : `Enter says this aloud. To move, type only “go to ${typed.name}”.`}</div>}
       {(disabledReason || (to && !reachable.some((m) => m.agent_id === to))) && <div className="why">{reason}</div>}
     </div>

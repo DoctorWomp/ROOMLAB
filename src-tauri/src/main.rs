@@ -71,6 +71,10 @@ fn main() {
             std::process::exit(4);
         }
     };
+    // For the app's own tests: a pretend web on this computer, so they need no internet.
+    if let Some(port) = std::env::var("ROOMLAB_WEB_TEST_PORT").ok().and_then(|p| p.parse().ok()) {
+        engine.pretend_web(port);
+    }
     roomlab_core::redact::log_line(&paths.logs, &[], &format!("RoomLab {} starting; data={}", roomlab_core::contracts::APP_VERSION, paths.data.display()));
     let state = AppState { engine: engine.clone(), wake: Arc::new(tokio::sync::Notify::new()), last_health: Default::default(), bench: Default::default() };
     let wake = state.wake.clone();

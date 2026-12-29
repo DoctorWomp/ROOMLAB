@@ -26,7 +26,8 @@ Round-trip and invalid-payload tests: `tests/g1_core_persistence.rs::contracts_r
 Extensions beyond the spec examples (all optional fields): `MessageRecord.reaction_lane`,
 `confidence`, `is_demo`, `model_id`, `seq`; `ActionRequest.reaction_lane`, `confidence`;
 `WorldSpec.hidden_edges`, `sounds`, `start_location`, `inventory_capacity`; `WorldObject.notice_dc`,
-`trace_on_take`, `found_with`, `known_by`; `ProviderConfig.reasoning_allowance_tokens`.
+`trace_on_take`, `found_with`, `known_by`; `ProviderConfig.reasoning_allowance_tokens`;
+`AgentProfile.researcher` (Scout, beta.11).
 
 Reason codes (§13.5) plus `PENDING_APPROVAL` and `QUEUED` for spawn state reporting.
 Migrations: forward-only list in `db.rs`; a `VACUUM INTO` backup is written before upgrading an existing DB.

@@ -2,11 +2,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, errText } from "../lib/api";
 import type { DraftUpdate, MessageView, RoomInfo, ShownAttachment } from "../lib/schemas";
 import { madeLabel, RichText } from "../lib/text";
+import { site } from "../lib/links";
 import { postedAt } from "../lib/time";
 import ReplyReceipt from "./ReplyReceipt";
 import { confirmAction, KindTag, useRun } from "./ui";
 
-function Attachment({ runId, id }: { runId: string; id: string }) {
+function Attachment({ runId, id, n }: { runId: string; id: string; n: number }) {
+  const run = useRun();
   const [a, setA] = useState<ShownAttachment | null>(null);
   const [open, setOpen] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -16,6 +18,18 @@ function Attachment({ runId, id }: { runId: string; id: string }) {
   if (err) return <div className="small faint">[attachment unavailable to this view]</div>;
   if (!a) return <div className="small faint">loading attachment…</div>;
   if (a.text == null) return <img className="att" src={a.url ?? ""} alt="Attached picture" />;
+  if (a.source) {
+    const s = a.source;
+    return (
+      <div className="file">
+        <span className="row">
+          <button className="btn sm" aria-expanded={open} title={s.url} onClick={() => setOpen(!open)}>{s.cited ? <b>[{n}]</b> : "🌐"} {s.title || a.name} <span className="faint">{site(s.url)} · {open ? "hide" : s.cited ? "show what was read" : "show"}</span></button>
+          <button className="btn ghost sm" title={`Open ${s.url} in your browser`} onClick={() => run(() => api.openSource(runId, id))}>Open in browser ↗</button>
+        </span>
+        {open && <pre className="file-text">{a.text}{s.cut && !s.cited ? "\n\n(The page goes on. RoomLab kept the beginning.)" : ""}</pre>}
+      </div>
+    );
+  }
   return (
     <div className="file">
       <button className="btn sm" aria-expanded={open} onClick={() => setOpen(!open)}>📄 {a.name} <span className="faint">{a.text.length.toLocaleString()} characters · {open ? "hide" : "show"}</span></button>
@@ -101,7 +115,7 @@ export default function ChatTimeline({ runId, room, tick, drafts, operator, onIn
                     {m.reaction_lane.steps.join(" → ")}
                   </div>
                 )}
-                {m.attachments.map((a) => <Attachment key={a} runId={runId} id={a} />)}
+                {m.attachments.map((a, i) => <Attachment key={a} runId={runId} id={a} n={i + 1} />)}
               </div>
             </article>
           );

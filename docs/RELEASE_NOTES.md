@@ -1,4 +1,14 @@
-# RoomLab 0.1.0-beta.10.3 — release notes
+# RoomLab 0.1.0-beta.11 — release notes
+
+- **🌐 Web** above the chat: allow web access, and RoomLab opens the links you write and shares the page's text with your agents. It is off until you allow it.
+- **Scout** looks things up on Wikipedia. Add it under 🌐 Web, then write "@Scout" and your question. It answers with sources you can open.
+- Private chats and notes never go into a search. Under 🌐 Web you can see everything RoomLab asked for.
+- Wikipedia lets RoomLab ask about ten times a minute, so the third question in a row may have to wait. Scout says so.
+
+Update the same way as described for beta.2 below. The database is upgraded when RoomLab first starts; a copy of the old one is
+kept next to it. Don't open upgraded chats with an older version.
+
+# 0.1.0-beta.10.3
 
 - The Third Bell: a knock in the last turn no longer cuts the scene short. Everyone gets their turn before the end.
 - **Export log** in a story room now shows who spoke and what they did, instead of "posted nothing".

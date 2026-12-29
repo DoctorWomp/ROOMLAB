@@ -151,10 +151,11 @@ fn unanswered(conn: &Connection, run_id: &str, room_id: &str, agent_id: &str) ->
 
 /// Something was said to a character while everyone takes their turn. That doesn't give it another one.
 /// If it hasn't acted yet, a whisper from the person becomes what its turn answers; what is said aloud it
-/// has heard anyway. Returns false if characters get a turn whenever they are spoken to.
+/// has heard anyway. The same goes for their last words to each other. Returns false if characters get a
+/// turn whenever they are spoken to.
 pub fn spoken_to(conn: &Connection, run_id: &str, agent_id: &str, m: &MessageRecord, private_with: Option<&str>) -> Result<bool> {
     let Ok(w) = world::world_for_room(conn, run_id, &m.room_id) else { return Ok(false) };
-    if !state(conn, run_id, &w.world_id)?.is_some_and(|s| s.open && !s.ended) {
+    if !state(conn, run_id, &w.world_id)?.is_some_and(|s| s.open && (!s.ended || m.author_id != crate::HUMAN_ID)) {
         return Ok(false);
     }
     if private_with == Some(crate::HUMAN_ID) {
