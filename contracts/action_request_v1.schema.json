@@ -25,7 +25,8 @@
         "ASSIGN_TASK",
         "UPDATE_TASK",
         "KNOCK",
-        "SHOUT"
+        "SHOUT",
+        "LOOK_UP"
       ],
       "type": "string"
     },

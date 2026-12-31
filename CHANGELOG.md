@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.0-beta.11.1 — 2026-12-31
+What a chat with Gemma 4 E4B showed about Scout.
+- **New:** agents can have Scout look something up with an action of its own, so nothing depends on writing "@Scout" right. They are reminded of it at each turn while it is possible.
+- **New:** a switch in each agent's profile: *Can have Scout look things up*. It is on by default.
+- **New:** RoomLab checks each sentence of Scout's answer against the articles once more and leaves out what they don't support. The answer says so, and "What it saw" shows what was left out.
+- **Fixed:** Scout could repeat something an agent had said in the chat and put a source behind it. Now it answers from the question and the articles alone.
+- **Fixed:** a name in quotes, such as "@scout", no longer calls anyone.
+- **Fixed:** Scout stops searching when it has found the article of exactly that name, and no longer adds a list of sources of its own.
+- **Fixed:** formulas such as `\alpha` made a reply invalid, so the agent had to write it again.
+- **Changed:** a room's log lists what was searched, opened and left out with each turn.
+
 ## 0.1.0-beta.11 — 2026-12-28
 Web access, switched off until you allow it.
 - **New:** 🌐 **Web** above the chat, with one switch for everything that goes to the web, and a list of every link, search and article RoomLab asked for.

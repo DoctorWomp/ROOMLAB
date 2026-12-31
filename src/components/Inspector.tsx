@@ -71,6 +71,7 @@ export default function Inspector(p: { runId: string; agentId: string; rooms: Ro
             <div>Beliefs: <span className="muted">{prof.character.belief_update_policy}</span></div>
           </div></>}
           <div>Allowed actions <span className="faint">(explicit grants; org rank grants nothing)</span>: <div className="row" style={{ gap: 4, marginTop: 4 }}>{prof.autonomy.allowed_actions.map((a) => <span key={a} className="badge outline">{a}</span>)}</div></div>
+          {!human && prof.cognition !== "L0_SCRIPTED" && !prof.researcher && <div>🔎 Scout: <span className="muted">{prof.no_lookups ? "can't ask it to look things up" : "can have things looked up"}</span></div>}
           <div>Rooms: <span className="muted">{(d.rooms as string[]).map((r) => p.rooms.find((x) => x.id === r)?.name ?? r).join(", ")}</span></div>
           <div className="faint">Profile version {d.profile_version}. Social axes are test knobs, not measurements.</div>
         </div>

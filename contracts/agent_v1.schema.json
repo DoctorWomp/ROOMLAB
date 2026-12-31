@@ -25,7 +25,8 @@
         "ASSIGN_TASK",
         "UPDATE_TASK",
         "KNOCK",
-        "SHOUT"
+        "SHOUT",
+        "LOOK_UP"
       ],
       "type": "string"
     },
@@ -273,6 +274,10 @@
     },
     "model_route": {
       "type": "string"
+    },
+    "no_lookups": {
+      "description": "May not have anything looked up. Left out: it may, where there is someone to ask.",
+      "type": "boolean"
     },
     "persona": {
       "type": "string"

@@ -1,4 +1,4 @@
-# Known limitations (0.1.0-beta.11)
+# Known limitations (0.1.0-beta.11.1)
 
 ## Not validated
 - **Clean-machine test (T61/T63 manual):** the portable build was launched and GUI-tested on the
@@ -29,11 +29,13 @@
 - Of a long page the first 60,000 characters are kept.
 - Scout knows only the English Wikipedia. It reads excerpts, so it can miss a fact that is in the article, and then says that the sources don't tell.
   It can also misread one: check the source when it matters.
+- The check of Scout's sentences is made by the same model. In a test with Gemma 4 E4B it judged 44 of 45 prepared statements correctly, but later let a wrong comparison of two heights
+  through. Now and then it also takes out a sentence that was right.
 - Wikipedia allows about ten requests a minute to a program that doesn't say who runs it. RoomLab keeps to that and waits, up to a minute.
 - Names of people in the room are taken out of searches unless you ask about them. Other personal details you write to the whole room are left out only by
   the model's judgement.
 - A page can try to give agents orders. It can't get at private material or tools that way, but it can influence what an agent says.
-- Agents can't browse by themselves, and don't get web search as a tool. Only Scout looks things up.
+- Agents can't browse by themselves. They can only have Scout look something up.
 
 ## Story rooms
 - Only moving can be typed. Looking, taking and using things still need the World tab.

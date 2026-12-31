@@ -261,6 +261,7 @@ pub fn observed(conn: &Connection, run_id: &str, observer: &str, message_id: &st
 
 /// Resolve `@Name` / `@id` mentions against room members, plus `@all` and `@everyone` ("*").
 /// Whole words only, and the longest name wins: `@Allie` isn't `@all`, `@Agent-X2` isn't `@Agent-X`.
+/// A name that stands alone in quotes is talked about, not called: write "@Scout" to ask.
 pub fn parse_mentions(conn: &Connection, run_id: &str, room_id: &str, text: &str) -> Result<Vec<String>> {
     let mut names: Vec<(String, String)> = ["everyone", "all"].iter().map(|n| (n.to_string(), "*".into())).collect();
     for m in room::members(conn, run_id, room_id)? {
@@ -275,6 +276,7 @@ pub fn parse_mentions(conn: &Connection, run_id: &str, room_id: &str, text: &str
             c => !c.is_some_and(word),
         }
     };
+    let quote = |c: char| matches!(c, '"' | '\'' | '`' | '“' | '”' | '„' | '‘' | '’' | '«' | '»');
     let lower = text.to_lowercase();
     let mut out: Vec<String> = vec![];
     for (i, _) in lower.match_indices('@') {
@@ -284,6 +286,9 @@ pub fn parse_mentions(conn: &Connection, run_id: &str, room_id: &str, text: &str
         let rest = &lower[i + 1..];
         let hits = || names.iter().filter(|(n, _)| !n.is_empty() && rest.strip_prefix(n.as_str()).is_some_and(ends));
         let longest = hits().map(|(n, _)| n.len()).max().unwrap_or(0);
+        if lower[..i].chars().next_back().is_some_and(quote) && rest[longest..].chars().next().is_some_and(quote) {
+            continue;
+        }
         for (_, id) in hits().filter(|(n, _)| n.len() == longest) {
             if !out.contains(id) {
                 out.push(id.clone());

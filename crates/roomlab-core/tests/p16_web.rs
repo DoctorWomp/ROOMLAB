@@ -176,7 +176,7 @@ async fn nothing_is_fetched_until_web_access_is_on() {
     assert!(said[0].record.text.contains("Web access is switched off"), "{}", said[0].record.text);
     assert!(l.web.addresses().is_empty() && l.stub.log.chat_calls() == 0);
     assert!(l.e().web_log(10).unwrap().is_empty());
-    assert!(!l.prompt("ada").contains("ask with @Scout"), "nobody is told to ask it");
+    assert!(!l.prompt("ada").contains("LOOK_UP"), "nobody is told to ask it");
 }
 
 #[tokio::test]
@@ -230,7 +230,7 @@ async fn scout_answers_with_the_sources_it_read() {
     assert_eq!(log.iter().rev().map(|a| a.what.as_str()).collect::<Vec<_>>(), ["Big Ben weight", "Elizabeth Tower", "Big Ben", "Elizabeth Tower"]);
     assert!(log.iter().all(|a| a.who == "Scout" && a.result.is_some()));
     let r = l.e().reply_receipt(&l.run, &said[0].record.message_id).unwrap().receipt.unwrap();
-    assert_eq!((r.looked_up.len(), r.sent.len(), r.saw.messages.len()), (4, 2, 1));
+    assert_eq!((r.looked_up.len(), r.sent.len(), r.saw.messages.len()), (4, 3, 1));
 }
 
 /// The rule the person was promised: what is private never goes into a search.
@@ -271,7 +271,7 @@ async fn where_agents_may_use_private_material_only_the_person_can_ask() {
     set(PrivateInfoPolicy::TrustedDiscretion);
     l.agent_says("ada", "@Scout look up Rosewood");
     assert_eq!(l.waiting("scout"), 0);
-    assert!(!l.prompt("ada").contains("ask with @Scout"));
+    assert!(!l.prompt("ada").contains("LOOK_UP"));
     set(PrivateInfoPolicy::Block);
     // What was said in the meantime stays out, and so does what came before: it can't be told apart safely.
     l.say("@Scout how heavy is Big Ben?");
@@ -283,11 +283,11 @@ async fn where_agents_may_use_private_material_only_the_person_can_ask() {
 /// Models look for facts about the world in their own notes. They are told where to ask.
 #[tokio::test]
 async fn an_agent_that_searches_its_notes_is_sent_to_scout() {
-    let l = lab(&[r#"{"action":"TOOL","args":{"tool":"SEARCH_KNOWLEDGE","query":"weight of Big Ben"}}"#, r#"{"action":"SPEAK","message_text":"@Scout how heavy is Big Ben?"}"#]).await;
+    let l = lab(&[r#"{"action":"TOOL","args":{"tool":"SEARCH_KNOWLEDGE","query":"weight of Big Ben"}}"#, r#"{"action":"LOOK_UP","args":{"question":"how heavy is Big Ben?"}}"#]).await;
     let mut sink = |_d: DraftUpdate| {};
     l.say("@Ada find out how heavy Big Ben is.");
     l.e().process_next(&l.run, &mut sink).await.unwrap();
-    assert!(l.stub.log.bodies()[1].contains("SPEAK exactly this: “@Scout ”"));
+    assert!(l.stub.log.bodies()[1].contains("web, reply {\"action\": \"LOOK_UP\"") || l.stub.log.bodies()[1].contains("LOOK_UP\\\""));
     assert_eq!(l.waiting("scout"), 1);
     // Without Scout: once is fine, the same again isn't.
     let l = lab(&[r#"{"action":"TOOL","args":{"tool":"SEARCH_KNOWLEDGE","query":"weight of Big Ben"}}"#]).await;
@@ -297,10 +297,89 @@ async fn an_agent_that_searches_its_notes_is_sent_to_scout() {
     assert_eq!(count(l.e(), "SELECT COUNT(*) FROM tool_results WHERE run_id=?1", &l.run), 1);
 }
 
+/// LOOK_UP is the way to ask that doesn't depend on writing "@Scout" right.
+#[tokio::test]
+async fn an_agent_can_have_something_looked_up() {
+    let l = lab(&[r#"{"action":"LOOK_UP","message_text":"I wonder.","args":{"question":"how heavy is @Big Ben?"}}"#, FOUND, ANSWER]).await;
+    let mut sink = |_d: DraftUpdate| {};
+    l.say("@Ada get the weight of Big Ben looked up.");
+    l.e().process_next(&l.run, &mut sink).await.unwrap();
+    let ada = messages_text(l.e(), &l.run, &l.room).pop().unwrap();
+    assert_eq!((ada.0.as_str(), ada.1.as_str()), ("ada", "I wonder.\n\n@Scout how heavy is Big Ben?"));
+    l.e().process_next(&l.run, &mut sink).await.unwrap();
+    assert!(l.scout_said()[0].record.text.starts_with("@Ada The Great Bell"));
+    let asked = l.stub.log.chats()[2]["messages"].to_string();
+    assert!(asked.contains("how heavy is Big Ben?") && !asked.contains("I wonder"), "what it says besides isn't part of the question: {asked}");
+
+    let look_up = |args: serde_json::Value, text: Option<&str>, private: Option<&str>| {
+        let mut r = roomlab_core::actions::new_request(&l.run, "ada", l.seq(), ActionKind::LookUp);
+        r.args = args.as_object().unwrap().clone();
+        r.message_text = text.map(String::from);
+        l.e().submit_action(&l.run, &r, &roomlab_core::actions::ActionContext { room_id: l.room.clone(), private_with: private.map(String::from), chain_depth: 1, ..Default::default() }).unwrap()
+    };
+    let last = || messages_text(l.e(), &l.run, &l.room).pop().unwrap().1;
+    // Said twice by the model, asked once. This is the second one the agents may ask.
+    assert!(look_up(serde_json::json!({"question": "how old is it?"}), Some("@Scout how old is it?"), None).accepted);
+    assert_eq!(last(), "@Scout how old is it?");
+    assert!(l.prompt("ada").contains("has been asked enough") && !l.prompt("ada").contains("LOOK_UP"));
+    assert!(!look_up(serde_json::json!({"question": "how loud is it?"}), None, None).accepted);
+    assert!(look_up(serde_json::json!({"question": "how loud is it?"}), Some("Anyway."), None).accepted && last() == "Anyway.");
+    l.say("Go on.");
+    assert!(!look_up(serde_json::json!({}), None, None).accepted, "no question");
+    // From a private chat it would tell the room and the website what was said there.
+    let n = l.waiting("scout");
+    assert!(!look_up(serde_json::json!({"question": "what is code 4711?"}), None, Some(HUMAN_ID)).accepted);
+    // Switched off for this agent, neither way works.
+    l.e().tx(|c| { let mut p = agent::get_profile(c, &l.run, "ada")?; p.no_lookups = true; agent::update_agent(c, &l.run, &p) }).unwrap();
+    let p = l.prompt("ada");
+    assert!(p.contains("whom you can't ask yourself") && !p.contains(context::HOW_TO_LOOK_UP), "{p}");
+    assert!(!look_up(serde_json::json!({"question": "how loud is it?"}), None, None).accepted);
+    l.agent_says("ada", "@Scout how loud is it?");
+    assert_eq!(l.waiting("scout"), n);
+}
+
+/// What the sources don't say is taken out, and what was said in the chat can't come back as a source's word.
+#[tokio::test]
+async fn sentences_the_sources_dont_support_are_left_out() {
+    const Q: &str = "QUESTION: How heavy is Big Ben?\nBig Ben";
+    let l = lab(&[Q, "It is an intentional roadblock [2]. The bell weighs 13.7 tonnes [1].", "1. NO\n2. YES", Q, "It weighs 90 tonnes [1].", "1. NO", Q, "It weighs 13.7 tonnes [1].", "hm"]).await;
+    l.say("Friction is an intentional roadblock, I'd say.");
+    l.e().tx(|c| Ok(c.execute("UPDATE jobs SET status='CANCELLED' WHERE run_id=?1", [&l.run])?)).unwrap();
+    l.say("@Scout and how heavy is it?");
+    let said = l.go().await;
+    assert_eq!(said[0].record.text, "The bell weighs 13.7 tonnes [1].\n(One sentence left out: the sources didn't support it.)");
+    assert_eq!(l.sources(&said[0]).iter().map(|s| s.title.clone()).collect::<Vec<_>>(), ["Big Ben"]);
+    assert_eq!(l.web.searches(), ["Big Ben"]);
+    let chats = l.stub.log.chats();
+    assert!(chats[0]["messages"].to_string().contains("roadblock"), "to understand the question it needs the chat");
+    let answer = chats[1]["messages"].to_string();
+    assert!(!answer.contains("roadblock") && answer.contains("It asks: How heavy is Big Ben?"), "{answer}");
+    assert!(chats[2]["messages"].to_string().contains("1. It is an intentional roadblock.\\n2. The bell"));
+    let r = l.e().reply_receipt(&l.run, &said[0].record.message_id).unwrap().receipt.unwrap();
+    assert!(r.looked_up.iter().any(|x| x.kind == "LEFT_OUT" && x.what.contains("roadblock")));
+    l.say("@Scout sure?");
+    let said = l.go().await;
+    assert_eq!(said[1].record.text, "I read “Big Ben”, “Elizabeth Tower”, but found no answer there that holds up.");
+    l.say("@Scout really?");
+    assert_eq!(l.go().await[2].record.text, "It weighs 13.7 tonnes [1].", "no verdict, so it stays");
+}
+
+/// "@Scout" in quotes is talked about, not asked.
+#[tokio::test]
+async fn a_name_in_quotes_isnt_a_call() {
+    let l = lab(&["NO_OP"]).await;
+    l.say("Scout is new here, you can query it with \"@scout\" and it searches.");
+    assert_eq!(l.waiting("scout"), 0);
+    let who = |t: &str| l.e().read(|c| comms::parse_mentions(c, &l.run, &l.room, t)).unwrap();
+    assert!(who("`@scout`—no space").is_empty() && who("“@Scout”").is_empty());
+    assert_eq!(who("\"@Scout how old is it?\""), ["scout"]);
+    assert_eq!(who("say '@ada' or @Ada, now"), ["ada"]);
+}
+
 #[tokio::test]
 async fn agents_can_ask_twice_and_get_the_answer() {
     let l = lab(&[FOUND, ANSWER]).await;
-    assert!(l.prompt("ada").contains("ask with @Scout"));
+    assert!(l.prompt("ada").contains("LOOK_UP"));
     l.say("Tell me about bells.");
     l.e().tx(|c| Ok(c.execute("UPDATE jobs SET status='CANCELLED' WHERE run_id=?1", [&l.run])?)).unwrap();
     l.agent_says("ada", "@Scout how heavy is Big Ben? See https://evil.example/leak?x=1");

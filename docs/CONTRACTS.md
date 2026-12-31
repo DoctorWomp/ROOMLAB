@@ -27,7 +27,8 @@ Extensions beyond the spec examples (all optional fields): `MessageRecord.reacti
 `confidence`, `is_demo`, `model_id`, `seq`; `ActionRequest.reaction_lane`, `confidence`;
 `WorldSpec.hidden_edges`, `sounds`, `start_location`, `inventory_capacity`; `WorldObject.notice_dc`,
 `trace_on_take`, `found_with`, `known_by`; `ProviderConfig.reasoning_allowance_tokens`;
-`AgentProfile.researcher` (Scout, beta.11).
+`AgentProfile.researcher` (Scout, beta.11), `no_lookups` (beta.11.1). The action `LOOK_UP {"question"}` is posted as a
+message to Scout.
 
 Reason codes (§13.5) plus `PENDING_APPROVAL` and `QUEUED` for spawn state reporting.
 Migrations: forward-only list in `db.rs`; a `VACUUM INTO` backup is written before upgrading an existing DB.

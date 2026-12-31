@@ -30,7 +30,11 @@ const server = http.createServer(async (req, res) => {
   for await (const c of req) raw += c;
   const body = JSON.parse(raw), all = JSON.stringify(body.messages);
   asked.push(all);
-  const text = all.includes("You write searches") ? "Big Ben" : all.includes("look things up for a chat") ? "The Great Bell weighs 13.7 tonnes [1]." : "Noted.";
+  const looks = all.includes("look up the bell for me") && !asked.some((a, i) => i < asked.length - 1 && a.includes("look up the bell for me"));
+  const text = all.includes("You write searches") ? "QUESTION: How heavy is Big Ben?\nBig Ben"
+    : all.includes("You check a list of statements") ? "1. YES\n2. NO"
+    : all.includes("look things up for a chat") ? "The Great Bell weighs 13.7 tonnes [1]. It is made of cheese [1]."
+    : looks ? JSON.stringify({ action: "LOOK_UP", args: { question: "how heavy is the bell?" } }) : "Noted.";
   if (!body.stream) return json(200, { model: "model-one", choices: [{ message: { content: text }, finish_reason: "stop" }], usage: { prompt_tokens: 90, completion_tokens: 9 } });
   res.writeHead(200, { "Content-Type": "text/event-stream" });
   res.end(`data: ${JSON.stringify({ model: "model-one", choices: [{ delta: { content: text } }] })}\n\ndata: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 900, completion_tokens: 40 } })}\n\ndata: [DONE]\n\n`);
@@ -134,8 +138,27 @@ try {
   record("Scout answers with a source you can look into", true);
   await answer.getByRole("button", { name: "What it saw" }).click();
   await page.getByRole("dialog", { name: /What Scout saw/ }).getByText(/searched for/).waitFor();
+  await page.getByRole("dialog", { name: /What Scout saw/ }).getByText(/It is made of cheese/).waitFor();
   record("What it searched and read is on its receipt", true);
+  record("A sentence its source doesn't support is left out", !(await answer.innerText()).includes("cheese") && (await answer.innerText()).includes("One sentence left out"));
   await page.keyboard.press("Escape");
+
+  const scouts = said.filter({ hasText: "13.7 tonnes" });
+  await post("@Agent-X look up the bell for me");
+  await said.filter({ hasText: "@Scout how heavy is the bell?" }).waitFor();
+  await until(async () => (await scouts.count()) === 2);
+  record("An agent can have something looked up", true);
+  await page.locator(".nav-item.member", { hasText: "Agent-X" }).click();
+  await page.getByText("can have things looked up").waitFor();
+  await page.getByRole("button", { name: "✎ Edit" }).click();
+  const skill = page.getByLabel(/Can have Scout look things up/);
+  await skill.scrollIntoViewIfNeeded();
+  const was = await skill.isChecked();
+  await skill.click();
+  await shot("64_scout_switch.png");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await page.getByText("can't ask it to look things up").waitFor();
+  record("Its profile has a switch for that", was);
 
   await page.getByRole("button", { name: /Web on/ }).click();
   await dialog.locator(".web-log tbody tr").nth(3).waitFor();

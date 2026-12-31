@@ -255,3 +255,12 @@ the chat out of a small model's view.
 
 **ADR-059 RoomLab doesn't tell sites who runs it.** Wikipedia allows twenty times as many requests to programs that give a contact address. That would be the user's, so it stays out unless they choose
 otherwise. Instead Scout gets the introductions of all hits in one request, reuses articles it has read, and waits for its turn.
+
+**ADR-060 Asking Scout is an action, not a way of writing.** Gemma 4 E4B knew that Scout can be asked with its name, but wrote "Could you ask Scout" to the person instead. With `LOOK_UP` the model only
+gives the question and RoomLab writes the message, so the question is still seen by everyone. The offer stands at the end of the prompt (see ADR-050) and disappears once the agents have asked enough.
+
+**ADR-061 The chat helps to understand the question, not to answer it.** With the chat in front of it, the model repeated an agent's idea as a fact from Wikipedia, and another agent then took it as confirmed.
+So the first request turns the question into one that makes sense by itself, and the second sees only that and the articles.
+
+**ADR-062 The model checks its own answer.** Told to say only what the sources say, a small model still adds things. Asked afterwards whether a source says a sentence, it is much better at noticing. That costs one
+short request. A sentence without a clear verdict stays, so a muddled check can't empty an answer.

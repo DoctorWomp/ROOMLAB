@@ -43,7 +43,7 @@ export default function ReplyReceipt({ runId, message, onClose }: { runId: strin
               {x.saw.remembered.length > 0 && <tr><th>Its notes</th><td>{x.saw.remembered.map((n, i) => <div key={i}>{n.replace(/^- /, "")}</div>)}</td></tr>}
               {x.saw.reminded && <tr><th>Reminded</th><td>of a question or promise it had left open</td></tr>}
               {x.saw.doubts.map((d, i) => <tr key={i}><th>Fact check</th><td>{d.question} The message says “{d.said}”. Asked without seeing it, the model said “{d.known}”.</td></tr>)}
-              {x.looked_up.length > 0 && <tr><th>On the web</th><td>{x.looked_up.map((l, i) => <div key={i}>{l.kind === "SEARCH" ? "🔎 searched for" : "📄 opened"} <b>{l.what}</b>: <span className="muted">{l.result}</span></div>)}</td></tr>}
+              {x.looked_up.length > 0 && <tr><th>On the web</th><td>{x.looked_up.map((l, i) => <div key={i}>{l.kind === "SEARCH" ? "🔎 searched for" : l.kind === "LEFT_OUT" ? "✂ left out" : "📄 opened"} <b>{l.what}</b>: <span className="muted">{l.result}</span></div>)}</td></tr>}
               <tr><th>Files</th><td>{x.saw.files.length ? x.saw.files.map((f) => <div key={f.id}>📄 {f.name}: <span className={f.shown < f.total ? "amber-text" : ""}>{shownOf(f)}</span></div>) : "none in view"}</td></tr>
               <tr><th>Pictures</th><td>{x.pictures.length ? x.pictures.map((p) => <div key={p.id}>🖼 {p.name}: <span className={p.status === "SENT" ? "" : "amber-text"}>{pictureOf(p)}</span></div>) : "none in view"}</td></tr>
               {x.saw.notes.length > 0 && <tr><th>Knowledge</th><td>{x.saw.notes.map((n) => <div key={n.id}>{n.title} (version {n.version}, a short excerpt)</div>)}</td></tr>}

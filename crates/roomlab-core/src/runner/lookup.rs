@@ -8,7 +8,7 @@ use crate::receipt::{LookedUp, Saw, SawFile};
 use crate::scout::{self, Brief};
 use crate::webaccess::{self, Kind};
 
-const TEMPLATE: &str = "roomlab-scout-v1";
+const TEMPLATE: &str = "roomlab-scout-v2";
 /// As many as a message can carry.
 const SOURCES: usize = 4;
 
@@ -149,11 +149,12 @@ impl Engine {
         for (s, t) in &pages {
             note.receipt.looked_up.push(LookedUp { kind: "SHARED".into(), what: s.url.clone(), result: format!("“{}”, {} characters", s.title, t.chars().count()) });
         }
+        let mut brief = brief.clone();
         let mut searches = vec![];
         let mut troubles: Vec<String> = vec![];
         if pages.len() < SOURCES {
             show("Thinking of what to search for…".into());
-            searches = brief.searches(&self.scout_asks(target, brief.search_prompt(), 60, "to write the searches", note, used).await?);
+            searches = brief.understood(&self.scout_asks(target, brief.search_prompt(), 140, "to write the searches", note, used).await?);
             if searches.is_empty() && pages.is_empty() {
                 return Ok(only_says(scout::UNCLEAR));
             }
@@ -162,8 +163,10 @@ impl Engine {
         let (mut found, mut intros) = (vec![], vec![]);
         // Searches that found something.
         let mut done = vec![];
+        // The one that found an article of exactly that name.
+        let mut exact: Option<String> = None;
         for q in &searches {
-            if Brief::covered(q, &done) {
+            if Brief::covered(q, &done) || exact.as_deref().is_some_and(|e| brief.needless(q, e)) {
                 continue;
             }
             let r = again(self, &web, show, &format!("Searching Wikipedia for “{q}”…"), || self.fetch(run_id, &job.room_id, &agent.id, Kind::Search, q, web.wikipedia_search(q, scout::PAGES + 1), |t| titles(t)).boxed()).await?;
@@ -172,6 +175,7 @@ impl Engine {
                     let said = titles(&hits);
                     if !hits.is_empty() {
                         done.push(q.clone());
+                        exact = exact.or_else(|| hits.iter().any(|p| p.title.eq_ignore_ascii_case(q)).then(|| q.clone()));
                     }
                     found.push(hits.iter().map(|p| p.title.clone()).collect::<Vec<_>>());
                     intros.extend(hits);
@@ -228,11 +232,36 @@ impl Engine {
             }));
         }
         show("Writing the answer…".into());
-        let passages = scout::passages(brief, &searches, pages, scout::READS);
+        let passages = scout::passages(&brief, &searches, pages, scout::READS);
         let raw = self.scout_asks(target, brief.answer_prompt(&agent.display_name, &passages), job.token_ceiling, "to answer from the pages", note, used).await?;
-        let (text, uses) = scout::tidy(&raw, passages.len());
+        let (mut text, mut uses) = scout::tidy(&raw, passages.len());
         if text.is_empty() {
             return Ok(only_says(format!("I read {}, but the model gave no answer. Ask again if you still need one.", passages.iter().map(|p| format!("“{}”", p.source.title)).collect::<Vec<_>>().join(", "))));
+        }
+        show("Checking the answer against the sources…".into());
+        let parts = scout::sentences(&text);
+        match self.scout_asks(target, brief.check_prompt(&passages, &parts), 20 + 8 * parts.len() as i64, "to check each sentence against the pages", note, used).await {
+            Ok(verdict) => {
+                let bad = scout::unsupported(&verdict, parts.len());
+                for i in &bad {
+                    note.receipt.looked_up.push(LookedUp { kind: "LEFT_OUT".into(), what: web::one_line(parts[*i]), result: "the sources don't say this".into() });
+                }
+                if bad.len() == parts.len() {
+                    let read: Vec<String> = passages.iter().map(|p| format!("“{}”", p.source.title)).collect();
+                    let sources = passages.iter().map(|p| (Source { cut: p.source.cut || p.text.chars().count() < p.total, ..p.source.clone() }, p.text.clone())).collect();
+                    return Ok(Found { text: format!("I read {}, but found no answer there that holds up.", read.join(", ")), sources, from_model: true });
+                }
+                if !bad.is_empty() {
+                    let kept: String = parts.iter().enumerate().filter(|(i, _)| !bad.contains(i)).map(|(_, s)| *s).collect();
+                    // The sources that are left get new numbers.
+                    let (t, left) = scout::tidy(&kept, uses.len());
+                    uses = left.iter().map(|n| uses[n - 1]).collect();
+                    text = format!("{t}\n({} left out: the sources didn't support {}.)", if bad.len() == 1 { "One sentence".into() } else { format!("{} sentences", bad.len()) }, if bad.len() == 1 { "it" } else { "them" });
+                }
+            }
+            // An answer nobody could check is better than none, and the receipt says so.
+            Err(CoreError::Provider(_)) => {}
+            Err(e) => return Err(e),
         }
         // An answer without numbers still shows what was read for it.
         let uses = if uses.is_empty() { (1..=passages.len()).collect() } else { uses };

@@ -26,7 +26,7 @@ use crate::web;
 use crate::webaccess;
 use crate::world;
 
-pub const TEMPLATE_VERSION: &str = "roomlab-context-v10";
+pub const TEMPLATE_VERSION: &str = "roomlab-context-v11";
 pub const RECENT_OBSERVATIONS: usize = 30;
 /// Pictures sent with one turn. Older ones are only mentioned.
 pub const MAX_PICTURES: usize = 4;
@@ -179,12 +179,33 @@ Only when you are truly unsure of what you say, add \"confidence\": \"LEAN\" or 
 Allowed actions for you: {ACTIONS}
 Argument shapes: MOVE {\"to\": place}; INSPECT/TAKE/DROP {\"target\": thing}; USE {\"item\": thing, \"target\": thing}; WHISPER {\"to\": name}; TOOL {\"tool\": \"SEARCH_KNOWLEDGE\", \"query\": text} or {\"tool\": \"READ_RESOURCE\", \"id\": resource_id} or {\"tool\": \"WRITE_NOTE\", \"title\": t, \"body\": b} or {\"tool\": \"CALCULATE\", \"expression\": e}; REQUEST_SPAWN {\"display_name\": n, \"objective\": o, \"context_handoff_refs\": [resource_ids]}; ASSIGN_TASK {\"goal\": g, \"assignees\": [names]}; UPDATE_TASK {\"cluster_id\": id, \"status\": s, \"note\": n}; REPORT_FINAL/REPORT_PROGRESS use message_text.";
 
-/// Who this agent may ask to look something up. Nobody where its words may rest on private material.
-pub(crate) fn scout(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, audience: &Audience) -> Result<Option<String>> {
+/// Whether an agent can have something looked up, and by whom.
+pub enum Lookups {
+    Nobody,
+    Ask(String),
+    /// The agents have asked often enough for now.
+    Enough(String),
+    /// Switched off for this agent.
+    NotYou(String),
+}
+
+pub const HOW_TO_LOOK_UP: &str = "{\"action\": \"LOOK_UP\", \"args\": {\"question\": \"<your question>\"}}";
+
+/// Nobody looks things up where an agent's words may rest on private material.
+pub fn lookups(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, audience: &Audience) -> Result<Lookups> {
     if *audience != Audience::Room || room::room_settings(conn, run_id, room_id)?.private_info_policy != PrivateInfoPolicy::Block || webaccess::problem(conn, run_id)?.is_some() {
-        return Ok(None);
+        return Ok(Lookups::Nobody);
     }
-    Ok(webaccess::scout_in(conn, run_id, room_id)?.filter(|s| s != agent_id).map(|s| agent::display_name(conn, run_id, &s)))
+    let Some(scout) = webaccess::scout_in(conn, run_id, room_id)?.filter(|s| s != agent_id) else { return Ok(Lookups::Nobody) };
+    let name = agent::display_name(conn, run_id, &scout);
+    // What a worker says goes to its parent only.
+    Ok(if auth::require_agent(conn, run_id, agent_id)?.parent_agent_id.is_some() || !auth::allowed_actions(conn, run_id, agent_id)?.contains(&ActionKind::Speak) || agent::get_profile(conn, run_id, agent_id)?.no_lookups {
+        Lookups::NotYou(name)
+    } else if crate::scout::agents_asked_enough(conn, run_id, room_id)? {
+        Lookups::Enough(name)
+    } else {
+        Lookups::Ask(name)
+    })
 }
 
 /// What an agent found when it last inspected a thing.
@@ -317,12 +338,14 @@ fn compile(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, job: 
         _ => None,
     };
     let (timed, over) = (clock.is_some(), clock.is_some_and(|s| s.ended));
+    let lookups = lookups(conn, run_id, agent_id, room_id, audience)?;
+    let may_look_up = matches!(lookups, Lookups::Ask(_));
     let actions: Vec<String> = allowed.iter().filter(|a| match a {
         ActionKind::Move | ActionKind::Take | ActionKind::Drop | ActionKind::Use | ActionKind::Knock | ActionKind::Summon if over => false,
         ActionKind::Knock | ActionKind::Shout => story,
         ActionKind::Look => !timed,
         _ => true,
-    }).map(|x| x.as_str()).collect();
+    }).filter(|a| **a != ActionKind::LookUp).map(|x| x.as_str()).chain(may_look_up.then(|| ActionKind::LookUp.as_str())).collect();
     let mut segments = vec![];
 
     // 1. Stable signed system instructions.
@@ -394,8 +417,12 @@ fn compile(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, job: 
     if blind.is_some() {
         rules.push_str(" Everyone is answering this at the same time and nobody sees the others' answers until all are in. Give your own view, and don't guess what the others will say.");
     }
-    if let Some(scout) = scout(conn, run_id, agent_id, room_id, audience)? {
-        rules.push_str(&format!(" Nobody here can open links or search the web, except {scout}, who looks things up on Wikipedia. If something needs a fact you aren't sure of, ask with @{scout} and one clear question, all in one message you SPEAK (SEARCH_KNOWLEDGE only finds notes in this app); the answer comes later, with numbered sources. Don't ask {scout} for opinions."));
+    const NOBODY_ELSE: &str = " Nobody here can open links or search the web, except";
+    match &lookups {
+        Lookups::Ask(scout) => rules.push_str(&format!("{NOBODY_ELSE} {scout}, who looks things up on Wikipedia. You can have {scout} look something up whenever you want, with the action LOOK_UP {{\"question\": text}}: one clear question that makes sense on its own. It is posted in the room for you, and the answer comes later, with numbered sources. SEARCH_KNOWLEDGE only finds notes in this app. Don't ask {scout} for opinions.")),
+        Lookups::Enough(scout) => rules.push_str(&format!("{NOBODY_ELSE} {scout}, who has been asked enough for now.")),
+        Lookups::NotYou(scout) => rules.push_str(&format!("{NOBODY_ELSE} {scout}, whom you can't ask yourself.")),
+        Lookups::Nobody => {}
     }
     if a.parent_agent_id.is_some() {
         rules.push_str(" You are a task worker: your messages go only to your parent. Finish with REPORT_FINAL.");
@@ -611,6 +638,10 @@ fn compile(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, job: 
         if crate::scheduler::other_questions(conn, run_id, j)? > 0 {
             trig.push_str("\nOther messages to you will each get their own turn, so answer only this one now.");
         }
+    }
+    if may_look_up {
+        // Small models forget what stands further up, so they had to be told again where they decide.
+        trig.push_str(&format!("\nIf someone wants something looked up, or it turns on a fact you aren't sure of, don't guess and don't ask others to do it. Look it up yourself: {HOW_TO_LOOK_UP}"));
     }
     segments.push(Segment { label: "TRIGGER".into(), text: format!("{trig}\nRespond now with one JSON object.") });
 

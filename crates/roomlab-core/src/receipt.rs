@@ -97,7 +97,7 @@ pub struct Receipt {
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct LookedUp {
-    /// SEARCH or PAGE
+    /// SHARED, SEARCH, PAGE, or LEFT_OUT for a sentence of the answer that the pages didn't support
     pub kind: String,
     pub what: String,
     pub result: String,

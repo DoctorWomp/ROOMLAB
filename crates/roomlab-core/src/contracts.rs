@@ -50,7 +50,7 @@ screaming_enum!(ObsKind {
 screaming_enum!(ObsStatus { Observed, Reported, Inferred, Degraded, Missing, Expired, Unknown });
 screaming_enum!(ActionKind {
     Look, Inspect, Move, Speak, Whisper, Take, Drop, Use, Wait, Ask, RequestSpawn, NoOp, Summon,
-    Tool, ReportProgress, ReportFinal, AskParent, AssignTask, UpdateTask, Knock, Shout
+    Tool, ReportProgress, ReportFinal, AskParent, AssignTask, UpdateTask, Knock, Shout, LookUp
 });
 screaming_enum!(ReasonCode {
     Ok, InvalidSchema, ActorNotActive, NotMember, TargetUnknown, NotVisible, CapabilityDenied,
@@ -355,6 +355,9 @@ pub struct AgentProfile {
     /// Looks things up on the web for the others instead of taking part in the talk.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub researcher: bool,
+    /// May not have anything looked up. Left out: it may, where there is someone to ask.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_lookups: bool,
 }
 
 impl AgentProfile {

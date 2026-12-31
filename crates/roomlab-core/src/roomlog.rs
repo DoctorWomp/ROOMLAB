@@ -131,6 +131,10 @@ fn seen(receipt: &Value, seq_of: &HashMap<&str, i64>) -> String {
         let why: Vec<String> = list(&receipt["sent"]).iter().map(|x| s(x, "why").to_string()).collect();
         out.push_str(&format!("\n>   sent {} times: {}", why.len(), why.join("; ")));
     }
+    for l in list(&receipt["looked_up"]) {
+        let what = match s(&l, "kind") { "SEARCH" => "searched for", "LEFT_OUT" => "left out", _ => "opened" };
+        out.push_str(&format!("\n>   {what} “{}”: {}", s(&l, "what"), s(&l, "result")));
+    }
     if let Some(m) = receipt["copied"]["message_id"].as_str() {
         out.push_str(&format!("\n>   first copied {} words from #{} ({})", receipt["copied"]["words"], seq_of.get(m).copied().unwrap_or(0), s(&receipt["copied"], "outcome").to_lowercase().replace('_', " ")));
     }
@@ -155,7 +159,7 @@ fn mechanics(turn: &Value, req: Option<&Value>, done: Option<&Value>, seq_of: &H
         }
         out.push_str(&format!(" · limit {}", n(sampling, "max_tokens").unwrap_or(0)));
     }
-    if let Some(p) = done.map(|d| &d["payload"]["pictures"]).filter(|p| s(p, "status") != "NONE") {
+    if let Some(p) = done.map(|d| &d["payload"]["pictures"]).filter(|p| !matches!(s(p, "status"), "NONE" | "")) {
         out.push_str(&format!(" · pictures {} ({} sent)", s(p, "status").to_lowercase(), n(p, "sent").unwrap_or(0)));
     }
     if n(r, "repair_attempted") == Some(1) {

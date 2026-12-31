@@ -10,6 +10,7 @@ use crate::attachments;
 use crate::audience::{self, Audience};
 use crate::auth::{self, AgentRow};
 use crate::comms::{self, PostSpec, Posted};
+use crate::context::{self, Lookups};
 use crate::contracts::*;
 use crate::error::{reject, CoreError, Result};
 use crate::events::{self, NewEvent};
@@ -17,6 +18,7 @@ use crate::ids::new_id;
 use crate::org::{self, TaskCluster};
 use crate::room;
 use crate::scheduler::{self, EnqueueSpec};
+use crate::scout;
 use crate::soma;
 use crate::spawn;
 use crate::tools;
@@ -126,6 +128,7 @@ fn keep_private(conn: &Connection, run_id: &str, room_id: &str, req: &mut Action
             req.args.remove("text");
         }
         ActionKind::Shout => return reject(ReasonCode::CapabilityDenied, "SHOUT works only in Story rooms"),
+        ActionKind::LookUp => return reject(ReasonCode::AclDenied, scout::NOT_FROM_PRIVATE),
     }
     Ok(())
 }
@@ -141,6 +144,41 @@ pub fn outdated(conn: &Connection, run_id: &str, room_id: &str, since: i64) -> R
         |r| r.get(0),
     )?;
     Ok(n > 0)
+}
+
+/// LOOK_UP is the question to Scout, said in the room, so that everyone sees what is asked and the model
+/// doesn't have to know how to call someone.
+fn ask_for_lookup(conn: &Connection, run_id: &str, room_id: &str, agent_id: &str, audience: &Audience, req: &mut ActionRequest) -> Result<()> {
+    let one_line = |t: &str| t.replace('@', "").split_whitespace().collect::<Vec<_>>().join(" ").chars().take(scout::QUESTION_CHARS).collect::<String>();
+    let given = ["question", "query", "text", "topic"].iter().find_map(|k| req.args.get(*k).and_then(|v| v.as_str())).map(one_line).filter(|q| !q.is_empty());
+    let said = req.message_text.take().filter(|t| !t.trim().is_empty());
+    let (question, intro) = match given {
+        Some(q) => (q, said),
+        None => (said.as_deref().map(one_line).unwrap_or_default(), None),
+    };
+    req.args = Map::new();
+    req.action = ActionKind::Speak;
+    let who = match context::lookups(conn, run_id, agent_id, room_id, audience)? {
+        Lookups::Ask(who) => who,
+        // What it wanted to say besides can still be said.
+        _ if intro.is_some() => {
+            req.message_text = intro;
+            return Ok(());
+        }
+        Lookups::Enough(who) => return reject(ReasonCode::InvalidSchema, format!("{who} can't be asked again before the person says something. Say what you know, and that you couldn't check it")),
+        Lookups::NotYou(_) | Lookups::Nobody => return reject(ReasonCode::InvalidSchema, "you can't have anything looked up here. Say what you know, and that you couldn't check it"),
+    };
+    if question.is_empty() {
+        return reject(ReasonCode::InvalidSchema, "LOOK_UP requires args.question");
+    }
+    // Often the model says the question as well. Once is enough.
+    let call = format!("@{who}");
+    let intro = intro.filter(|t| !t.to_lowercase().contains(&call.to_lowercase()) && !one_line(t).to_lowercase().contains(&question.to_lowercase()));
+    req.message_text = Some(match intro {
+        Some(t) => format!("{}\n\n{call} {question}", t.trim()),
+        None => format!("{call} {question}"),
+    });
+    Ok(())
 }
 
 fn text_of(req: &ActionRequest) -> Option<String> {
@@ -178,6 +216,9 @@ pub fn apply_in_tx(conn: &Connection, run_id: &str, req: &ActionRequest, ctx: &A
     let trusted = room::room_settings(conn, run_id, &ctx.room_id)?.private_info_policy == PrivateInfoPolicy::TrustedDiscretion;
     if let Audience::Private(with) = &audience {
         keep_private(conn, run_id, &ctx.room_id, &mut req, with, kind, trusted)?;
+    }
+    if req.action == ActionKind::LookUp {
+        ask_for_lookup(conn, run_id, &ctx.room_id, &actor.id, &audience, &mut req)?;
     }
     let mut soma_adjust = vec![];
     if let Some(t) = text_of(&req) {
@@ -595,6 +636,9 @@ fn normalise(v: &mut Value) {
     if let Some(o) = v.as_object_mut() {
         if let Some(Value::String(a)) = o.get_mut("action") {
             *a = a.trim().to_uppercase().replace([' ', '-'], "_");
+            if matches!(a.as_str(), "LOOKUP" | "ASK_SCOUT" | "WEB_SEARCH" | "SEARCH_WEB") {
+                *a = "LOOK_UP".into();
+            }
         }
         if let Some(Value::String(c)) = o.get_mut("confidence") {
             *c = c.trim().to_uppercase().replace([' ', '-'], "_");
@@ -621,6 +665,37 @@ fn normalise(v: &mut Value) {
     }
 }
 
+/// Models write formulas such as `\alpha` into their reply without escaping them, which breaks the JSON or
+/// turns `\beta` into a control character and "eta". Such a backslash is meant as it is.
+fn mend_escapes(json: &str) -> std::borrow::Cow<'_, str> {
+    /// Commands that begin like an escape that is also used on purpose.
+    const COMMANDS: &[&str] = &["theta", "times", "tau", "text", "textbf", "tfrac", "nabla", "neq", "notin", "rho", "rightarrow"];
+    if !json.contains('\\') {
+        return json.into();
+    }
+    let mut out = String::with_capacity(json.len() + 8);
+    let mut rest = json;
+    while let Some(i) = rest.find('\\') {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        let word: &str = &after[..after.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(after.len())];
+        let next = after.chars().next();
+        let fine = match next {
+            Some('"' | '\\' | '/') => true,
+            Some('b' | 'f') => word.len() == 1,
+            Some('n' | 'r' | 't') => !COMMANDS.contains(&word),
+            Some('u') => after.len() >= 5 && after.as_bytes()[1..5].iter().all(u8::is_ascii_hexdigit),
+            _ => false,
+        };
+        out.push_str(if fine { "\\" } else { "\\\\" });
+        let n = if fine { next.map_or(0, char::len_utf8) } else { 0 };
+        out.push_str(&after[..n]);
+        rest = &after[n..];
+    }
+    out.push_str(rest);
+    out.into()
+}
+
 /// Some models escape a paragraph break twice, which leaves `\n\n` as text. Left alone next to code.
 fn real_breaks(text: String) -> String {
     if text.contains('`') { text } else { text.replace("\\n\\n", "\n\n") }
@@ -634,7 +709,8 @@ pub fn parse_model_output(raw: &str, plain_text_as_speak: bool) -> ParseOutcome 
     }
     match extract_json(s) {
         Some(j) => {
-            let mut v: Value = match serde_json::from_str(j) {
+            let j = mend_escapes(j);
+            let mut v: Value = match serde_json::from_str(&j) {
                 Ok(v) => v,
                 Err(e) => return ParseOutcome::Invalid(format!("malformed JSON: {e}")),
             };
@@ -665,5 +741,27 @@ pub fn to_request(run_id: &str, agent_id: &str, based_on: i64, a: ModelAction) -
         message_text: a.message_text,
         reaction_lane: a.reaction_lane,
         confidence: a.confidence,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(raw: &str) -> String {
+        match parse_model_output(raw, false) {
+            ParseOutcome::Action(a) => a.message_text.unwrap_or_default(),
+            o => panic!("{raw}: {o:?}"),
+        }
+    }
+
+    #[test]
+    fn formulas_dont_break_a_reply() {
+        let say = |t: &str| text(&format!(r#"{{"action":"SPEAK","message_text":"{t}"}}"#));
+        assert_eq!(say(r"when $\alpha(t)$ spikes, \(x\) is 5\%"), r"when $\alpha(t)$ spikes, \(x\) is 5\%");
+        assert_eq!(say(r"\beta \theta \frac{1}{2} \rho \times \underline{a}"), r"\beta \theta \frac{1}{2} \rho \times \underline{a}");
+        // What is escaped properly stays as it was meant.
+        assert_eq!(say(r#"a\nnew line\tand \"quote\" \u00e9 \\alpha C:\\new"#), "a\nnew line\tand \"quote\" é \\alpha C:\\new");
+        assert_eq!(say(r"one\n\nTwo\rthree"), "one\n\nTwo\rthree");
     }
 }

@@ -1,4 +1,12 @@
-# RoomLab 0.1.0-beta.11 — release notes
+# RoomLab 0.1.0-beta.11.1 — release notes
+
+- Agents ask Scout by themselves now, also with small models such as Gemma 4 E4B. You can switch it off per agent: Edit agent → *Can have Scout look things up*.
+- Scout's answers are checked against the articles, sentence by sentence. What they don't support is left out. Wrong comparisons can still slip through.
+- "@scout" in quotes no longer sets Scout off.
+
+The database doesn't change from beta.11. If you switch Scout off for an agent and then go back to beta.11, that version can't read the agent.
+
+New in beta.11:
 
 - **🌐 Web** above the chat: allow web access, and RoomLab opens the links you write and shares the page's text with your agents. It is off until you allow it.
 - **Scout** looks things up on Wikipedia. Add it under 🌐 Web, then write "@Scout" and your question. It answers with sources you can open.

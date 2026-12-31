@@ -1,5 +1,24 @@
 # RoomLab test report
 
+## 0.1.0-beta.11.1 — 2026-12-31 (agents ask Scout, and Scout sticks to its sources)
+
+| Suite | Result |
+|---|---|
+| Rust core + integration | **338 passed, 0 failed** (6 new) |
+| Frontend unit | **32 passed** |
+| GUI `web.mjs`, 3 checks new | **12/12 checks passed** |
+| GUI smoke on the built `RoomLab.exe` (demo) | **27/27 checks passed** |
+| GUI `story` / `bench` / `steady_chat` / `memory` / `independent` / `rooms` / `new_agent` | **17/17**, **9/9**, **9/9**, **7/7**, **7/7**, **7/7** and **6/6 checks passed** |
+
+**With Gemma 4 E4B and the real Wikipedia** (`real_scout.rs`, a few runs, judged by eye). The requests of a chat in which beta.11 went wrong, played again:
+- Asked to try Scout, one of the three agents did so in both complete runs, thinking on and off. On beta.11 none managed it without help.
+- Asked whether Everest is the tallest mountain from base to peak, an agent had it looked up without being told. Asked for dinner ideas, nobody did.
+- An announcement that mentions "@scout" in quotes no longer sets it off.
+- "What is cognitive friction and how does it relate to creative problem-solving?" is answered from the article, and says that the sources don't tell the second part. On beta.11 it cited an agent's idea as a fact.
+- The answer about Everest contained a wrong comparison (20,310 ft called taller than 29,029 ft) that the check of the sentences didn't notice.
+
+The check itself, on 45 prepared statements about seven articles: 44 judged correctly, about a second per answer.
+
 ## 0.1.0-beta.11 — 2026-12-28 (web access: links and Scout)
 
 | Suite | Result |

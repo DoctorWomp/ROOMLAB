@@ -71,6 +71,7 @@ pub fn profile_from_seed(s: &ProfileSeed) -> AgentProfile {
         thinking: None,
         model_id: None,
         researcher: false,
+        no_lookups: false,
     }
 }
 

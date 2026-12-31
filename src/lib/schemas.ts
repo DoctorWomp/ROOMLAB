@@ -13,7 +13,7 @@ export type ViewRole = "OPERATOR" | "PARTICIPANT";
 export type ActionKind =
   | "LOOK" | "INSPECT" | "MOVE" | "SPEAK" | "WHISPER" | "TAKE" | "DROP" | "USE" | "WAIT" | "ASK"
   | "REQUEST_SPAWN" | "NO_OP" | "SUMMON" | "TOOL" | "REPORT_PROGRESS" | "REPORT_FINAL" | "ASK_PARENT"
-  | "ASSIGN_TASK" | "UPDATE_TASK" | "KNOCK" | "SHOUT";
+  | "ASSIGN_TASK" | "UPDATE_TASK" | "KNOCK" | "SHOUT" | "LOOK_UP";
 export const ALL_ACTIONS: ActionKind[] = [
   "SPEAK", "ASK", "WHISPER", "NO_OP", "WAIT", "TOOL", "LOOK", "INSPECT", "MOVE", "TAKE", "DROP", "USE",
   "SUMMON", "REQUEST_SPAWN", "ASSIGN_TASK", "UPDATE_TASK", "REPORT_PROGRESS", "REPORT_FINAL", "ASK_PARENT", "KNOCK", "SHOUT",
@@ -84,6 +84,8 @@ export interface AgentProfile {
   model_id?: string | null;
   /** Looks things up when asked, instead of taking part in the talk. */
   researcher?: boolean;
+  /** May not have Scout look things up. */
+  no_lookups?: boolean;
 }
 
 export interface Track { id: string; name: string; icon: string }
@@ -186,7 +188,7 @@ export interface Receipt {
   pictures: SawPicture[];
   sent: { why: string; at_ms: number; max_tokens: number; fingerprint: string; result: string | null }[];
   copied: CopiedFrom | null;
-  looked_up: { kind: "SHARED" | "SEARCH" | "PAGE"; what: string; result: string }[];
+  looked_up: { kind: "SHARED" | "SEARCH" | "PAGE" | "LEFT_OUT"; what: string; result: string }[];
 }
 export interface SeenLine { message_id: string; seq: number; author: string; start: string }
 export interface ReplyReceipt {

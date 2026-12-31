@@ -86,3 +86,40 @@ async fn real_links() {
     e.process_next(&run, &mut |_d| {}).await.unwrap();
     messages_text(e, &run, &room).iter().for_each(|(who, t)| println!("{who}: {t}\n"));
 }
+
+/// The chat in which Gemma 4 E4B didn't know how to ask Scout, played again with the same requests.
+#[tokio::test]
+#[ignore = "needs a real model and the internet"]
+async fn the_chat_that_went_wrong() {
+    let (Ok(url), Ok(model)) = (std::env::var("ROOMLAB_REAL_URL"), std::env::var("ROOMLAB_REAL_MODEL")) else { panic!("set ROOMLAB_REAL_URL and ROOMLAB_REAL_MODEL") };
+    let env = engine();
+    let e = &env.e;
+    point_provider_at(e, &url, &model);
+    e.update_settings(|s| (s.provider.timeout_secs, s.provider.thinking) = (120, if std::env::var("THINK").is_ok() { ThinkingMode::On } else { ThinkingMode::Off })).unwrap();
+    e.update_settings(|s| s.provider.reasoning_allowance_tokens = 8000).unwrap();
+    let run = e.new_run("scout", None, SessionType::Sandbox, 1).unwrap();
+    let room = e.create_open_chat(&run, "lab").unwrap();
+    e.set_scout(&run, &room, true).unwrap();
+    e.set_web_access(true).unwrap();
+    let default = "I think 'delightful absurdity' is intentional cognitive friction: a roadblock that leads to breakthroughs. What do you think?|i've just added a feature i want you to help me test, the Scout agent is a dedicated web search agent that you can query with \"@scout\" and it will search wikipedia for knowledge and relay what it finds back to the room|can you agents test the scout feature so I can see if it works when you ask it to search something for you?|@scout what is cognitive friction and how does it relate to creative problem-solving or learning?|@scout can you look up anisotropic filtering";
+    for q in std::env::var("ROOMLAB_REAL_CHAT").unwrap_or(default.into()).split('|') {
+        println!("\n== {q}");
+        e.post_human(&run, &room, q, AudienceScope::RoomMembers, vec![], vec![]).unwrap();
+        let start = std::time::Instant::now();
+        for _ in 0..std::env::var("TURNS").ok().and_then(|t| t.parse().ok()).unwrap_or(4) {
+            let from = messages_text(e, &run, &room).len();
+            let Some(r) = e.process_next(&run, &mut |_d| {}).await.unwrap() else { break };
+            println!("[{:.1} s] {} {}", start.elapsed().as_secs_f32(), r.agent_id, r.detail);
+            for (who, t) in messages_text(e, &run, &room).split_off(from) {
+                println!("  {who}: {t}");
+            }
+            let id: Option<String> = e.read(|c| Ok(c.query_row("SELECT MAX(message_id) FROM messages WHERE run_id=?1 AND author_id='scout' AND seq=(SELECT MAX(seq) FROM messages WHERE run_id=?1 AND author_id='scout')", [&run], |r| r.get(0))?)).unwrap();
+            if let (true, Some(id)) = (r.agent_id == "scout", id) {
+                if let Some(x) = e.reply_receipt(&run, &id).unwrap().receipt {
+                    x.looked_up.iter().for_each(|l| println!("      {} {}: {}", l.kind, l.what, l.result));
+                }
+            }
+        }
+        e.tx(|c| Ok(c.execute("UPDATE jobs SET status='CANCELLED' WHERE run_id=?1 AND status='QUEUED'", [&run])?)).unwrap();
+    }
+}
