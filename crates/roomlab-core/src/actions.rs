@@ -166,7 +166,7 @@ fn ask_for_lookup(conn: &Connection, run_id: &str, room_id: &str, agent_id: &str
             return Ok(());
         }
         Lookups::Enough(who) => return reject(ReasonCode::InvalidSchema, format!("{who} can't be asked again before the person says something. Say what you know, and that you couldn't check it")),
-        Lookups::NotYou(_) | Lookups::Nobody => return reject(ReasonCode::InvalidSchema, "you can't have anything looked up here. Say what you know, and that you couldn't check it"),
+        Lookups::NotYou(_) | Lookups::Missing | Lookups::Nobody => return reject(ReasonCode::InvalidSchema, "you can't have anything looked up here. Say what you know, and that you couldn't check it"),
     };
     if question.is_empty() {
         return reject(ReasonCode::InvalidSchema, "LOOK_UP requires args.question");

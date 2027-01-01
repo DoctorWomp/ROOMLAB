@@ -15,6 +15,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::actions::{self, ActionContext, ParseOutcome};
+use crate::audience::Audience;
 use crate::auth;
 use crate::comms::{self, PostSpec};
 use crate::context::{self, ChatMsg};
@@ -32,6 +33,7 @@ use crate::receipt::{self, CopiedFrom, Receipt, SawPicture, Sent};
 use crate::room;
 use crate::rounds;
 use crate::scheduler::{self, Job, Lane};
+use crate::scout;
 use crate::spawn;
 use crate::trash;
 use crate::web;
@@ -839,6 +841,22 @@ impl Engine {
             repaired = true;
             if let Some(p) = self.ask_again(turn, &target, &gen, job.token_ceiling.min(300), &mut res, &problem, plain_ok, &mut note).await? {
                 parsed = p;
+            }
+        }
+        // "Let me ask Scout" asks nobody. Once more, so that it does or leaves it out.
+        if let Some(said) = spoken(&parsed).filter(|_| !repaired).map(String::from) {
+            let scout = match self.read(|c| context::lookups(c, run_id, &agent.id, &job.room_id, &job.private_with.clone().map_or(Audience::Room, Audience::Private)))? {
+                context::Lookups::Ask(name) => Some(name),
+                _ => None,
+            };
+            if let Some(name) = scout.filter(|n| scout::only_announced(&said, n)) {
+                repaired = true;
+                let problem = format!("talks about {name} looking something up, but that alone doesn't ask {name}. If you want it looked up, do it now: {}, and put what you want to say besides in \"message_text\". Otherwise say it again without that", context::HOW_TO_LOOK_UP);
+                let before = res.text.clone();
+                match self.ask_again(turn, &target, &gen, job.token_ceiling, &mut res, &problem, plain_ok, &mut note).await? {
+                    Some(p) if matches!(&p, ParseOutcome::Action(a) if a.action == ActionKind::LookUp) || spoken(&p).is_some() => parsed = p,
+                    _ => res.text = before,
+                }
             }
         }
         // An agent that takes over another's words adds nothing and looks like agreement. One rewrite;

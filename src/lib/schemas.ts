@@ -47,6 +47,8 @@ export interface RoomSettings {
   child_max_output_tokens: number; plain_text_as_speak: boolean; narrative_resolution: "MINIMAL" | "BALANCED" | "CINEMATIC";
   unavailable_policy: string; org_mode: "MANUAL" | "ASSISTED" | "SELF_ORGANIZING"; default_model_route: string;
   soma_enabled: boolean; read_only: boolean; private_info_policy: "BLOCK" | "TRUSTED_DISCRETION"; open_chat: boolean;
+  /** How long agents go on among themselves until the person writes again. */
+  talk_length: "SHORT" | "LONG" | "UNTIL_PAUSED";
   blind_first: boolean; shuffle_order: boolean; copy_check: boolean; fact_check: boolean;
   recall: boolean; memory_card: boolean; memory_everywhere: boolean; memory_ask: boolean; follow_up: boolean;
 }

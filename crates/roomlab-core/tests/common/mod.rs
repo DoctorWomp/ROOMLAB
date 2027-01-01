@@ -252,3 +252,13 @@ pub async fn start_stub(replies: Vec<String>, chunk_delay_ms: u64) -> Stub {
     });
     Stub { base_url: format!("http://127.0.0.1:{port}/v1"), log, handle }
 }
+
+#[allow(dead_code)]
+pub fn change_room(e: &Engine, run: &str, room_id: &str, f: impl FnOnce(&mut roomlab_core::room::RoomSettings)) {
+    e.tx(|c| {
+        let mut s = roomlab_core::room::room_settings(c, run, room_id)?;
+        f(&mut s);
+        roomlab_core::room::set_room_settings(c, run, room_id, &s)
+    })
+    .unwrap();
+}

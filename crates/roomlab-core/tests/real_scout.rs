@@ -123,3 +123,69 @@ async fn the_chat_that_went_wrong() {
         e.tx(|c| Ok(c.execute("UPDATE jobs SET status='CANCELLED' WHERE run_id=?1 AND status='QUEUED'", [&run])?)).unwrap();
     }
 }
+
+/// After a chat like the person's, it goes quiet a few times. What do they look up, and what comes of it?
+#[tokio::test]
+#[ignore = "needs a real model and the internet"]
+async fn quiet_moments() {
+    let (Ok(url), Ok(model)) = (std::env::var("ROOMLAB_REAL_URL"), std::env::var("ROOMLAB_REAL_MODEL")) else { panic!("set ROOMLAB_REAL_URL and ROOMLAB_REAL_MODEL") };
+    let env = engine();
+    let e = &env.e;
+    point_provider_at(e, &url, &model);
+    e.update_settings(|s| (s.provider.timeout_secs, s.provider.thinking, s.provider.reasoning_allowance_tokens) = (120, ThinkingMode::Off, 8000)).unwrap();
+    let run = e.new_run("quiet", None, SessionType::Sandbox, 1).unwrap();
+    let room = e.create_open_chat(&run, "lab").unwrap();
+    e.set_scout(&run, &room, true).unwrap();
+    e.set_web_access(true).unwrap();
+    change_room(e, &run, &room, |s| s.talk_length = TalkLength::UntilPaused);
+    let start = std::time::Instant::now();
+    let secs: u64 = std::env::var("SECS").ok().and_then(|t| t.parse().ok()).unwrap_or(100);
+    let mut shown = 0;
+    let mut turns = 0;
+    for t in std::env::var("ROOMLAB_REAL_CHAT").unwrap_or("It's weird to think that you're running on silicon and electricity on my desk. If I pull the plug, does this conversation leave any trace?".into()).split('|') {
+        e.post_human(&run, &room, t, AudienceScope::RoomMembers, vec![], vec![]).unwrap();
+        while start.elapsed().as_secs() < secs {
+            let r = e.process_next(&run, &mut |_d| {}).await.unwrap();
+            let all = messages_text(e, &run, &room);
+            for (who, t) in &all[shown..] {
+                println!("  [{:.0} s] {who}: {t}", start.elapsed().as_secs_f32());
+            }
+            shown = all.len();
+            turns += 1;
+            // Only the first answer, then straight to the quiet moments.
+            if r.is_none() || turns == 1 {
+                e.tx(|c| Ok(c.execute("UPDATE jobs SET status='CANCELLED' WHERE run_id=?1 AND status='QUEUED'", [&run])?)).unwrap();
+                if !e.offer_opener(&run, roomlab_core::ids::now_ms() + 46_000).unwrap() {
+                    break;
+                }
+                println!("-- quiet");
+            }
+        }
+    }
+}
+
+/// Which rows of a real table would Scout read? The pages are kept in ROOMLAB_PAGES, so that trying out needs no new requests.
+#[tokio::test]
+#[ignore = "needs the internet"]
+async fn real_tables() {
+    let w = roomlab_core::web::Web::default();
+    let keep = std::path::PathBuf::from(std::env::var("ROOMLAB_PAGES").expect("a folder for the pages"));
+    for (title, asked) in [
+        ("List of tallest buildings", "what are the five tallest buildings in the world and how high are they?"),
+        ("List of tallest buildings", "how tall is the Shanghai Tower?"),
+        ("List of large language models", "which large language models came out in December 2026?"),
+        ("List of large language models", "what are the latest models and how many parameters do they have?"),
+        ("List of large language models", "how many parameters does GPT-3 have?"),
+    ] {
+        let file = keep.join(format!("{title}.txt"));
+        if !file.exists() {
+            let (a, t) = (w.wikipedia_article(title).await.unwrap(), w.wikipedia_tables(title).await.unwrap());
+            std::fs::write(&file, format!("{}\n\n== Tables ==\n{}", a.text, t.text)).unwrap();
+        }
+        let text = std::fs::read_to_string(&file).unwrap();
+        let b = roomlab_core::scout::Brief { asks: vec![asked.into()], today: "Friday, 1 January 2027".into(), ..Default::default() };
+        let p = b.read(&text, 5000);
+        println!("\n== {asked} ({} of {} characters)", p.chars().count(), text.chars().count());
+        p.lines().for_each(|l| println!("  {}", l.chars().take(170).collect::<String>()));
+    }
+}

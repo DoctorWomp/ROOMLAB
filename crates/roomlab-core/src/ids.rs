@@ -11,6 +11,16 @@ pub fn now_utc() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
+/// The date in the person's time zone, in words.
+pub fn today() -> String {
+    chrono::Local::now().format("%A, %-d %B %Y").to_string()
+}
+
+/// The date and time in the person's time zone, in words.
+pub fn now_in_words() -> String {
+    chrono::Local::now().format("%A, %-d %B %Y, %H:%M").to_string()
+}
+
 pub fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }

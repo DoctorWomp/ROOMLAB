@@ -129,16 +129,16 @@ async fn an_old_message_comes_back_when_it_matters() {
 async fn what_was_said_in_private_is_never_looked_up_for_the_room() {
     let (env, run, g, _stub) = pair(vec![QUIET.into()]).await;
     let e = &env.e;
-    put(e, &run, &g, HUMAN_ID, "The surprise party for Bo is on Friday at the lighthouse.", Some("ada"));
+    put(e, &run, &g, HUMAN_ID, "The surprise party for Bo is on Tidewell at the lighthouse.", Some("ada"));
     put(e, &run, &g, "bo", "My own surprise: I have a lighthouse key.", Some("ada"));
     chatter(e, &run, &g, 45);
     tell(e, &run, &g, "@Ada @Bo anything about a lighthouse surprise?", None);
     for a in ["ada", "bo"] {
-        assert!(!whole(&prompt(e, &run, a)).contains("Friday") && !whole(&prompt(e, &run, a)).contains("key"), "{a}");
+        assert!(!whole(&prompt(e, &run, a)).contains("Tidewell") && !whole(&prompt(e, &run, a)).contains("key"), "{a}");
     }
     // Asked in private by the person who said it, it may be used.
     tell(e, &run, &g, "Where was the surprise party again, the lighthouse?", Some("ada"));
-    assert!(section(&prompt(e, &run, "ada"), "EARLIER").contains("Friday"));
+    assert!(section(&prompt(e, &run, "ada"), "EARLIER").contains("Tidewell"));
     // Answering Bo in private: not what the person told Ada.
     cancel_turns(e, &run);
     e.tx(|c| {
@@ -147,7 +147,7 @@ async fn what_was_said_in_private_is_never_looked_up_for_the_room() {
     }).unwrap();
     let p = prompt(e, &run, "ada");
     assert_eq!(p.audience, "PRIVATE:bo");
-    assert!(!whole(&p).contains("Friday"));
+    assert!(!whole(&p).contains("Tidewell"));
 }
 
 #[tokio::test]
@@ -256,7 +256,7 @@ async fn a_review_keeps_only_what_was_really_said() {
     for t in ["My sister Ana lives in Porto.", "My gym locker is 4417, by the pool.", "I don't like olives.", "What time is it?"] {
         put(e, &run, &g, HUMAN_ID, t, None);
     }
-    put(e, &run, &g, HUMAN_ID, "SECRET: the party is on Friday.", Some("ada"));
+    put(e, &run, &g, HUMAN_ID, "SECRET: the party is on Tidewell.", Some("ada"));
     put(e, &run, &g, "bo", "SECRET: I broke the vase.", Some("ada"));
     tell(e, &run, &g, "@Ada @Bo hm", None);
     cancel_turns(e, &run);
@@ -278,7 +278,7 @@ async fn a_review_keeps_only_what_was_really_said() {
         assert!(seen < 9);
     }
     let all: Vec<String> = stub.log.chats().iter().map(|c| c.to_string()).collect();
-    assert!(all.iter().any(|c| c.contains("party is on Friday") && !c.contains("vase") && !c.contains("Porto") || c.contains("party")) || all.iter().all(|c| !c.contains("vase")));
+    assert!(all.iter().any(|c| c.contains("party is on Tidewell") && !c.contains("vase") && !c.contains("Porto") || c.contains("party")) || all.iter().all(|c| !c.contains("vase")));
     assert!(all.iter().all(|c| !c.contains("vase")), "what agents tell each other isn't written down");
     let n = stub.log.chat_calls();
     assert!(e.review_memory(&run, later(e, &run, 60_000), epoch).await.unwrap().is_none());

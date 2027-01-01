@@ -27,12 +27,33 @@ pub const PRIO_HUMAN_DIRECT: i64 = 0;
 pub const PRIO_TASK: i64 = 1;
 pub const PRIO_GROUP: i64 = 2;
 pub const PRIO_AMBIENT: i64 = 3;
-/// Open chat: replies agents may add among themselves after everyone who was asked has had a turn.
+/// Open chat: how long agents go on among themselves until the human says something again.
+pub struct Talk {
+    /// Replies they may add after everyone who was asked has had a turn, and each time someone brought something up.
+    pub follow_ups: i64,
+    /// How often they may bring something up unasked.
+    pub openers: i64,
+    /// How long it must be quiet before that.
+    pub quiet_ms: i64,
+}
+
+impl Talk {
+    pub fn of(length: TalkLength) -> Talk {
+        match length {
+            TalkLength::Short => Talk { follow_ups: OPEN_FOLLOW_UPS, openers: MAX_OPENERS, quiet_ms: QUIET_MS },
+            TalkLength::Long => Talk { follow_ups: 5, openers: 8, quiet_ms: 45 * 1000 },
+            TalkLength::UntilPaused => Talk { follow_ups: 5, openers: i64::MAX, quiet_ms: 45 * 1000 },
+        }
+    }
+}
+
+/// The short talk, which is the default.
 pub const OPEN_FOLLOW_UPS: i64 = 3;
-/// Open chat: how often agents may bring something up unasked before the human says something again.
 pub const MAX_OPENERS: i64 = 2;
-/// Open chat: how long it must be quiet before that, and after how long the chat counts as over.
 pub const QUIET_MS: i64 = 90 * 1000;
+/// After this many turns in a row that brought nothing up, the chat has run dry.
+pub const DRY: i64 = 3;
+/// After how long without anyone the chat counts as over.
 pub const CHAT_OVER_MS: i64 = 10 * 60 * 1000;
 /// Why an agent gets a turn when nobody has said anything for a while.
 pub const QUIET_ROOM: &str = "the chat went quiet";
@@ -317,7 +338,7 @@ fn last_human_seq(conn: &Connection, run_id: &str, room_id: &str) -> Result<Opti
     )?)
 }
 
-fn openers_since(conn: &Connection, run_id: &str, room_id: &str, seq: i64) -> Result<i64> {
+pub fn openers_since(conn: &Connection, run_id: &str, room_id: &str, seq: i64) -> Result<i64> {
     Ok(conn.query_row("SELECT COUNT(*) FROM jobs WHERE run_id=?1 AND room_id=?2 AND reason=?3 AND enqueued_seq>?4", params![run_id, room_id, QUIET_ROOM, seq], |r| r.get(0))?)
 }
 
@@ -340,7 +361,9 @@ fn listeners(conn: &Connection, run_id: &str, m: &MessageRecord, mentions: &[Str
     let Some(human) = last_human_seq(conn, run_id, &m.room_id)? else { return Ok(vec![]) };
     let speakers = speakers(conn, run_id, &m.room_id)?;
     let said: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM messages WHERE run_id=?1 AND room_id=?2 AND author_kind='AGENT' AND visibility='ROOM_MEMBERS' AND seq>?3",
+        // What was looked up is something to talk about, not part of the talk.
+        "SELECT COUNT(*) FROM messages m WHERE run_id=?1 AND room_id=?2 AND author_kind='AGENT' AND visibility='ROOM_MEMBERS' AND seq>?3
+         AND NOT EXISTS (SELECT 1 FROM agent_profiles p WHERE p.run_id=m.run_id AND p.agent_id=m.author_id AND json_extract(p.profile_json,'$.researcher'))",
         params![run_id, m.room_id, human],
         |r| r.get(0),
     )?;
@@ -350,9 +373,10 @@ fn listeners(conn: &Connection, run_id: &str, m: &MessageRecord, mentions: &[Str
     let named = comms::parse_mentions(conn, run_id, &m.room_id, &asked)?;
     // Whoever looks things up isn't among the speakers, but a question to it is a question to one as well.
     let looked_up = webaccess::scout_in(conn, run_id, &m.room_id)?.is_some_and(|s| named.contains(&s));
-    let named = speakers.iter().filter(|(id, _)| named.contains(id)).count() + looked_up as usize;
-    let expected = if named > 0 { named } else { speakers.len() } as i64;
-    if said >= expected + OPEN_FOLLOW_UPS + openers * OPEN_FOLLOW_UPS {
+    let named = speakers.iter().filter(|(id, _)| named.contains(id)).count();
+    let expected = if named > 0 || looked_up { named } else { speakers.len() } as i64;
+    let talk = Talk::of(room::room_settings(conn, run_id, &m.room_id)?.talk_length);
+    if said >= expected + talk.follow_ups + openers * talk.follow_ups {
         return Ok(vec![]);
     }
     let waiting = {
@@ -400,12 +424,18 @@ pub fn offer_opener(conn: &Connection, run_id: &str, now: i64) -> Result<Option<
             params![run_id, room_id],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
-        if busy > 0 || !last.is_some_and(|t| (QUIET_MS..CHAT_OVER_MS).contains(&(now - t))) || openers_since(conn, run_id, &room_id, human)? >= MAX_OPENERS {
+        let settings = room::room_settings(conn, run_id, &room_id)?;
+        let talk = Talk::of(settings.talk_length);
+        if busy > 0 || !last.is_some_and(|t| (talk.quiet_ms..CHAT_OVER_MS).contains(&(now - t))) || openers_since(conn, run_id, &room_id, human)? >= talk.openers {
+            continue;
+        }
+        let word: i64 = conn.query_row("SELECT MAX(seq) FROM messages WHERE run_id=?1 AND room_id=?2 AND author_kind IN ('HUMAN','AGENT') AND visibility='ROOM_MEMBERS'", params![run_id, room_id], |r| r.get(0))?;
+        if openers_since(conn, run_id, &room_id, word)? >= DRY {
             continue;
         }
         let mut able: Vec<String> = speakers(conn, run_id, &room_id)?.into_iter().filter(|(_, c)| c.uses_model()).map(|(id, _)| id).collect();
         // Someone who left a question open goes first.
-        if room::room_settings(conn, run_id, &room_id)?.follow_up {
+        if settings.follow_up {
             let waiting = crate::memory::someone_waiting(conn, run_id, &room_id)?;
             able.sort_by_key(|id| !waiting.contains(id));
         }

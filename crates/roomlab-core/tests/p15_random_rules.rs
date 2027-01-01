@@ -205,6 +205,12 @@ impl Chat {
                 self.log.push(format!("note {} public: {on}", self.notes[i].1));
             }
             8 => {
+                if r.chance(20) {
+                    let (room, length) = (r.pick(&self.rooms).clone(), *r.pick(&["SHORT", "LONG", "UNTIL_PAUSED"]));
+                    self.log.push(format!("talk {length} in {room}"));
+                    self.env.e.tx(|c| room::change_room_settings(c, &self.run, &room, json!({"talk_length": length}).as_object().unwrap())).unwrap();
+                    return;
+                }
                 let key = *r.pick(&["blind_first", "shuffle_order", "open_chat", "recall", "memory_card", "memory_everywhere", "follow_up"]);
                 let (room, on) = (r.pick(&self.rooms).clone(), r.chance(50));
                 self.log.push(format!("{key} {on} in {room}"));

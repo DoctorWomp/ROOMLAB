@@ -264,3 +264,15 @@ So the first request turns the question into one that makes sense by itself, and
 
 **ADR-062 The model checks its own answer.** Told to say only what the sources say, a small model still adds things. Asked afterwards whether a source says a sentence, it is much better at noticing. That costs one
 short request. A sentence without a clear verdict stays, so a muddled check can't empty an answer.
+
+**ADR-063 Curiosity is a job.** With Scout in the room and a reminder in every prompt, Gemma 4 26B took 30 turns among agents without asking anything once; all its questions followed a message from the
+person. So a quiet moment is no longer only an invitation: every other time, the turn consists of having something looked up. Every other time, because the rest should come from the agents themselves.
+
+**ADR-064 The date stands at the end of the prompt.** It changes every minute, and a model server reads everything again that comes after a change. Story rooms have their own time, and controlled trials
+must be the same each time, so neither gets it.
+
+**ADR-065 Tables are fetched only when the text shows that they are missing.** They come from another address of Wikipedia, and ten requests a minute aren't many. Each row is written out with its section and
+the names of its columns, because Scout reads excerpts, and a row by itself says nothing.
+
+**ADR-066 Rows of tables are chosen differently from paragraphs.** By shared words alone, old rows with long notes beat "GPT-6.3; Dec 11", and a ranked list was read at random places. So words that are in most
+rows don't count, months match their short forms, "latest" reserves half of the room for the newest rows, and words like "tallest" or "top" start at the top of the list whose name fits best.

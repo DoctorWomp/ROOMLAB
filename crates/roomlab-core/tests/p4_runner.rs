@@ -247,7 +247,7 @@ async fn agents_may_stay_silent_when_nobody_asked_them_directly() {
 
 #[tokio::test]
 async fn a_draft_from_before_blocking_is_thrown_away_and_written_again() {
-    let (leak, clean) = (say("The party is on Friday."), say("Nothing I can share."));
+    let (leak, clean) = (say("The party is on Tidewell."), say("Nothing I can share."));
     let (env, run, g, stub) = start(&["{\"action\":\"SPEAK\",\"message_text\":\"noted\"}", &leak, &clean]).await;
     let e = &env.e;
     let policy = |p| e.tx(|c| {
@@ -255,7 +255,7 @@ async fn a_draft_from_before_blocking_is_thrown_away_and_written_again() {
         s.private_info_policy = p;
         room::set_room_settings(c, &run, &g, &s)
     }).unwrap();
-    e.post_human(&run, &g, "The party is on Friday.", AudienceScope::Direct, vec!["ada".into()], vec![]).unwrap();
+    e.post_human(&run, &g, "The party is on Tidewell.", AudienceScope::Direct, vec!["ada".into()], vec![]).unwrap();
     turn(e, &run, 0).await;
     policy(PrivateInfoPolicy::TrustedDiscretion);
     post(e, &run, &g, "@Ada any news?");
@@ -271,8 +271,8 @@ async fn a_draft_from_before_blocking_is_thrown_away_and_written_again() {
     let public: Vec<String> = e.read(|c| comms::list_messages(c, &run, &g, None, 50)).unwrap().into_iter().filter(|m| m.record.author_id == "ada" && m.record.visibility == AudienceScope::RoomMembers).map(|m| m.record.text).collect();
     assert_eq!(public, ["Nothing I can share."]);
     let prompts = stub.log.chats();
-    assert!(prompts[1].to_string().contains("Friday"), "allowed at the time");
-    assert!(!prompts[2].to_string().contains("Friday"), "neither the message nor the old draft");
+    assert!(prompts[1].to_string().contains("Tidewell"), "allowed at the time");
+    assert!(!prompts[2].to_string().contains("Tidewell"), "neither the message nor the old draft");
 }
 
 #[tokio::test]

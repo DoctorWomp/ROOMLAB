@@ -64,7 +64,8 @@ pub fn invoke(conn: &Connection, run_id: &str, room_id: &str, agent_id: &str, au
                     return reject(ReasonCode::TargetUnknown, "you have already searched for this and found nothing. Say what you know, and that you couldn't check it");
                 }
             }
-            (json!({"label": if tool == "LOOKUP_ARCHIVE" { "archived material" } else { "search results" }, "hits": hits}), format!("{n} authorized result(s) for “{q}”"))
+            let label = if tool == "LOOKUP_ARCHIVE" { "archived material" } else if n == 0 { "no notes in RoomLab fit. This doesn't search the web, so it says nothing about whether the web works" } else { "search results" };
+            (json!({"label": label, "hits": hits}), if n == 0 { format!("found no notes in RoomLab for “{q}” (this isn't a web search)") } else { format!("{n} authorized result(s) for “{q}”") })
         }
         "READ_RESOURCE" => {
             let id = s("id").ok_or_else(|| CoreError::Rejected { code: ReasonCode::InvalidSchema, message: "id required".into() })?;

@@ -101,7 +101,7 @@ fn private_notes_need_the_switch_before_public_use() {
     let (blocked, missing) = (read(None, &id), read(None, "res_nope"));
     assert_eq!((blocked.reason_code, blocked.detail), (missing.reason_code, missing.detail));
     let s = act(&env.e, &run, &room, "ada", None, ActionKind::Tool, serde_json::json!({"tool": "SEARCH_KNOWLEDGE", "query": "HERON"}), None);
-    assert!(s.detail.unwrap().starts_with("0 authorized"));
+    assert!(s.detail.unwrap().starts_with("found no notes"));
     // Read in a private turn: usable there, and the result does not follow the agent into public.
     assert!(read(Some("human_01"), &id).accepted);
     assert!(prompt(&env.e, &run, &room, "ada", human()).contains("ships in May"));

@@ -8,7 +8,7 @@ use crate::receipt::{LookedUp, Saw, SawFile};
 use crate::scout::{self, Brief};
 use crate::webaccess::{self, Kind};
 
-const TEMPLATE: &str = "roomlab-scout-v2";
+const TEMPLATE: &str = "roomlab-scout-v3";
 /// As many as a message can carry.
 const SOURCES: usize = 4;
 
@@ -177,7 +177,7 @@ impl Engine {
                         done.push(q.clone());
                         exact = exact.or_else(|| hits.iter().any(|p| p.title.eq_ignore_ascii_case(q)).then(|| q.clone()));
                     }
-                    found.push(hits.iter().map(|p| p.title.clone()).collect::<Vec<_>>());
+                    found.push(scout::right_number_first(q, &brief.asks.join(" "), hits.iter().map(|p| p.title.clone()).collect()));
                     intros.extend(hits);
                     said
                 }
@@ -189,7 +189,7 @@ impl Engine {
             };
             note.receipt.looked_up.push(LookedUp { kind: "SEARCH".into(), what: q.clone(), result });
         }
-        for (n, title) in scout::best(&found, scout::PAGES.min(SOURCES - pages.len())).into_iter().enumerate() {
+        for (n, title) in scout::best(&found, scout::PAGES.max(found.len()).min(SOURCES - pages.len())).into_iter().enumerate() {
             let intro = intros.iter().find(|p| p.title == title).cloned();
             if let Some(p) = intro.clone().filter(|_| n >= scout::WHOLE) {
                 if !pages.iter().any(|(s, _)| web::same(&s.url, &p.url)) {
@@ -198,9 +198,26 @@ impl Engine {
                 continue;
             }
             let known = self.wikipedia.lock().unwrap_or_else(|p| p.into_inner()).article(&title);
+            let mut tables = None;
             let r = match known {
                 Some(p) => Ok(p),
-                None => again(self, &web, show, &format!("Reading “{title}”…"), || self.fetch(run_id, &job.room_id, &agent.id, Kind::Page, &title, web.wikipedia_article(&title), webaccess::came).boxed()).await?,
+                None => {
+                    let mut r = again(self, &web, show, &format!("Reading “{title}”…"), || self.fetch(run_id, &job.room_id, &agent.id, Kind::Page, &title, web.wikipedia_article(&title), webaccess::came).boxed()).await?;
+                    if let Some(p) = r.as_mut().ok().filter(|p| web::lacks_tables(&p.title, &p.text)) {
+                        let what = format!("{title} (tables)");
+                        let t = again(self, &web, show, &format!("Reading the tables in “{title}”…"), || self.fetch(run_id, &job.room_id, &agent.id, Kind::Page, &what, web.wikipedia_tables(&title), webaccess::came).boxed()).await?;
+                        let result = match t {
+                            Ok(t) => {
+                                p.text.push_str(&format!("{}{}", scout::TABLES, t.text));
+                                p.cut |= t.cut;
+                                webaccess::came(&t)
+                            }
+                            Err(why) => why,
+                        };
+                        tables = Some(LookedUp { kind: "PAGE".into(), what, result });
+                    }
+                    r
+                }
             };
             if let Ok(p) = &r {
                 self.wikipedia.lock().unwrap_or_else(|p| p.into_inner()).keep(&title, p);
@@ -223,6 +240,7 @@ impl Engine {
                 }
             };
             note.receipt.looked_up.push(LookedUp { kind: "PAGE".into(), what: title, result });
+            note.receipt.looked_up.extend(tables);
         }
         let quoted = searches.iter().map(|q| format!("“{q}”")).collect::<Vec<_>>().join(" and ");
         if pages.is_empty() {

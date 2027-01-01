@@ -31,8 +31,9 @@ pub struct RoomSettings {
     /// TRUSTED_DISCRETION: experiment rooms only; agents may see it and are expected to be discreet.
     pub private_info_policy: PrivateInfoPolicy,
     /// Commons only: agents also answer each other and may bring something up when it goes quiet.
-    /// Bounded, see `scheduler::OPEN_FOLLOW_UPS`.
     pub open_chat: bool,
+    /// How long they go on with that until the person speaks again, see `scheduler::Talk`.
+    pub talk_length: TalkLength,
     /// Commons only: everyone answers the person without seeing the others' answers, see `rounds`.
     pub blind_first: bool,
     /// Commons only: agents answer in a different order after each message from the person.
@@ -71,6 +72,7 @@ impl Default for RoomSettings {
             read_only: false,
             private_info_policy: PrivateInfoPolicy::Block,
             open_chat: false,
+            talk_length: TalkLength::Short,
             blind_first: false,
             shuffle_order: true,
             copy_check: true,

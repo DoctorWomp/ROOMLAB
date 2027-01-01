@@ -262,6 +262,37 @@ async fn agents_bring_something_up_when_it_goes_quiet_within_limits() {
     assert!(!e.offer_opener(&run, later(QUIET_MS + 1000)).unwrap());
 }
 
+/// A longer talk goes on for longer, and until the person pauses it if they want that. But not when
+/// nobody has anything to say.
+#[tokio::test]
+async fn the_person_decides_how_long_they_talk() {
+    for (length, most) in [(TalkLength::Long, 3 + 5 + 8 * 5), (TalkLength::UntilPaused, 70)] {
+        let (env, run, _stub) = connected((0..90).map(|i| say(&format!("Thought number {i} about {}.", i * 7919))).collect()).await;
+        let e = &env.e;
+        let g = room_named(e, &run, "open-chat");
+        change_room(e, &run, &g, |s| (s.talk_length, s.memory_card, s.follow_up) = (length, false, false));
+        post(e, &run, &g, "Hello", vec![]);
+        drain(e, &run).await;
+        while speakers(e, &run, &g).len() < 72 && e.offer_opener(&run, now_ms() + 46_000).unwrap() {
+            drain(e, &run).await;
+        }
+        let n = speakers(e, &run, &g).len() as i64 - 1;
+        assert!(if length == TalkLength::Long { n == most } else { n >= most }, "{length:?}: {n}");
+    }
+    let (env, run, _stub) = connected(vec![NOTHING.into()]).await;
+    let e = &env.e;
+    let g = room_named(e, &run, "open-chat");
+    change_room(e, &run, &g, |s| s.talk_length = TalkLength::UntilPaused);
+    post(e, &run, &g, "Hello", vec![]);
+    drain(e, &run).await;
+    let mut openers = 0;
+    while e.offer_opener(&run, now_ms() + 46_000).unwrap() {
+        openers += 1;
+        drain(e, &run).await;
+    }
+    assert_eq!(openers, scheduler::DRY, "it has run dry");
+}
+
 #[tokio::test]
 async fn an_ordinary_room_never_starts_talking_by_itself() {
     let (env, run, _stub) = connected(vec![say("Hi.")]).await;

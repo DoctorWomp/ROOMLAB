@@ -26,7 +26,7 @@ use crate::web;
 use crate::webaccess;
 use crate::world;
 
-pub const TEMPLATE_VERSION: &str = "roomlab-context-v11";
+pub const TEMPLATE_VERSION: &str = "roomlab-context-v12";
 pub const RECENT_OBSERVATIONS: usize = 30;
 /// Pictures sent with one turn. Older ones are only mentioned.
 pub const MAX_PICTURES: usize = 4;
@@ -187,16 +187,28 @@ pub enum Lookups {
     Enough(String),
     /// Switched off for this agent.
     NotYou(String),
+    /// Web access is on, but nobody who looks things up is in the room.
+    Missing,
 }
 
 pub const HOW_TO_LOOK_UP: &str = "{\"action\": \"LOOK_UP\", \"args\": {\"question\": \"<your question>\"}}";
+
+/// The same every time it is played: a controlled trial or a recording.
+fn session_is_fixed(conn: &Connection, run_id: &str) -> Result<bool> {
+    Ok(conn.query_row("SELECT mode='PLAYBACK' OR session_type='CONTROLLED_TRIAL' FROM experiment_runs WHERE id=?1", [run_id], |r| r.get(0))?)
+}
 
 /// Nobody looks things up where an agent's words may rest on private material.
 pub fn lookups(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, audience: &Audience) -> Result<Lookups> {
     if *audience != Audience::Room || room::room_settings(conn, run_id, room_id)?.private_info_policy != PrivateInfoPolicy::Block || webaccess::problem(conn, run_id)?.is_some() {
         return Ok(Lookups::Nobody);
     }
-    let Some(scout) = webaccess::scout_in(conn, run_id, room_id)?.filter(|s| s != agent_id) else { return Ok(Lookups::Nobody) };
+    let Some(scout) = webaccess::scout_in(conn, run_id, room_id)? else {
+        return Ok(if matches!(room::room_kind(conn, run_id, room_id)?, RoomKind::Commons | RoomKind::Guild) { Lookups::Missing } else { Lookups::Nobody });
+    };
+    if scout == agent_id {
+        return Ok(Lookups::Nobody);
+    }
     let name = agent::display_name(conn, run_id, &scout);
     // What a worker says goes to its parent only.
     Ok(if auth::require_agent(conn, run_id, agent_id)?.parent_agent_id.is_some() || !auth::allowed_actions(conn, run_id, agent_id)?.contains(&ActionKind::Speak) || agent::get_profile(conn, run_id, agent_id)?.no_lookups {
@@ -422,6 +434,7 @@ fn compile(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, job: 
         Lookups::Ask(scout) => rules.push_str(&format!("{NOBODY_ELSE} {scout}, who looks things up on Wikipedia. You can have {scout} look something up whenever you want, with the action LOOK_UP {{\"question\": text}}: one clear question that makes sense on its own. It is posted in the room for you, and the answer comes later, with numbered sources. SEARCH_KNOWLEDGE only finds notes in this app. Don't ask {scout} for opinions.")),
         Lookups::Enough(scout) => rules.push_str(&format!("{NOBODY_ELSE} {scout}, who has been asked enough for now.")),
         Lookups::NotYou(scout) => rules.push_str(&format!("{NOBODY_ELSE} {scout}, whom you can't ask yourself.")),
+        Lookups::Missing => rules.push_str(" Nobody here can open links or search the web, you included: SEARCH_KNOWLEDGE only finds notes in this app. Scout, who looks things up on Wikipedia, isn't in this room. If something needs looking up, tell the person once that they can add Scout with the Web button above the chat."),
         Lookups::Nobody => {}
     }
     if a.parent_agent_id.is_some() {
@@ -593,8 +606,21 @@ fn compile(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, job: 
         }
     }
     // 7. Current trigger.
+    // Left to themselves, agents go round in circles and hardly ever ask. So every other time it is somebody's job.
+    let curious = may_look_up && waiting.is_empty() && match job.filter(|j| j.reason == crate::scheduler::QUIET_ROOM) {
+        Some(_) => {
+            let human: i64 = conn.query_row("SELECT COALESCE(MAX(seq),0) FROM messages WHERE run_id=?1 AND room_id=?2 AND author_kind='HUMAN' AND visibility='ROOM_MEMBERS'", params![run_id, room_id], |r| r.get(0))?;
+            crate::scheduler::openers_since(conn, run_id, room_id, human)? % 2 == 1
+        }
+        None => false,
+    };
     let mut trig = match (&waiting[..], job) {
         ([(one, _)], Some(j)) => format!("Trigger ({}): {one}", j.reason),
+        ([], Some(_)) if curious => format!(
+            "Trigger: nobody has said anything for a while, and the talk needs something new from outside. Your turn to be curious: have one thing looked up that nobody here has asked yet. \
+             It can be a claim somebody made without knowing it, something real that was mentioned, or a neighbouring subject. It must be something an encyclopedia tells, not an opinion. \
+             Reply {{\"action\": \"LOOK_UP\", \"message_text\": \"<one sentence: why you want to know>\", \"args\": {{\"question\": \"<your question>\"}}}}"
+        ),
         ([], Some(j)) if j.reason == crate::scheduler::QUIET_ROOM => "Trigger: nobody has said anything for a while. If you have something worth bringing up, a new thought on what was discussed or something else entirely, say it in a sentence or two. Otherwise choose NO_OP.".into(),
         ([], Some(j)) if j.reason == clock::TURN => {
             let new = noticed(conn, run_id, agent_id, room_id)?;
@@ -617,7 +643,7 @@ fn compile(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, job: 
     };
     if remembers && set.follow_up && *audience == Audience::Room && blind.is_none() {
         // Someone who asked directly gets their answer and nothing else.
-        if let Some(j) = job.filter(|j| j.priority != crate::scheduler::PRIO_HUMAN_DIRECT) {
+        if let Some(j) = job.filter(|j| j.priority != crate::scheduler::PRIO_HUMAN_DIRECT && !curious) {
             let quiet = j.reason == crate::scheduler::QUIET_ROOM;
             if let Some(h) = memory::held(conn, run_id, agent_id, room_id, &gate, quiet)? {
                 let text = memory::held_text(conn, run_id, &h, quiet)?;
@@ -639,11 +665,13 @@ fn compile(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, job: 
             trig.push_str("\nOther messages to you will each get their own turn, so answer only this one now.");
         }
     }
-    if may_look_up {
+    if may_look_up && !curious {
         // Small models forget what stands further up, so they had to be told again where they decide.
         trig.push_str(&format!("\nIf someone wants something looked up, or it turns on a fact you aren't sure of, don't guess and don't ask others to do it. Look it up yourself: {HOW_TO_LOOK_UP}"));
     }
-    segments.push(Segment { label: "TRIGGER".into(), text: format!("{trig}\nRespond now with one JSON object.") });
+    // Down here, because what changes every minute would make the model read everything after it again.
+    let now = if matches!(room_info.kind, RoomKind::Story) || session_is_fixed(conn, run_id)? { String::new() } else { format!("It is {} for the person. Mention that only if it matters.\n", crate::ids::now_in_words()) };
+    segments.push(Segment { label: "TRIGGER".into(), text: format!("{now}{trig}\nRespond now with one JSON object.") });
 
     let system = segments[..4].iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join("\n\n");
     let user = segments[4..].iter().map(|s| format!("## {}\n{}", s.label, s.text)).collect::<Vec<_>>().join("\n\n");

@@ -69,7 +69,15 @@ try {
   await page.getByRole("button", { name: "Connect and start" }).click();
   await page.locator(".nav-item", { hasText: "open-chat" }).click();
   await page.locator(".room-head .title", { hasText: "open-chat" }).waitFor();
+  const talk = page.getByLabel("How long they keep talking");
+  const usual = await talk.inputValue();
+  await talk.selectOption("UNTIL_PAUSED");
+  await page.screenshot({ path: path.join(shots, "60_talk_length.png") });
   await page.getByRole("button", { name: /Open conversation on/ }).click(); // only answers to you, to count them
+  await until(async () => (await talk.count()) === 0);
+  await page.getByRole("button", { name: /Open conversation off/ }).click();
+  record("How long they keep talking can be set, and is kept", usual === "SHORT" && (await talk.inputValue()) === "UNTIL_PAUSED");
+  await page.getByRole("button", { name: /Open conversation on/ }).click();
 
   const box = page.getByRole("textbox", { name: "Message", exact: true });
   const said = page.locator("article.msg:not(.draft)").filter({ has: page.locator(".kind.AGENT") });

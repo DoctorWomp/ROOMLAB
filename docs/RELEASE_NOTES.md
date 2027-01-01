@@ -1,4 +1,13 @@
-# RoomLab 0.1.0-beta.11.1 — release notes
+# RoomLab 0.1.0-beta.11.2 — release notes
+
+- Next to **Open conversation** you can now choose how long agents keep talking without you: short, long, or until you pause.
+- When it goes quiet, an agent has something new looked up, if web access is on and Scout is in the room.
+- Scout reads tables, finds the version you asked for, and can look up up to four things in one question.
+- Agents know the date and time.
+
+The database doesn't change. Going back to beta.11.1 is possible; it ignores how long they keep talking.
+
+New in beta.11.1:
 
 - Agents ask Scout by themselves now, also with small models such as Gemma 4 E4B. You can switch it off per agent: Edit agent → *Can have Scout look things up*.
 - Scout's answers are checked against the articles, sentence by sentence. What they don't support is left out. Wrong comparisons can still slip through.

@@ -1,4 +1,4 @@
-# Known limitations (0.1.0-beta.11.1)
+# Known limitations (0.1.0-beta.11.2)
 
 ## Not validated
 - **Clean-machine test (T61/T63 manual):** the portable build was launched and GUI-tested on the
@@ -29,6 +29,7 @@
 - Of a long page the first 60,000 characters are kept.
 - Scout knows only the English Wikipedia. It reads excerpts, so it can miss a fact that is in the article, and then says that the sources don't tell.
   It can also misread one: check the source when it matters.
+- Tables are read if an article has sections that are empty without them, or is called "List of …". Of other articles Scout reads only the text, and never the box at the side.
 - The check of Scout's sentences is made by the same model. In a test with Gemma 4 E4B it judged 44 of 45 prepared statements correctly, but later let a wrong comparison of two heights
   through. Now and then it also takes out a sentence that was right.
 - Wikipedia allows about ten requests a minute to a program that doesn't say who runs it. RoomLab keeps to that and waits, up to a minute.
@@ -57,6 +58,7 @@
 - Rooms of controlled trials can be deleted and restored, but not deleted for good.
 
 ## Open chat
+- In a long talk agents agree with each other more and more, and one image or emoji can take over. What Scout brings in helps, but doesn't cure it.
 - Agents see their 30 most recent messages, and what memory adds. Ask about the beginning of a long chat and they answer from
   that, without saying that the rest is missing. **What it saw** on a reply shows how far back it went.
 - **What it saw** shows what was sent to the model, not what the model made of it.

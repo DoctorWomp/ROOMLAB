@@ -23,6 +23,8 @@ const MAX_REDIRECTS: usize = 5;
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 /// More than this of one page isn't kept.
 pub const MAX_CHARS: usize = 60_000;
+/// Tables may be longer: only the rows that fit a question are used.
+const MAX_TABLES: usize = 200_000;
 const MAX_URL: usize = 2000;
 
 /// Why a page couldn't be read, in words for the person.
@@ -251,8 +253,27 @@ impl Web {
         article(&v["query"]["pages"][0], title, false).ok_or("this article has no text".into())
     }
 
+    /// The tables of an article, one line for each row. The text of an article comes without them.
+    pub async fn wikipedia_tables(&self, title: &str) -> Result<Page, Why> {
+        let mut u = Url::parse("https://en.wikipedia.org/w/api.php?action=parse&format=json&formatversion=2&prop=text&redirects=1&disableeditsection=1&disablelimitreport=1").expect("a fixed address");
+        u.query_pairs_mut().append_pair("page", title);
+        let v = self.answer(u.into()).await?;
+        let html = v["parse"]["text"].as_str().unwrap_or_default().to_string();
+        let (text, whole) = tokio::task::spawn_blocking(move || tables(&html)).await.map_err(|_| "the tables couldn't be read".to_string())?;
+        if text.is_empty() {
+            return Err("there are no tables to read".into());
+        }
+        let (text, cut) = shorten(&text, MAX_TABLES);
+        let title = one_line(v["parse"]["title"].as_str().unwrap_or(title));
+        Ok(Page { url: format!("https://en.wikipedia.org/wiki/{}", title.replace(' ', "_")), title, text, cut: cut || !whole })
+    }
+
     async fn wiki(&self, what: &[(&str, &str)]) -> Result<Value, Why> {
-        let v = self.json(&wikipedia(what)).await?;
+        self.answer(wikipedia(what)).await
+    }
+
+    async fn answer(&self, url: String) -> Result<Value, Why> {
+        let v = self.json(&url).await?;
         match v["error"]["code"].as_str() {
             None => Ok(v),
             Some(code) if code == "ratelimited" || code == "maxlag" || code.contains("busy") => {
@@ -346,6 +367,10 @@ pub(crate) fn one_line(s: &str) -> String {
 
 /// Without invisible characters and long gaps, and not longer than MAX_CHARS.
 fn tidy(text: &str) -> (String, bool) {
+    shorten(text, MAX_CHARS)
+}
+
+fn shorten(text: &str, most: usize) -> (String, bool) {
     let clean: String = text.replace("\r\n", "\n").replace('\r', "\n").chars().filter(|c| !unseen(*c)).collect();
     let mut out = String::with_capacity(clean.len());
     let mut gap = 0;
@@ -357,7 +382,7 @@ fn tidy(text: &str) -> (String, bool) {
         }
     }
     let out = out.trim();
-    match out.char_indices().nth(MAX_CHARS) {
+    match out.char_indices().nth(most) {
         // End with a whole paragraph if there is one nearby.
         Some((i, _)) => (out[..out[..i].rfind('\n').filter(|n| i - n < 2000).unwrap_or(i)].trim_end().to_string(), true),
         None => (out.to_string(), false),
@@ -482,6 +507,115 @@ fn flat(root: ElementRef) -> String {
     out.lines().map(|l| l.trim_end().trim_end_matches('|').trim_end()).filter(|l| !matches!(l.trim(), "-" | "#" | "##" | "###" | "####" | "#####" | "######")).collect::<Vec<_>>().join("\n")
 }
 
+/// Does the text of this article have sections that turn out to be empty? Then what they hold is in tables.
+pub fn lacks_tables(title: &str, text: &str) -> bool {
+    const BARE: &[&str] = &["see also", "notes", "references", "external links", "further reading", "bibliography", "sources", "citations", "footnotes", "explanatory notes", "works cited", "general references", "notes and references", "gallery"];
+    if ["List of ", "Lists of ", "Comparison of "].iter().any(|s| title.starts_with(s)) {
+        return true;
+    }
+    let level = |l: &str| Some(l.len() - l.trim_start_matches('=').len()).filter(|n| *n > 1 && l.ends_with("=="));
+    // The heading before, as long as nothing came after it.
+    let mut open: Option<(usize, String)> = None;
+    for l in text.lines().map(str::trim).filter(|l| !l.is_empty()).chain(["== end =="]) {
+        let Some(n) = level(l) else {
+            open = None;
+            continue;
+        };
+        if open.is_some_and(|(before, name)| n <= before && !BARE.contains(&name.as_str())) {
+            return true;
+        }
+        open = Some((n, l.trim_matches(['=', ' ']).to_lowercase()));
+    }
+    false
+}
+
+/// The tables of a Wikipedia article. Each row says by itself what it is about: the section, and the
+/// name of the column before each value.
+fn tables(html: &str) -> (String, bool) {
+    const COLUMNS: usize = 30;
+    let (doc, whole) = parse(html);
+    let one = |s: &str| Selector::parse(s).expect("a fixed selector");
+    let (row, cell) = (one("tr"), one("th, td"));
+    let (mut out, mut section) = (String::new(), String::new());
+    for e in doc.select(&one("h2, h3, h4, table.wikitable")) {
+        if e.value().name() != "table" {
+            section = one_line(flat(e).trim_matches(['#', ' ', '\n']));
+            continue;
+        }
+        // A table inside another one is part of its cell.
+        if e.ancestors().filter_map(ElementRef::wrap).any(|a| a.value().name() == "table") {
+            continue;
+        }
+        let mut names: Vec<String> = vec![];
+        // Cells that reach down into the next rows: how many more, and what they say.
+        let mut down: Vec<(usize, String)> = vec![];
+        let mut body = false;
+        for r in e.select(&row).filter(|r| r.ancestors().filter_map(ElementRef::wrap).find(|a| a.value().name() == "table").is_some_and(|t| t.id() == e.id())) {
+            let mut cells: Vec<String> = vec![];
+            let mut own = 0;
+            let mut heads = true;
+            let held = |cells: &mut Vec<String>, down: &mut Vec<(usize, String)>| {
+                while cells.len() < COLUMNS && down.get(cells.len()).is_some_and(|d| d.0 > 0) {
+                    let d = &mut down[cells.len()];
+                    d.0 -= 1;
+                    cells.push(d.1.clone());
+                }
+            };
+            for c in r.select(&cell).filter(|c| c.parent().is_some_and(|p| p.id() == r.id())) {
+                held(&mut cells, &mut down);
+                let span = |a: &str| c.value().attr(a).and_then(|n| n.trim().parse::<usize>().ok()).unwrap_or(1);
+                let text: String = one_line(flat(c).trim_matches(['|', ' ', '\n'])).chars().take(160).collect();
+                heads &= c.value().name() == "th";
+                own += 1;
+                for _ in 0..span("colspan").clamp(1, COLUMNS) {
+                    if cells.len() == COLUMNS {
+                        break;
+                    }
+                    if down.len() <= cells.len() {
+                        down.resize(cells.len() + 1, (0, String::new()));
+                    }
+                    down[cells.len()] = (span("rowspan").clamp(1, 1000) - 1, text.clone());
+                    cells.push(text.clone());
+                }
+            }
+            held(&mut cells, &mut down);
+            if own == 0 {
+                continue;
+            }
+            if heads && !body && own > 1 {
+                for (i, c) in cells.into_iter().enumerate() {
+                    match names.get_mut(i) {
+                        Some(n) if *n != c && !c.is_empty() => *n = format!("{n} {c}").trim().to_string(),
+                        Some(_) => {}
+                        None => names.push(c),
+                    }
+                }
+                continue;
+            }
+            body = true;
+            let mut line = String::new();
+            for (i, c) in cells.iter().enumerate() {
+                // One cell across several columns is said once.
+                if c.is_empty() || i > 0 && cells[i - 1] == *c {
+                    continue;
+                }
+                line.push_str(if line.is_empty() { "" } else { "; " });
+                match names.get(i).filter(|n| !n.is_empty()) {
+                    Some(n) => line.push_str(&format!("{n}: {c}")),
+                    None => line.push_str(c),
+                }
+            }
+            if !line.is_empty() {
+                out.push_str(&if section.is_empty() { format!("{line}\n") } else { format!("{section}: {line}\n") });
+            }
+            if out.len() > MAX_TABLES * 4 {
+                return (out, false);
+            }
+        }
+    }
+    (out, whole)
+}
+
 /// Do these lead to the same page? A part of a page (#…) doesn't make a difference.
 pub fn same(a: &str, b: &str) -> bool {
     let whole = |x: &str| Url::parse(x).ok().map(|mut u| {
@@ -523,6 +657,26 @@ pub fn links_in(text: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn table_rows_say_what_they_are_about() {
+        let html = r#"<div><p>Text</p><h3 id="2026">2026</h3><table class="wikitable"><caption>c</caption><tr><th>Name</th><th>Release</th><th colspan="2">Size</th></tr><tr><th></th><th></th><th>params</th><th>corpus</th></tr>
+            <tr><td>Kimi<sup class="reference">[1]</sup></td><td rowspan="2">Jan 27</td><td>1T</td><td>15T</td></tr>
+            <tr><td><b>Qwen</b></td><td colspan="2">Unknown</td></tr><tr><th scope="row">Empty</th><td></td><td></td><td><table class="wikitable"><tr><td>inner</td></tr></table></td></tr></table>
+            <table class="infobox"><tr><td>no</td></tr></table></div>"#;
+        assert_eq!(tables(html), ("2026: Name: Kimi; Release: Jan 27; Size params: 1T; Size corpus: 15T\n2026: Name: Qwen; Release: Jan 27; Size params: Unknown\n2026: Name: Empty; Size corpus: inner\n".into(), true));
+        assert_eq!(tables("<p>none</p>").0, "");
+        let wild = format!("<table class=wikitable>{}</table>", "<tr><td rowspan=99999999 colspan=99999999>x</td><td rowspan=-3>y</td></tr>".repeat(3000));
+        assert!(tables(&wild).0.len() < 300_000);
+    }
+
+    #[test]
+    fn empty_sections_mean_there_are_tables() {
+        assert!(lacks_tables("Some models", "Intro.\n== List ==\nWords.\n=== 2025 ===\n\n=== 2026 ===\n\n== See also ==\nX"));
+        assert!(!lacks_tables("Big Ben", "Intro.\n== History ==\n=== Early ===\nWords.\n== See also ==\n== References ==\n\n== External links =="));
+        assert!(lacks_tables("List of bells", "Bells.") && lacks_tables("Cup", "x\n== Results =="));
+    }
+
 
     #[test]
     fn only_public_addresses_are_opened() {

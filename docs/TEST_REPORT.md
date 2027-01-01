@@ -1,5 +1,27 @@
 # RoomLab test report
 
+## 0.1.0-beta.11.2 — 2027-01-01 (curiosity, longer talks, tables)
+
+| Suite | Result |
+|---|---|
+| Rust core + integration | **349 passed, 0 failed** (11 new) |
+| Random rules (`p15_random_rules.rs`), now also changing how long agents talk, `ROOMLAB_RANDOM_RUNS=250` | **250 random chats and 250 random stories, no rule broken** |
+| Frontend unit | **32 passed** |
+| GUI `web.mjs`, 1 check new | **13/13 checks passed** |
+| GUI smoke on the built `RoomLab.exe` (demo) | **27/27 checks passed** |
+| GUI `story` / `bench` / `steady_chat` / `memory` / `independent` / `rooms` / `new_agent` | **17/17**, **9/9**, **9/9**, **7/7**, **7/7**, **7/7** and **6/6 checks passed** |
+
+**With Gemma 4 26B and the real Wikipedia** (`real_scout.rs`, one run each, judged by eye):
+- Two chats left alone for about a minute, with "until you pause" and the breaks cut short: in all four curiosity turns an agent asked Scout something that came from the talk, such as how much energy
+  data centers use, or which pests eat tomatoes. Three were answered before the trial ended; the two that came early enough were taken up by the agents.
+- "Which large language models came out in December 2026?" gives all three in the table. "What are the five tallest buildings?" gives the right five with their heights. Before the last change of how rows are
+  chosen, the first found none and the second only one.
+- Asked for the top frontier models and their parameters, Scout names the biggest in the list and says that the sources don't rank them. One of its pages took too long to load in that run.
+- Asked for four models by name, Scout searched for all four and opened GPT-6.3, not GPT-6.
+- Agents asked for the date said it correctly. One called it the time stamp of the message.
+
+Not tried: a talk of an hour or more, and these changes with Gemma 4 E4B.
+
 ## 0.1.0-beta.11.1 — 2026-12-31 (agents ask Scout, and Scout sticks to its sources)
 
 | Suite | Result |

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.0-beta.11.2 — 2027-01-01
+What a longer chat with Gemma 4 26B showed: agents left to themselves go round in circles, and hardly ever look anything up.
+- **New:** when the chat goes quiet, it is somebody's job to be curious: every other time, one agent is asked to have something new looked up by Scout.
+- **New:** you decide how long agents keep talking without you, next to **Open conversation**: a short talk as before (about 12 messages), a long one (about 50), or until you pause.
+- **New:** agents know the date and time.
+- **New:** Scout reads the tables of an article if its sections are empty without them. A list such as "List of large language models" is nothing but tables. It reads the rows that fit the
+  question: the newest for "latest", the top of the list for "the five tallest", the right month for "in December 2026".
+- **Fixed:** Scout opened "GPT-6" when asked about 6.3, although "GPT-6.3" was among the results.
+- **Fixed:** of a question about four things, Scout only searched for two.
+- **Fixed:** an agent that says "Let me ask Scout" and leaves it at that is asked once to really do it, or to leave it out.
+- **Fixed:** with web access on but Scout not in the room, agents searched their notes, found nothing and took the web for broken. Now they know that Scout is missing, and a search of the notes says what it is.
+- **Changed:** what Scout says no longer counts as part of the agents' talk, so they have room to react to it.
+
 ## 0.1.0-beta.11.1 — 2026-12-31
 What a chat with Gemma 4 E4B showed about Scout.
 - **New:** agents can have Scout look something up with an action of its own, so nothing depends on writing "@Scout" right. They are reminded of it at each turn while it is possible.

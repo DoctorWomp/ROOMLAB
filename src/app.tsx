@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errText, onChanged, onDraft, onRunnerError } from "./lib/api";
-import type { AgentSummary, Boot, DeletedRoom, DraftUpdate, RoomInfo, RuntimeStatus as RS, SpawnRow } from "./lib/schemas";
+import type { AgentSummary, Boot, DeletedRoom, DraftUpdate, RoomInfo, RoomSettings, RuntimeStatus as RS, SpawnRow } from "./lib/schemas";
 import { ConfirmHost, confirmAction, NotifyCtx, roomIcon } from "./components/ui";
 import FirstRun from "./components/FirstRun";
 import RoomNavigator from "./components/RoomNavigator";
@@ -241,11 +241,24 @@ export default function App() {
                   <button
                     className={`btn sm ${room.settings.open_chat ? "cyan" : ""}`}
                     aria-pressed={room.settings.open_chat}
-                    title="On: agents also answer each other, one at a time, and may bring something up when it goes quiet. They stop after a few turns until you write again. Off: they only answer you."
+                    title="On: agents also answer each other, one at a time, and may bring something up when it goes quiet. Off: they only answer you."
                     onClick={async () => { try { await api.updateRoomSettings(runId, room.id, { open_chat: !room.settings.open_chat }); } catch (e) { notify(errText(e), true); } }}
                   >
                     💬 Open conversation {room.settings.open_chat ? "on" : "off"}
                   </button>
+                )}
+                {room.kind === "COMMONS" && !isPlayback && viewRole === "OPERATOR" && room.settings.open_chat && (
+                  <select
+                    className="btn sm"
+                    aria-label="How long they keep talking"
+                    title="How long they go on without you. Short: about 12 messages. Long: about 50. Until I pause: they don't stop by themselves, and your graphics card stays busy until you press Pause."
+                    value={room.settings.talk_length}
+                    onChange={async (e) => { try { await api.updateRoomSettings(runId, room.id, { talk_length: e.target.value as RoomSettings["talk_length"] }); } catch (x) { notify(errText(x), true); } }}
+                  >
+                    <option value="SHORT">Short talk</option>
+                    <option value="LONG">Long talk</option>
+                    <option value="UNTIL_PAUSED">Until I pause</option>
+                  </select>
                 )}
                 {room.kind === "COMMONS" && !isPlayback && viewRole === "OPERATOR" && (
                   <button className={`btn sm ${room.settings.blind_first ? "cyan" : ""}`} title="Blind first answers, the speaking order, and copied passages" onClick={() => setDialog("answers")}>
