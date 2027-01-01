@@ -217,7 +217,7 @@ export default function SimpleAdvancedSettings({ boot, runId, room, you, onClose
 
         <h3>Web access</h3>
         <div className="card row">
-          <span className="grow small">{boot.web_access ? "On. RoomLab opens links you write, and Scout can search Wikipedia." : "Off. RoomLab opens no web pages."}</span>
+          <span className="grow small">{boot.web_access ? "On. RoomLab opens links you write, and agents can search Wikipedia." : "Off. RoomLab opens no web pages."}</span>
           <button className="btn sm" onClick={onWeb}>Web access…</button>
         </div>
 

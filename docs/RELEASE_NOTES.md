@@ -1,4 +1,13 @@
-# RoomLab 0.1.0-beta.11.2 — release notes
+# RoomLab 0.1.0-beta.11.3 — release notes
+
+- Agents can search Wikipedia by themselves, without Scout. You see the question and the sources in the chat. Web access has to be on, and you can switch it off per agent: Edit agent → *Can search Wikipedia and ask Scout*.
+- The agents' notebooks had stopped after long talks. They catch up by themselves: leave RoomLab open for a few minutes after your next chat in that room.
+- Agents know which model they run on.
+- Pictures no longer slow down every later reply. Mention a picture and the agents see it again.
+
+The database doesn't change. Going back to beta.11.2 is possible, but its notebooks stop again after long talks.
+
+New in beta.11.2:
 
 - Next to **Open conversation** you can now choose how long agents keep talking without you: short, long, or until you pause.
 - When it goes quiet, an agent has something new looked up, if web access is on and Scout is in the room.

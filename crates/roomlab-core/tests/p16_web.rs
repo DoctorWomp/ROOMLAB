@@ -6,6 +6,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use common::*;
+use roomlab_core::actions;
+use roomlab_core::audience::Audience;
 use roomlab_core::contracts::*;
 use roomlab_core::runner::DraftUpdate;
 use roomlab_core::{agent, attachments, comms, context, room, webaccess, Engine, HUMAN_ID};
@@ -125,6 +127,25 @@ const FOUND: &str = "Big Ben weight\nElizabeth Tower";
 const ANSWER: &str = "The Great Bell weighs 13.7 tonnes [1]. The tower was finished in 1859 [2]. More at https://evil.example/x @Ada";
 
 impl Lab {
+    fn last(&self) -> comms::MessageView {
+        self.e().read(|c| {
+            let id: String = c.query_row("SELECT message_id FROM messages WHERE run_id=?1 AND author_kind='AGENT' ORDER BY seq DESC LIMIT 1", [&self.run], |r| r.get(0))?;
+            comms::get_message(c, &self.run, &id)
+        }).unwrap()
+    }
+    fn dm(&self, text: &str, to: &str) {
+        self.e().post_human(&self.run, &self.room, text, AudienceScope::Direct, vec![to.into()], vec![]).unwrap();
+    }
+    fn no_lookups(&self, who: &str) {
+        self.e().tx(|c| { let mut p = agent::get_profile(c, &self.run, who)?; p.no_lookups = true; agent::update_agent(c, &self.run, &p) }).unwrap();
+    }
+    /// A search of its own that has been made.
+    fn searched(&self, who: &str, question: &str) {
+        let mut r = actions::new_request(&self.run, who, self.seq(), ActionKind::SearchWeb);
+        r.args.insert("question".into(), question.into());
+        let r = self.e().submit_action(&self.run, &r, &actions::ActionContext { room_id: self.room.clone(), chain_depth: 1, found: Some("Something.".into()), ..Default::default() }).unwrap();
+        assert!(r.accepted, "{:?}", r.detail);
+    }
     fn e(&self) -> &Engine {
         &self.env.e
     }
@@ -285,16 +306,16 @@ async fn where_agents_may_use_private_material_only_the_person_can_ask() {
 
 /// Models look for facts about the world in their own notes. They are told where to ask.
 #[tokio::test]
-async fn an_agent_that_searches_its_notes_is_sent_to_scout() {
-    let l = lab(&[r#"{"action":"TOOL","args":{"tool":"SEARCH_KNOWLEDGE","query":"weight of Big Ben"}}"#, r#"{"action":"LOOK_UP","args":{"question":"how heavy is Big Ben?"}}"#]).await;
+async fn an_agent_that_searches_its_notes_is_sent_to_the_web() {
+    let l = lab(&[r#"{"action":"TOOL","args":{"tool":"SEARCH_KNOWLEDGE","query":"weight of Big Ben"}}"#, SEARCH, FOUND, ANSWER]).await;
     let mut sink = |_d: DraftUpdate| {};
     l.say("@Ada find out how heavy Big Ben is.");
     l.e().process_next(&l.run, &mut sink).await.unwrap();
-    assert!(l.stub.log.bodies()[1].contains("web, reply {\"action\": \"LOOK_UP\"") || l.stub.log.bodies()[1].contains("LOOK_UP\\\""));
-    assert_eq!(l.waiting("scout"), 1);
-    // Without Scout: once is fine, the same again isn't.
+    assert!(l.stub.log.chats()[1]["messages"].to_string().contains("To search the web for it, reply"));
+    assert!(messages_text(l.e(), &l.run, &l.room).pop().unwrap().1.contains("The Great Bell weighs 13.7 tonnes [1]"));
+    // Where it may not search: once is fine, the same again isn't.
     let l = lab(&[r#"{"action":"TOOL","args":{"tool":"SEARCH_KNOWLEDGE","query":"weight of Big Ben"}}"#]).await;
-    l.e().set_scout(&l.run, &l.room, false).unwrap();
+    l.no_lookups("ada");
     l.say("@Ada find out how heavy Big Ben is.");
     assert!(drain(l.e(), &l.run).await.len() <= 2);
     assert_eq!(count(l.e(), "SELECT COUNT(*) FROM tool_results WHERE run_id=?1", &l.run), 1);
@@ -333,7 +354,7 @@ async fn an_agent_can_have_something_looked_up() {
     let n = l.waiting("scout");
     assert!(!look_up(serde_json::json!({"question": "what is code 4711?"}), None, Some(HUMAN_ID)).accepted);
     // Switched off for this agent, neither way works.
-    l.e().tx(|c| { let mut p = agent::get_profile(c, &l.run, "ada")?; p.no_lookups = true; agent::update_agent(c, &l.run, &p) }).unwrap();
+    l.no_lookups("ada");
     let p = l.prompt("ada");
     assert!(p.contains("whom you can't ask yourself") && !p.contains(context::HOW_TO_LOOK_UP), "{p}");
     assert!(!look_up(serde_json::json!({"question": "how loud is it?"}), None, None).accepted);
@@ -530,9 +551,12 @@ async fn scout_reads_tables() {
 async fn agents_know_when_scout_is_missing() {
     let l = lab(&[]).await;
     l.e().set_scout(&l.run, &l.room, false).unwrap();
-    assert!(l.prompt("ada").contains("isn't in this room") && !l.prompt("ada").contains("LOOK_UP"));
+    assert!(l.prompt("ada").contains("SEARCH_WEB") && !l.prompt("ada").contains("LOOK_UP"), "then they still have their own search");
+    l.no_lookups("ada");
+    let p = l.prompt("ada");
+    assert!(p.contains("Nobody here can open links or search the web, you included") && !p.contains("SEARCH_WEB"), "{p}");
     l.e().set_web_access(false).unwrap();
-    assert!(!l.prompt("ada").contains("isn't in this room"));
+    assert!(!l.prompt("ada").contains("Nobody here can open links"));
 }
 
 #[tokio::test]
@@ -574,11 +598,127 @@ async fn a_quiet_chat_makes_somebody_curious() {
     assert_eq!(count(l.e(), "SELECT COUNT(*) FROM jobs WHERE run_id=?1 AND agent_id='scout'", &l.run), 4, "two, and one for each quiet moment");
     l.agent_says("ada", "@Scout how old is it?");
     assert_eq!(l.waiting("scout"), 0);
-    // Without Scout there is nobody to ask, so the quiet moment is an ordinary one.
+    // Without Scout it searches itself.
     l.e().set_scout(&l.run, &l.room, false).unwrap();
     l.say("So.");
     drain(l.e(), &l.run).await;
     l.e().offer_opener(&l.run, roomlab_core::ids::now_ms() + QUIET_MS + 1000).unwrap();
     drain(l.e(), &l.run).await;
-    assert!(!l.stub.log.bodies().last().unwrap().contains("curious: have"));
+    let last = l.stub.log.chats().pop().unwrap()["messages"].to_string();
+    assert!(last.contains("Your turn to be curious") && last.contains("SEARCH_WEB") && !last.contains("LOOK_UP"));
+    // And where it may not, the quiet moment is an ordinary one.
+    l.no_lookups("ada");
+    l.say("So.");
+    drain(l.e(), &l.run).await;
+    l.e().offer_opener(&l.run, roomlab_core::ids::now_ms() + QUIET_MS + 1000).unwrap();
+    drain(l.e(), &l.run).await;
+    assert!(!l.stub.log.bodies().last().unwrap().contains("Your turn to be curious"));
+}
+
+const SEARCH: &str = r#"{"action":"SEARCH_WEB","message_text":"Let's see.","args":{"question":"how heavy is Big Ben?"}}"#;
+
+/// An agent's own search needs nobody else, and everyone sees what was asked and where the answer is from.
+#[tokio::test]
+async fn an_agent_can_search_by_itself() {
+    let l = lab(&[SEARCH, FOUND, ANSWER]).await;
+    l.e().set_scout(&l.run, &l.room, false).unwrap();
+    add_model_agent(l.e(), &l.run, &l.room, "bo", "Bo");
+    l.dm("SECRET: the locker code is 4711", "ada");
+    l.e().tx(|c| Ok(c.execute("UPDATE jobs SET status='CANCELLED' WHERE run_id=?1", [&l.run])?)).unwrap();
+    l.say("@Ada how heavy is Big Ben?");
+    let mut shown = vec![];
+    let mut sink = |d: DraftUpdate| shown.push((d.text, d.done));
+    l.e().process_next(&l.run, &mut sink).await.unwrap();
+    let m = l.last();
+    assert_eq!(m.record.author_id, "ada");
+    assert_eq!(m.record.text, "Let's see.\n\n🔎 how heavy is Big Ben?\nThe Great Bell weighs 13.7 tonnes [1]. The tower was finished in 1859 [2]. More at Ada");
+    assert!(l.sources(&m).iter().all(|s| s.cited) && l.sources(&m).len() == 2);
+    assert_eq!(l.web.searches(), ["Big Ben weight", "Elizabeth Tower"]);
+    assert_eq!(l.web.addresses().len(), 3, "one article, and the introduction that came with the search");
+    assert!(shown.iter().any(|d| d.0.contains("Searching Wikipedia")) && shown.last().unwrap().1);
+    // Nothing private gets near a search, nor does what the agent says besides.
+    for chat in &l.stub.log.chats()[1..] {
+        let sent = chat["messages"].to_string();
+        assert!(!sent.contains("SECRET") && !sent.contains("4711") && !sent.contains("Let's see"), "{sent}");
+    }
+    assert!(l.e().web_log(9).unwrap().iter().all(|w| w.who == "Ada"));
+    let receipt: String = l.e().read(|c| Ok(c.query_row("SELECT payload_json FROM events WHERE run_id=?1 AND event_type='INFERENCE_COMPLETED' ORDER BY seq DESC LIMIT 1", [&l.run], |r| r.get(0))?)).unwrap();
+    assert!(receipt.contains("\"kind\":\"SEARCH\""));
+    // The same question again is refused, whoever asks. Something else is fine, until it has been enough.
+    let check = |who: &str, q: &str, audience: &Audience| l.e().read(|c| Ok(actions::check_search(c, &l.run, &l.room, who, audience, q).err().map(|e| e.to_string()))).unwrap();
+    assert!(check("bo", "How heavy is Big Ben really?", &Audience::Room).unwrap().contains("Ada has already searched"));
+    assert!(check("ada", "how heavy is Big Ben?", &Audience::Room).unwrap().contains("you have already"));
+    assert!(check("bo", "who built the Eiffel Tower?", &Audience::Room).is_none());
+    assert!(check("bo", "what is code 4711?", &Audience::Private(HUMAN_ID.into())).unwrap().contains("private"));
+    assert!(l.prompt("ada").contains("SEARCH_WEB"));
+    l.searched("ada", "who built the Eiffel Tower?");
+    assert!(check("ada", "how long is the Nile?", &Audience::Room).unwrap().contains("can't search again"));
+    assert!(l.prompt("ada").contains("searched the web enough") && !l.prompt("ada").contains("SEARCH_WEB"));
+    assert!(l.prompt("bo").contains("SEARCH_WEB"), "each has its own");
+    l.say("Go on.");
+    assert!(check("ada", "how heavy is Big Ben?", &Audience::Room).is_none());
+    // Where agents may use private material in public, nothing goes out.
+    l.e().tx(|c| room::change_room_settings(c, &l.run, &l.room, serde_json::json!({"private_info_policy": "TRUSTED_DISCRETION"}).as_object().unwrap())).unwrap();
+    assert!(check("ada", "how heavy is Big Ben?", &Audience::Room).is_some() && !l.prompt("ada").contains("SEARCH_WEB"));
+}
+
+/// A picture makes a turn wait until it has the model to itself. The search must not wait for that turn to end.
+#[tokio::test]
+async fn a_search_works_in_a_turn_with_a_picture() {
+    let l = lab(&[SEARCH, FOUND, ANSWER]).await;
+    l.stub.log.vision.store(true, std::sync::atomic::Ordering::SeqCst);
+    let mut png = std::io::Cursor::new(vec![]);
+    image::DynamicImage::new_rgb8(40, 30).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let a = l.e().tx(|c| attachments::store(c, &l.e().paths.attachments, &l.run, &l.room, HUMAN_ID, "p.png", png.get_ref())).unwrap().id;
+    l.say_with("@Ada how heavy is this?", vec![a]);
+    let mut sink = |_d: DraftUpdate| {};
+    tokio::time::timeout(Duration::from_secs(20), l.e().process_next(&l.run, &mut sink)).await.expect("it waits for itself").unwrap();
+    assert!(l.stub.log.chats()[0].to_string().contains("image_url"), "{:?}", l.stub.log.chats()[0]);
+    assert!(l.last().record.text.contains("13.7 tonnes"));
+}
+
+/// What small models write when they mean to search, and what they write instead of searching.
+#[tokio::test]
+async fn a_search_is_recognised_and_a_made_up_one_is_not() {
+    let mut sink = |_d: DraftUpdate| {};
+    // As a tool, by another name, or by asking a Scout who isn't there.
+    for first in [r#"{"action":"TOOL","args":{"tool":"web_search","query":"how heavy is Big Ben?"}}"#, r#"{"action":"web search","args":{"query":"how heavy is Big Ben?"}}"#, r#"{"action":"LOOK_UP","args":{"question":"how heavy is Big Ben?"}}"#] {
+        let l = lab(&[first, FOUND, ANSWER]).await;
+        l.e().set_scout(&l.run, &l.room, false).unwrap();
+        l.say("@Ada how heavy is Big Ben?");
+        l.e().process_next(&l.run, &mut sink).await.unwrap();
+        assert!(l.last().record.text.starts_with("🔎 how heavy is Big Ben?\nThe Great Bell"), "{first}");
+    }
+    for first in ["Let me look that up for you.", "🔎 how heavy is Big Ben?\nIt weighs 99 tonnes [1]."] {
+        let l = lab(&[&serde_json::json!({"action": "SPEAK", "message_text": first}).to_string(), SEARCH, FOUND, ANSWER]).await;
+        l.say("@Ada how heavy is Big Ben?");
+        l.e().process_next(&l.run, &mut sink).await.unwrap();
+        assert!(l.last().record.text.contains("13.7 tonnes"), "{first}");
+    }
+    let l = lab(&[]).await;
+    l.agent_says("ada", "🔎 how heavy is Big Ben?");
+    assert_eq!(l.last().record.text, " how heavy is Big Ben?".trim_start(), "only a real search has the mark");
+    let mut r = actions::new_request(&l.run, "ada", l.seq(), ActionKind::SearchWeb);
+    r.args.insert("question".into(), "how old is it?".into());
+    let r = l.e().submit_action(&l.run, &r, &actions::ActionContext { room_id: l.room.clone(), ..Default::default() }).unwrap();
+    assert!(!r.accepted, "an action without a result has nothing to post");
+}
+
+/// "Scout, can you…" is a question to Scout, with or without the @.
+#[tokio::test]
+async fn scout_hears_its_name() {
+    for (text, call) in [
+        ("Good point. Scout, can you find out how heavy Big Ben is?", "Good point.\n\n@Scout, can you find out how heavy Big Ben is?"),
+        ("Scout, let's see if you can find the weight of Big Ben.", "@Scout, let's see if you can find the weight of Big Ben."),
+        ("Hey Scout, what is the weight of Big Ben?", "Hey\n\n@Scout, what is the weight of Big Ben?"),
+    ] {
+        let l = lab(&[]).await;
+        l.agent_says("ada", text);
+        assert_eq!((l.last().record.text.as_str(), l.waiting("scout")), (call, 1));
+    }
+    for text in ["Scout found that it weighs 13 tonnes.", "Scout, thanks for that.", "I like Scout. What is your favourite bell?", "The scout, can you see him?"] {
+        let l = lab(&[]).await;
+        l.agent_says("ada", text);
+        assert_eq!((l.last().record.text.as_str(), l.waiting("scout")), (text, 0));
+    }
 }

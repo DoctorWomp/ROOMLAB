@@ -69,6 +69,28 @@ async fn a_slow_reply_is_never_cut_off_while_it_is_being_written() {
     assert_eq!(said(&env.e, &run, &g), vec![("agent_x".into(), words.into())]);
 }
 
+/// One agent broke the silence four times in a row, because it was the one with an open question.
+#[tokio::test]
+async fn nobody_breaks_the_silence_twice_in_a_row() {
+    let (env, run, g, _stub) = open_chat(vec![NOTHING.into()], 0).await;
+    post(&env.e, &run, &g, "hello everyone");
+    drain(&env.e, &run).await;
+    env.e.tx(|c| Ok(c.execute(
+        "INSERT INTO memories(run_id, id, agent_id, room_id, kind, text, author_id, about_id, status, private, made_by, seq, created_at) SELECT ?1,'q','agent_x',?2,'QUESTION','Which harbour did you grow up near?','agent_x','agent_y','OPEN',0,'RULE',1,'2026-01-01T00:00:00Z'",
+        [&run, &g],
+    )?)).unwrap();
+    let mut who = vec![];
+    for _ in 0..2 {
+        // Still open each time.
+        env.e.tx(|c| Ok(c.execute("UPDATE memories SET status='OPEN' WHERE id='q'", [])?)).unwrap();
+        who.push(env.e.tx(|c| scheduler::offer_opener(c, &run, now_ms() + QUIET_MS + 1000)).unwrap().unwrap());
+        env.e.tx(|c| Ok(c.execute("UPDATE jobs SET status='DONE' WHERE run_id=?1 AND status='QUEUED'", [&run])?)).unwrap();
+    }
+    let agents: Vec<String> = env.e.read(|c| who.iter().map(|j| Ok(c.query_row("SELECT agent_id FROM jobs WHERE job_id=?1", [j], |r| r.get(0))?)).collect()).unwrap();
+    assert_eq!(agents[0], "agent_x", "an open question goes first");
+    assert_ne!(agents[1], "agent_x");
+}
+
 #[tokio::test]
 async fn a_server_that_goes_silent_is_given_up_on() {
     let (env, run, g, stub) = open_chat(vec![say("too late")], 0).await;

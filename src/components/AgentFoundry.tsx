@@ -128,7 +128,7 @@ export default function AgentFoundry({ runId, rooms, roomId, agents, agentId, pr
         <label className="field">Persona (private to this agent's prompt)<textarea rows={3} value={p.persona} onChange={(e) => set("persona", e.target.value)} /></label>
         <label className="field">Current directive<textarea rows={2} value={p.directive} onChange={(e) => set("directive", e.target.value)} /></label>
         {p.cognition !== "L0_SCRIPTED" && !p.researcher && (
-          <label className="check"><input type="checkbox" checked={!p.no_lookups} onChange={(e) => set("no_lookups", !e.target.checked)} />🔎 Can have Scout look things up <span className="small faint">(where web access is on and Scout is in the room)</span></label>
+          <label className="check"><input type="checkbox" checked={!p.no_lookups} onChange={(e) => set("no_lookups", !e.target.checked)} />🔎 Can search Wikipedia and ask Scout <span className="small faint">(where web access is on)</span></label>
         )}
         <h3>Descriptive precision vs behavioral rigidity (independent controls)</h3>
         <div className="grid3">

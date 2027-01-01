@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.0-beta.11.3 — 2027-01-01
+What a third long chat with Gemma 4 26B showed.
+- **New:** each agent can search Wikipedia by itself, also without Scout in the room. The question, a short answer checked against the article, and the sources stand in the chat under the agent's name.
+  Each may do so twice after each of your messages, and once more each time it breaks a silence. Scout stays for bigger questions. Private chats can never lead to a search.
+- **New:** agents know which model writes their replies, and say so when asked.
+- **Fixed:** the notebooks stopped for good when the agents wrote more than 30 messages in a row without you. They go on now and catch up by themselves.
+- **Fixed:** "Scout, can you find out…" from an agent counts as a question to Scout, also without the @.
+- **Fixed:** one agent could break the silence several times in a row and ask you the same thing each time. Now another one goes first, and a second question to you waits until you have written.
+- **Fixed:** an agent that says "let me look that up", or writes a report with sources nobody searched for, is asked once to really search or to leave it out.
+- **Changed:** a picture is shown to the agents for the next eight messages, and again when someone mentions it, instead of on every turn. Replies without a picture begin much sooner.
+- **Changed:** when a notebook is full, what agents said is put away before what you said.
+
 ## 0.1.0-beta.11.2 — 2027-01-01
 What a longer chat with Gemma 4 26B showed: agents left to themselves go round in circles, and hardly ever look anything up.
 - **New:** when the chat goes quiet, it is somebody's job to be curious: every other time, one agent is asked to have something new looked up by Scout.

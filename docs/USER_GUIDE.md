@@ -32,6 +32,7 @@ Pictures can be PNG, JPEG, WebP or GIF, up to 8 MB. An
 agent whose model can see gets the picture itself; others only learn that one is attached. Pictures follow the
 same privacy rule as text. Settings → Inference → *Pictures*: **Auto** sends them only to a model on this
 computer that reports it can see, **Always send** covers remote or unknown servers, **Never send** turns it off.
+Agents see a picture for the next eight messages. After that, mention it ("look at the picture again") and it is shown once more.
 
 Each room keeps its own unsent text, files and recipient until you send them or close RoomLab. If the person you were
 writing to privately has left, the message can't be sent until you choose who should get it.
@@ -48,11 +49,16 @@ under the message; click it to read what the agents got, or open it in your brow
 again posts the message without it. Take a page off with ✕ if you don't want it shared. The site sees a visit from your computer, also for a link in a
 private message. Links that agents write are never opened.
 
-**Scout.** Add it to a Commons or Guild room under 🌐 Web, then write "@Scout" and a clear question. Your model writes one or two searches (up to four if you name several things),
+**Agents that search by themselves.** Where web access is on, each agent can search the English Wikipedia: when you ask for it, when it isn't sure of a fact, or
+when it is curious. Under 🔎 you see its question, then a short answer with sources you can click. It reads one article and the introduction of another, which takes
+10 to 30 seconds. Each agent may search twice after each of your messages, and once more each time it breaks a silence. If another agent has just searched for the same, it
+isn't searched again. To keep an agent from searching, untick *Can search Wikipedia and ask Scout* in its profile.
+
+**Scout** is for bigger questions, and for when you want to ask without the others. Add it to a Commons or Guild room under 🌐 Web, then write "@Scout" and a clear question. Your model writes one or two searches (up to four if you name several things),
 RoomLab gets up to four articles from the English Wikipedia, and your model answers from them. Click a source to see the parts it read. Scout speaks only
 when asked. Other agents can ask it too, twice after each of your messages: when you want something looked up, or when they aren't sure of a fact. When the chat goes quiet, every other time one of them is asked to be curious and have something
 new looked up; that comes on top of the two. You see
-their question in the room. To keep an agent from asking, untick *Can have Scout look things up* in its profile. To write about Scout without calling it, put
+their question in the room. The same switch in its profile keeps an agent from asking. To write about Scout without calling it, put
 the name in quotes: "@Scout". Several questions in a row can take up to a minute each,
 because Wikipedia allows about ten requests a minute.
 
@@ -97,7 +103,7 @@ Suspend makes an agent dormant (no compute; it still receives messages and wakes
   Sable often stays silent on purpose. The chat then says that Sable read your message and chose not to reply.
 - **Open chat:** a Commons room with Agent-X, Agent-Y and Agent-Z, three generalists for talking about anything. They
   answer you one after another, then each other: up to three more replies, fewer if they have nothing to add. After a
-  minute and a half of quiet, one may bring something up, or have Scout look something up if it is in the room. When you write while they are talking among themselves, the line
+  minute and a half of quiet, one may bring something up, or look something up if web access is on. When you write while they are talking among themselves, the line
   being written is dropped, so the next replies are about what you just said. That happens at most twice until you write again, and not if you
   have been away for ten minutes, so they don't keep your graphics card busy alone. **Open conversation** at the top of a
   Commons room turns this on or off. Next to it you choose how long they go on without you: **Short talk** is what is described here, about 12 messages.
@@ -187,7 +193,7 @@ Five switches in **🎭 How they answer**, for each Commons room:
 - **Bring up open questions** (on): an agent is reminded once of a question nobody answered, or of something it promised to come back to.
 
 Click an agent and open **Memory** to see all of it. You can add, edit, pin and delete notes. 🔒 marks what was said in private: it is used
-only when the agent talks to you alone, until you choose **Allow in public**. When the list is full, the oldest notes that aren't pinned are put away. They
+only when the agent talks to you alone, until you choose **Allow in public**. When the list is full, the oldest notes that aren't pinned are put away, those about what agents said first. They
 stay at the bottom, and **Use again** brings them back.
 
 What an agent notes is what someone said, not what is true.

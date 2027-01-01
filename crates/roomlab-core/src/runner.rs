@@ -615,7 +615,7 @@ impl Engine {
         let mut tries = 0;
         // Wait for the model, then look again: the chat may have moved on meanwhile. If that changed
         // which pictures belong to this turn, prepare them and queue again.
-        let (mut prompt, picture_ids, pictures, _turn_at_the_model) = loop {
+        let (mut prompt, picture_ids, pictures, turn_at_the_model) = loop {
             tries += 1;
             sees = sees || (!wanted.is_empty() && self.unless_cancelled(turn, self.can_see(s.provider.pictures, &target)).await?);
             let mut ready = if sees && !wanted.is_empty() { self.unless_cancelled(turn, self.load_pictures(run_id, &target.model_id, &wanted)).await?? } else { vec![] };
@@ -626,13 +626,13 @@ impl Engine {
             };
             // In one read, so no permission can change between choosing the pictures and writing the text.
             let prompt = self.read(|c| {
-                let p = context::build_turn(c, run_id, &agent.id, &job.room_id, job, None, file_chars, &doubts)?;
+                let p = context::build_turn(c, run_id, &agent.id, &job.room_id, job, None, file_chars, &doubts, Some(&target.model_id))?;
                 ready.retain(|(id, _)| p.pictures.contains(id));
                 if !sees || p.pictures.is_empty() {
                     return Ok(p);
                 }
                 let ids: Vec<String> = ready.iter().map(|(id, _)| id.clone()).collect();
-                context::build_turn(c, run_id, &agent.id, &job.room_id, job, Some(&ids), file_chars, &doubts)
+                context::build_turn(c, run_id, &agent.id, &job.room_id, job, Some(&ids), file_chars, &doubts, Some(&target.model_id))
             })?;
             if prompt.pictures != wanted && (sees || wanted.is_empty()) && tries < 4 {
                 wanted = prompt.pictures;
@@ -722,7 +722,7 @@ impl Engine {
                     note.receipt.ended(format!("refused: {e}"));
                     why = "again, without the pictures";
                     gen.pictures.clear();
-                    prompt = self.read(|c| context::build_turn(c, run_id, &agent.id, &job.room_id, job, None, file_chars, &doubts))?;
+                    prompt = self.read(|c| context::build_turn(c, run_id, &agent.id, &job.room_id, job, None, file_chars, &doubts, Some(&target.model_id)))?;
                     gen.messages = prompt.messages.clone();
                     note.receipt.saw = prompt.saw.clone();
                     note.receipt.pictures.iter_mut().filter(|p| p.status == "SENT").for_each(|p| p.status = "REFUSED".into());
@@ -843,18 +843,25 @@ impl Engine {
                 parsed = p;
             }
         }
+        let heard_by = job.private_with.clone().map_or(Audience::Room, Audience::Private);
+        let own_search = self.read(|c| context::own_search(c, run_id, &agent.id, &job.room_id, &heard_by))?;
         // "Let me ask Scout" asks nobody. Once more, so that it does or leaves it out.
         if let Some(said) = spoken(&parsed).filter(|_| !repaired).map(String::from) {
-            let scout = match self.read(|c| context::lookups(c, run_id, &agent.id, &job.room_id, &job.private_with.clone().map_or(Audience::Room, Audience::Private)))? {
+            let scout = match self.read(|c| context::lookups(c, run_id, &agent.id, &job.room_id, &heard_by))? {
                 context::Lookups::Ask(name) => Some(name),
                 _ => None,
             };
-            if let Some(name) = scout.filter(|n| scout::only_announced(&said, n)) {
+            let nudge = match scout.filter(|n| scout::with_call(&said, n).is_none() && scout::only_announced(&said, n)) {
+                Some(name) => Some(format!("talks about {name} looking something up, but that alone doesn't ask {name}. If you want it looked up, do it now: {}, and put what you want to say besides in \"message_text\". Otherwise say it again without that", context::HOW_TO_LOOK_UP)),
+                // The same goes for "let me look that up", and for a report of a search nobody made.
+                None if own_search == context::OwnSearch::Yes && scout::only_says_it_searches(&said) => Some(format!("talks as if something were being looked up, but nothing was. If you want to know, do it now: {}, and put what you want to say besides in \"message_text\". Otherwise say it again without that, and without numbers of sources", context::HOW_TO_SEARCH)),
+                None => None,
+            };
+            if let Some(problem) = nudge {
                 repaired = true;
-                let problem = format!("talks about {name} looking something up, but that alone doesn't ask {name}. If you want it looked up, do it now: {}, and put what you want to say besides in \"message_text\". Otherwise say it again without that", context::HOW_TO_LOOK_UP);
                 let before = res.text.clone();
                 match self.ask_again(turn, &target, &gen, job.token_ceiling, &mut res, &problem, plain_ok, &mut note).await? {
-                    Some(p) if matches!(&p, ParseOutcome::Action(a) if a.action == ActionKind::LookUp) || spoken(&p).is_some() => parsed = p,
+                    Some(p) if matches!(&p, ParseOutcome::Action(a) if matches!(a.action, ActionKind::LookUp | ActionKind::SearchWeb)) || spoken(&p).is_some() => parsed = p,
                     _ => res.text = before,
                 }
             }
@@ -890,46 +897,77 @@ impl Engine {
             }
         }
         let resolved_model = res.model.clone().unwrap_or_else(|| target.model_id.clone());
-        let ctx = ActionContext { room_id: job.room_id.clone(), chain_depth: job.chain_depth, is_demo: false, model_id: Some(resolved_model.clone()), trigger_event_id: Some(job.trigger_event_id.clone()), private_with: job.private_with.clone(), questions, cancel_epoch: Some(epoch), job_id: Some(job.job_id.clone()), ..Default::default() };
+        let mut ctx = ActionContext { room_id: job.room_id.clone(), chain_depth: job.chain_depth, is_demo: false, model_id: Some(resolved_model.clone()), trigger_event_id: Some(job.trigger_event_id.clone()), private_with: job.private_with.clone(), questions, cancel_epoch: Some(epoch), job_id: Some(job.job_id.clone()), ..Default::default() };
         let before = self.read(|c| events::current_seq(c, run_id))?;
-        let execute = |parsed: ParseOutcome, raw: &str| -> Result<(Option<ActionResult>, &'static str)> { Ok(match parsed {
-            ParseOutcome::Action(a) => (Some(self.submit_action(run_id, &actions::to_request(run_id, &agent.id, prompt.built_seq, a), &ctx)?), "ACTION"),
+        // It can't have asked Scout where there is none, so it means to search itself.
+        let no_scout = own_search == context::OwnSearch::Yes && !matches!(self.read(|c| context::lookups(c, run_id, &agent.id, &job.room_id, &heard_by))?, context::Lookups::Ask(_));
+        let searches = |p: &mut ParseOutcome| match p {
+            ParseOutcome::Action(a) => {
+                if no_scout && a.action == ActionKind::LookUp {
+                    a.action = ActionKind::SearchWeb;
+                }
+                (a.action == ActionKind::SearchWeb).then(|| a.clone())
+            }
+            _ => None,
+        };
+        let mut show = |text: String| on_draft(DraftUpdate { text: if held { String::new() } else { text }, ..base.clone() });
+        let mut aside = Aside::default();
+        // Searching takes its own turns at the model, so this one ends before that.
+        let mut place = Some(turn_at_the_model);
+        let execute = |parsed: ParseOutcome, raw: &str, ctx: &ActionContext| -> Result<(Option<ActionResult>, &'static str)> { Ok(match parsed {
+            ParseOutcome::Action(a) => (Some(self.submit_action(run_id, &actions::to_request(run_id, &agent.id, prompt.built_seq, a), ctx)?), "ACTION"),
             ParseOutcome::PlainSpeech(t) => {
                 let mut r = actions::new_request(run_id, &agent.id, prompt.built_seq, ActionKind::Speak);
                 r.message_text = Some(t);
-                (Some(self.submit_action(run_id, &r, &ctx)?), "PLAIN_SPEECH")
+                (Some(self.submit_action(run_id, &r, ctx)?), "PLAIN_SPEECH")
             }
             ParseOutcome::Empty => (None, "EMPTY_NOOP"),
             ParseOutcome::Invalid(why) => {
                 // Fail closed: journal INVALID_SCHEMA, execute nothing (NO_OP).
                 let mut r = actions::new_request(run_id, &agent.id, prompt.built_seq, ActionKind::NoOp);
                 r.args.insert("raw_excerpt".into(), json!(raw.chars().take(300).collect::<String>()));
-                let rr = self.tx(|c| actions::record_rejection(c, run_id, &r, &ctx, ReasonCode::InvalidSchema, &format!("unparseable model output after repair: {why}")))?;
+                let rr = self.tx(|c| actions::record_rejection(c, run_id, &r, ctx, ReasonCode::InvalidSchema, &format!("unparseable model output after repair: {why}")))?;
                 (Some(rr), "INVALID_NOOP")
             }
         }) };
         let mut said_nothing = silent(&parsed);
         let used_tool = matches!(&parsed, ParseOutcome::Action(a) if a.action == ActionKind::Tool);
-        let (mut result, mut parse_status) = execute(parsed, &res.text)?;
+        if let Some(asked) = searches(&mut parsed) {
+            if let Some(f) = self.search_for(turn, run_id, job, agent, &target, &asked, &mut note, &mut aside, &mut place, &mut show).await? {
+                (ctx.found, ctx.sources) = (Some(f.text), f.sources);
+            }
+        }
+        let (mut result, mut parse_status) = execute(parsed, &res.text, &ctx)?;
         // A well-formed action can still be unusable, e.g. a sum the calculator can't read, or looking up
         // a file that is already in the prompt. Say why and let the agent try once more, or the question
         // would go unanswered.
         // In a story every turn counts, so what the world doesn't allow gets a second try as well.
         let story = self.read(|c| room::room_kind(c, run_id, &job.room_id))? == RoomKind::Story;
         let unusable = result.as_ref().filter(|r| !r.accepted && (r.reason_code == ReasonCode::InvalidSchema || story && matches!(r.reason_code, ReasonCode::TargetUnknown | ReasonCode::WorldRuleDenied) || r.reason_code == ReasonCode::TargetUnknown && (owes_answer || used_tool))).map(|r| r.detail.clone().unwrap_or_default());
-        if let Some(why) = unusable.filter(|_| !repaired) {
+        if let Some(why) = unusable.filter(|_| !repaired && place.is_some()) {
             repaired = true;
             let how = if story { "choose something your character can do where it is now, with other words" } else { "use what you were given above, work it out yourself and answer in words with SPEAK" };
-            if let Some(p) = self.ask_again(turn, &target, &gen, job.token_ceiling.min(300), &mut res, &format!("could not be carried out ({why}). Don't try the same action again: {how}"), plain_ok, &mut note).await? {
+            if let Some(mut p) = self.ask_again(turn, &target, &gen, job.token_ceiling.min(300), &mut res, &format!("could not be carried out ({why}). Don't try the same action again: {how}"), plain_ok, &mut note).await? {
                 said_nothing = silent(&p);
-                (result, parse_status) = execute(p, &res.text)?;
+                if let Some(asked) = searches(&mut p) {
+                    if let Some(f) = self.search_for(turn, run_id, job, agent, &target, &asked, &mut note, &mut aside, &mut place, &mut show).await? {
+                        (ctx.found, ctx.sources) = (Some(f.text), f.sources);
+                    }
+                }
+                (result, parse_status) = execute(p, &res.text, &ctx)?;
             }
+        }
+        if ctx.found.is_some() {
+            on_draft(DraftUpdate { done: true, ..base.clone() });
         }
         let prompt_tokens = res.usage.prompt_tokens.unwrap_or(prompt.token_estimate);
         let out_tokens = res.usage.completion_tokens.unwrap_or_else(|| estimate_tokens(&res.text));
         let usage_measured = res.usage.completion_tokens.is_some();
         self.tx(|c| {
             scheduler::charge(c, run_id, &agent.id, prompt_tokens, out_tokens, false)?;
+            if aside.calls > 0 {
+                scheduler::charge_aside(c, run_id, &agent.id, aside.calls, aside.prompt, aside.output)?;
+            }
             receipt::save(c, run_id, &preq_id, &note.receipt)?;
             let committed = result.as_ref().and_then(|r| r.result_event_ids.first().cloned());
             c.execute(
@@ -941,7 +979,7 @@ impl Engine {
                 "requested_model": target.model_id, "resolved_model": resolved_model, "prompt_template_hash": prompt.template_hash,
                 "room_rule_revision": prompt.rule_revision, "context_refs": prompt.resource_refs, "sampling": sampling, "pictures": {"status": picture_status, "sent": if refused.is_none() { picture_ids.len() } else { 0 }, "attachment_ids": picture_ids},
                 "context_token_estimate": prompt.token_estimate, "usage": {"prompt_tokens": res.usage.prompt_tokens, "completion_tokens": res.usage.completion_tokens, "reasoning_tokens": res.usage.reasoning_tokens},
-                "first_token_ms": res.first_token_ms, "total_ms": res.total_ms, "finish_reason": res.finish_reason, "parse": parse_status, "repair_attempted": repaired,
+                "looked_up": note.receipt.looked_up, "first_token_ms": res.first_token_ms, "total_ms": res.total_ms, "finish_reason": res.finish_reason, "parse": parse_status, "repair_attempted": repaired,
                 "accepted": result.as_ref().map(|r| r.accepted)
             })).room(&job.room_id))?;
             Ok(())

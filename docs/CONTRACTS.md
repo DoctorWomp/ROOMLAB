@@ -28,7 +28,7 @@ Extensions beyond the spec examples (all optional fields): `MessageRecord.reacti
 `WorldSpec.hidden_edges`, `sounds`, `start_location`, `inventory_capacity`; `WorldObject.notice_dc`,
 `trace_on_take`, `found_with`, `known_by`; `ProviderConfig.reasoning_allowance_tokens`;
 `AgentProfile.researcher` (Scout, beta.11), `no_lookups` (beta.11.1). Room setting `talk_length`: `SHORT`, `LONG`, `UNTIL_PAUSED` (beta.11.2). The action `LOOK_UP {"question"}` is posted as a
-message to Scout.
+message to Scout. `SEARCH_WEB {"question"}` (beta.11.3) is an agent's own search: RoomLab carries it out during the turn, and the action gate accepts it only together with the result.
 
 Reason codes (§13.5) plus `PENDING_APPROVAL` and `QUEUED` for spawn state reporting.
 Migrations: forward-only list in `db.rs`; a `VACUUM INTO` backup is written before upgrading an existing DB.

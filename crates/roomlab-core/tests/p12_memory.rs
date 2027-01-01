@@ -288,6 +288,73 @@ async fn a_review_keeps_only_what_was_really_said() {
     assert!(count(e, "SELECT used_output_tokens FROM experiment_runs WHERE id=?1", &run) > 0);
 }
 
+/// The agents can talk for so long that a whole page of messages has nothing from the person. The notebook
+/// stopped there for good.
+#[tokio::test]
+async fn a_long_talk_among_the_agents_doesnt_stop_the_notebook() {
+    let (env, run, g, stub) = pair(vec![r#"{"keep":[]}"#.into()]).await;
+    let e = &env.e;
+    e.tx(|c| room::remove_member(c, &run, &g, "bo")).unwrap();
+    tell(e, &run, &g, "@Ada hello", None);
+    cancel_turns(e, &run);
+    assert!(e.review_memory(&run, later(e, &run, 6 * 60_000), 0).await.unwrap().is_some());
+    for i in 0..70 {
+        put(e, &run, &g, "ada", &format!("The river bends again, part {i}."), None);
+    }
+    put(e, &run, &g, HUMAN_ID, "My sister Ana lives in Porto.", None);
+    let mut n = 0;
+    while e.review_memory(&run, later(e, &run, 6 * 60_000), 0).await.unwrap().is_some() {
+        n += 1;
+        assert!(n < 9);
+    }
+    assert_eq!(n, 3);
+    assert!(stub.log.chats().last().unwrap().to_string().contains("Porto"));
+    // Talk among the agents that doesn't fill a page can wait.
+    put(e, &run, &g, "ada", "The river bends once more.", None);
+    assert!(e.review_memory(&run, later(e, &run, 6 * 60_000), 0).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn the_persons_words_go_before_the_agents_when_space_is_short() {
+    let (env, run, g, _stub) = pair(vec![QUIET.into()]).await;
+    let e = &env.e;
+    tell(e, &run, &g, "@Ada remember that my sister Ana lives in Porto.", None);
+    cancel_turns(e, &run);
+    for i in 0..40 {
+        let m = put(e, &run, &g, "bo", &format!("The river bends at stone {i}."), None);
+        e.tx(|c| Ok(c.execute("INSERT INTO memories(run_id, id, agent_id, room_id, kind, text, message_id, author_id, private, status, made_by, seq, created_at) VALUES (?1,?2,'ada',?3,'NOTE',?4,?2,'bo',0,'KEPT','REVIEW',?5,?6)", rusqlite::params![run, m.message_id, g, m.text, m.seq, "2026-01-01T00:00:00Z"])?)).unwrap();
+    }
+    tell(e, &run, &g, "@Ada remember that the key is under the pot.", None);
+    cancel_turns(e, &run);
+    let kept = texts(e, &run, "ada", "KEPT");
+    assert!(kept.len() == 30 && kept.iter().any(|t| t.contains("Porto")) && kept.iter().any(|t| t.contains("the pot")), "{kept:?}");
+    assert!(!kept.iter().any(|t| t.contains("at stone 0.")) && kept.iter().any(|t| t.contains("at stone 39.")));
+}
+
+/// An agent asked the same person the same thing three times while they were away.
+#[tokio::test]
+async fn one_question_to_the_person_is_enough_until_they_answer() {
+    let (env, run, g, _stub) = pair(vec![QUIET.into()]).await;
+    let e = &env.e;
+    let open = || notes(e, &run, "ada").iter().filter(|m| m.kind == "QUESTION" && m.status == "OPEN").count();
+    let says = |text: &str| {
+        let mut r = roomlab_core::actions::new_request(&run, "ada", e.read(|c| roomlab_core::events::current_seq(c, &run)).unwrap(), ActionKind::Speak);
+        r.message_text = Some(text.into());
+        assert!(e.submit_action(&run, &r, &roomlab_core::actions::ActionContext { room_id: g.clone(), chain_depth: 1, ..Default::default() }).unwrap().accepted);
+    };
+    tell(e, &run, &g, "Hello.", None);
+    cancel_turns(e, &run);
+    says("@Human what did you think of the lighthouse story?");
+    says("@Human would you rather hear about gardens today?");
+    assert_eq!(open(), 1);
+    says("@Bo which garden would you visit first?");
+    assert_eq!(open(), 2, "asking somebody else is fine");
+    tell(e, &run, &g, "Back again.", None);
+    cancel_turns(e, &run);
+    says("@Human how was your walk along the river?");
+    assert_eq!(open(), 3, "once they have said something, another may follow");
+}
+
 #[tokio::test]
 async fn a_review_never_stands_in_the_way() {
     let (env, run, g, stub) = pair(vec![PICKS.into()]).await;

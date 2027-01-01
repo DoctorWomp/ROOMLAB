@@ -292,7 +292,9 @@ fn tidy(conn: &Connection, run_id: &str, id: &str) -> Result<()> {
     let mut kept = load(conn, run_id, "m.agent_id=?2 AND m.room_id=?3 AND m.kind='NOTE' AND m.status='KEPT'", &[&m.agent_id, &m.room_id])?;
     while kept.len() > CARD_ITEMS || kept.iter().map(|k| k.text.chars().count()).sum::<usize>() > CARD_CHARS {
         // Pinned ones stay. So does the new one, or a full card could never change.
-        let Some(i) = kept.iter().position(|k| !k.pinned && k.id != id) else { break };
+        // What the agents said goes before what the person said.
+        let goes = |k: &Memory| !k.pinned && k.id != id;
+        let Some(i) = kept.iter().position(|k| goes(k) && k.author_id != HUMAN_ID).or_else(|| kept.iter().position(goes)) else { break };
         set_status(conn, run_id, &kept.remove(i).id, "FADED")?;
     }
     Ok(())
@@ -310,10 +312,11 @@ pub fn card(conn: &Connection, run_id: &str, agent_id: &str, room_id: &str, gate
             out.push(m);
         }
     }
-    // Several rooms together can hold more than fits. Pinned ones first, then the newest.
+    // Long chats and several rooms together can hold more than fits. Pinned ones first, then what the person
+    // said, then the newest.
     let mut room = CARD_CHARS;
     let mut order: Vec<usize> = (0..out.len()).rev().collect();
-    order.sort_by_key(|i| !out[*i].pinned);
+    order.sort_by_key(|i| (!out[*i].pinned, out[*i].author_id != HUMAN_ID));
     let fits: HashSet<usize> = order
         .into_iter()
         .take(CARD_ITEMS)
@@ -470,9 +473,12 @@ fn hold(conn: &Connection, run_id: &str, m: &MessageRecord, mentions: &[String])
     }
     // Asked again after RoomLab brought it up: not a new question, or it would go on forever.
     let before = load(conn, run_id, "m.agent_id=?2 AND m.room_id=?3 AND m.status IN ('OPEN','RAISED')", &[&m.author_id, &m.room_id])?;
-    found.retain(|(kind, text, _)| {
+    // Nor is one more question to the person who hasn't said anything since the last one.
+    let word: i64 = conn.query_row("SELECT COALESCE(MAX(seq),0) FROM messages WHERE run_id=?1 AND room_id=?2 AND author_kind='HUMAN' AND visibility='ROOM_MEMBERS'", params![run_id, m.room_id], |r| r.get(0))?;
+    found.retain(|(kind, text, about)| {
         let s = stems(text);
-        !before.iter().any(|b| b.kind == *kind && stems(&b.text).intersection(&s).count() * 2 >= s.len().max(1))
+        let waits = *kind == "QUESTION" && about == HUMAN_ID && before.iter().any(|b| b.kind == *kind && b.about_id.as_deref() == Some(HUMAN_ID) && b.seq > word);
+        !waits && !before.iter().any(|b| b.kind == *kind && stems(&b.text).intersection(&s).count() * 2 >= s.len().max(1))
     });
     for (kind, text, about) in found {
         add(conn, run_id, New { agent_id: &m.author_id, room_id: &m.room_id, kind, text, from: Some(m), about: Some(&about), private: false, status: "OPEN", made_by: "RULE", replaces: None })?;
@@ -614,7 +620,10 @@ pub fn due(conn: &Connection, run_id: &str, now: i64) -> Result<Option<Review>> 
             }
             let r = unread(conn, run_id, &agent_id, &room_id, private)?;
             let enough = r.lines.len() >= if private { 2 } else { REVIEW_NEW } || quiet >= REVIEW_REST_MS;
-            if enough && r.lines.iter().any(|l| l.record.author_kind == OriginKind::Human) {
+            // A long talk among the agents fills whole pages before the person says something again. They have
+            // to be read as well, or what comes after them never is.
+            let full = r.lines.len() >= REVIEW_LINES;
+            if enough && (full || r.lines.iter().any(|l| l.record.author_kind == OriginKind::Human)) {
                 return Ok(Some(r));
             }
         }

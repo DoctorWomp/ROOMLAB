@@ -34,6 +34,7 @@ const server = http.createServer(async (req, res) => {
   const text = all.includes("You write searches") ? "QUESTION: How heavy is Big Ben?\nBig Ben"
     : all.includes("You check a list of statements") ? "1. YES\n2. NO"
     : all.includes("look things up for a chat") ? "The Great Bell weighs 13.7 tonnes [1]. It is made of cheese [1]."
+    : all.includes("search for the bell yourself") && !asked.some((a, i) => i < asked.length - 1 && a.includes("search for the bell yourself")) ? JSON.stringify({ action: "SEARCH_WEB", message_text: "I was wondering as well.", args: { question: "how big is the bell?" } })
     : looks ? JSON.stringify({ action: "LOOK_UP", args: { question: "how heavy is the bell?" } }) : "Noted.";
   if (!body.stream) return json(200, { model: "model-one", choices: [{ message: { content: text }, finish_reason: "stop" }], usage: { prompt_tokens: 90, completion_tokens: 9 } });
   res.writeHead(200, { "Content-Type": "text/event-stream" });
@@ -156,16 +157,21 @@ try {
   await said.filter({ hasText: "@Scout how heavy is the bell?" }).waitFor();
   await until(async () => (await scouts.count()) === 2);
   record("An agent can have something looked up", true);
+  await post("@Agent-Y search for the bell yourself");
+  const own = said.filter({ hasText: "🔎 how big is the bell?" });
+  await own.getByRole("button", { name: /\[1\] Big Ben en\.wikipedia\.org/ }).waitFor();
+  await shot("65_own_search.png");
+  record("An agent can search by itself, with the question and the source in the chat", (await own.innerText()).includes("Agent-Y") && (await own.innerText()).includes("13.7 tonnes [1]"));
   await page.locator(".nav-item.member", { hasText: "Agent-X" }).click();
-  await page.getByText("can have things looked up").waitFor();
+  await page.getByText("can search Wikipedia and ask Scout").waitFor();
   await page.getByRole("button", { name: "✎ Edit" }).click();
-  const skill = page.getByLabel(/Can have Scout look things up/);
+  const skill = page.getByLabel(/Can search Wikipedia and ask Scout/);
   await skill.scrollIntoViewIfNeeded();
   const was = await skill.isChecked();
   await skill.click();
   await shot("64_scout_switch.png");
   await page.getByRole("button", { name: "Save changes" }).click();
-  await page.getByText("can't ask it to look things up").waitFor();
+  await page.getByText("can't search Wikipedia or ask Scout").waitFor();
   record("Its profile has a switch for that", was);
 
   await page.getByRole("button", { name: /Web on/ }).click();

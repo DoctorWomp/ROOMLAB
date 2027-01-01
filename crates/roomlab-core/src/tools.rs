@@ -51,8 +51,12 @@ pub fn invoke(conn: &Connection, run_id: &str, room_id: &str, agent_id: &str, au
             let n = hits.len();
             if n == 0 && tool == "SEARCH_KNOWLEDGE" {
                 // Small models look for facts about the world here, and again and again.
+                let only_notes = "this only finds notes in RoomLab, and none fits.";
+                if crate::context::own_search(conn, run_id, agent_id, room_id, audience)? == crate::context::OwnSearch::Yes {
+                    return reject(ReasonCode::TargetUnknown, format!("{only_notes} To search the web for it, reply {}", crate::context::HOW_TO_SEARCH));
+                }
                 if let crate::context::Lookups::Ask(_) = crate::context::lookups(conn, run_id, agent_id, room_id, audience)? {
-                    return reject(ReasonCode::TargetUnknown, format!("this only finds notes in RoomLab, and none fits. To have it looked up on the web, reply {}", crate::context::HOW_TO_LOOK_UP));
+                    return reject(ReasonCode::TargetUnknown, format!("{only_notes} To have it looked up on the web, reply {}", crate::context::HOW_TO_LOOK_UP));
                 }
                 let before: i64 = conn.query_row(
                     "SELECT COUNT(*) FROM tool_results WHERE run_id=?1 AND agent_id=?2 AND tool=?3 AND lower(json_extract(args_json,'$.query'))=lower(?4)

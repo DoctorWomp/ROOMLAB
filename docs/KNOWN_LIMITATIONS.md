@@ -1,4 +1,4 @@
-# Known limitations (0.1.0-beta.11.2)
+# Known limitations (0.1.0-beta.11.3)
 
 ## Not validated
 - **Clean-machine test (T61/T63 manual):** the portable build was launched and GUI-tested on the
@@ -11,7 +11,7 @@
 ## Pictures
 - Tested with one real vision model (Gemma 4 26B in LM Studio). Detection for Ollama and llama-server is
   written from their documented responses but has not been run against either.
-- The four most recent pictures are sent on each turn, so a chat with pictures is slower and uses more context.
+- At most four pictures are sent on a turn: those of the last eight messages, or older ones if someone mentions a picture. It goes by words such as "picture", "photo" or "screenshot".
 - Pictures are shrunk to 1536 px on the longest side, so very small print can be lost. Animations send one frame.
 - Models can misread pictures. Replies carry the model's name, but nothing checks the description.
 - Not available in Story rooms. There are no cached vision reports.
@@ -27,8 +27,8 @@
 ## Web access
 - Pages that build themselves in the browser, pages behind a sign-in, PDFs and videos can't be read. RoomLab says so instead of guessing.
 - Of a long page the first 60,000 characters are kept.
-- Scout knows only the English Wikipedia. It reads excerpts, so it can miss a fact that is in the article, and then says that the sources don't tell.
-  It can also misread one: check the source when it matters.
+- Scout and the agents search only the English Wikipedia. They read excerpts, so they can miss a fact that is in the article, and then say that the sources don't tell.
+  They can also misread one: check the source when it matters.
 - Tables are read if an article has sections that are empty without them, or is called "List of …". Of other articles Scout reads only the text, and never the box at the side.
 - The check of Scout's sentences is made by the same model. In a test with Gemma 4 E4B it judged 44 of 45 prepared statements correctly, but later let a wrong comparison of two heights
   through. Now and then it also takes out a sentence that was right.
@@ -36,7 +36,8 @@
 - Names of people in the room are taken out of searches unless you ask about them. Other personal details you write to the whole room are left out only by
   the model's judgement.
 - A page can try to give agents orders. It can't get at private material or tools that way, but it can influence what an agent says.
-- Agents can't browse by themselves. They can only have Scout look something up.
+- Agents can search Wikipedia, but not the rest of the web. They can't open pages or links by themselves.
+- An agent's own search reads one article and the introduction of another. For more, ask Scout.
 
 ## Story rooms
 - Only moving can be typed. Looking, taking and using things still need the World tab.
@@ -104,7 +105,7 @@
   15.9 of 16.4 GB was in use. Replies sometimes slowed to a crawl, and once the graphics driver reset during a load test.
   A 32,768-token context with half of the model on the card left more room, was about twice as fast, and ran the same
   tests without trouble. RoomLab does not measure graphics memory; Settings only warns about a very large context.
-- **Pictures slow down later replies too.** An agent keeps seeing a picture while it is among its recent messages, and
+- **Pictures slow down the next few replies too.** An agent keeps seeing a picture for eight messages, and
   the model reads it again for each reply.
 - **Story:** two bundled worlds (The Forgotten Keep, The Third Bell). Combat/trade/probabilistic encounters are not
   implemented. Familiars are scripted (L0). Narration is deterministic; no LLM narrator.

@@ -149,8 +149,8 @@ pub fn require_capability(conn: &Connection, run_id: &str, agent_id: &str, actio
         return Ok(());
     }
     let allowed = allowed_actions(conn, run_id, agent_id)?;
-    // Having something looked up is a question said in the room. Whether it may is a switch of its own.
-    let action = if action == ActionKind::LookUp { ActionKind::Speak } else { action };
+    // Both end in something said in the room. Whether an agent may is a switch of its own.
+    let action = if matches!(action, ActionKind::LookUp | ActionKind::SearchWeb) { ActionKind::Speak } else { action };
     if allowed.contains(&action) {
         Ok(())
     } else {

@@ -99,7 +99,7 @@ async fn the_chat_that_went_wrong() {
     e.update_settings(|s| s.provider.reasoning_allowance_tokens = 8000).unwrap();
     let run = e.new_run("scout", None, SessionType::Sandbox, 1).unwrap();
     let room = e.create_open_chat(&run, "lab").unwrap();
-    e.set_scout(&run, &room, true).unwrap();
+    e.set_scout(&run, &room, std::env::var("NOSCOUT").is_err()).unwrap();
     e.set_web_access(true).unwrap();
     let default = "I think 'delightful absurdity' is intentional cognitive friction: a roadblock that leads to breakthroughs. What do you think?|i've just added a feature i want you to help me test, the Scout agent is a dedicated web search agent that you can query with \"@scout\" and it will search wikipedia for knowledge and relay what it finds back to the room|can you agents test the scout feature so I can see if it works when you ask it to search something for you?|@scout what is cognitive friction and how does it relate to creative problem-solving or learning?|@scout can you look up anisotropic filtering";
     for q in std::env::var("ROOMLAB_REAL_CHAT").unwrap_or(default.into()).split('|') {
@@ -113,11 +113,10 @@ async fn the_chat_that_went_wrong() {
             for (who, t) in messages_text(e, &run, &room).split_off(from) {
                 println!("  {who}: {t}");
             }
-            let id: Option<String> = e.read(|c| Ok(c.query_row("SELECT MAX(message_id) FROM messages WHERE run_id=?1 AND author_id='scout' AND seq=(SELECT MAX(seq) FROM messages WHERE run_id=?1 AND author_id='scout')", [&run], |r| r.get(0))?)).unwrap();
-            if let (true, Some(id)) = (r.agent_id == "scout", id) {
-                if let Some(x) = e.reply_receipt(&run, &id).unwrap().receipt {
-                    x.looked_up.iter().for_each(|l| println!("      {} {}: {}", l.kind, l.what, l.result));
-                }
+            let id: Option<String> = e.read(|c| Ok(c.query_row("SELECT message_id FROM messages WHERE run_id=?1 AND author_id=?2 ORDER BY seq DESC LIMIT 1", [&run, &r.agent_id], |r| r.get(0)).ok())).unwrap();
+            if let Some(x) = id.filter(|_| messages_text(e, &run, &room).len() > from).and_then(|id| e.reply_receipt(&run, &id).unwrap().receipt) {
+                x.looked_up.iter().for_each(|l| println!("      {} {}: {}", l.kind, l.what, l.result));
+                x.sent.iter().skip(1).for_each(|s| println!("      + {}", s.why));
             }
         }
         e.tx(|c| Ok(c.execute("UPDATE jobs SET status='CANCELLED' WHERE run_id=?1 AND status='QUEUED'", [&run])?)).unwrap();
@@ -188,4 +187,20 @@ async fn real_tables() {
         println!("\n== {asked} ({} of {} characters)", p.chars().count(), text.chars().count());
         p.lines().for_each(|l| println!("  {}", l.chars().take(170).collect::<String>()));
     }
+}
+
+/// A copy of somebody's data (ROOMLAB_COPY), in which the notebooks had stopped: do they catch up?
+#[tokio::test]
+#[ignore = "needs a real model and a copy of a data folder"]
+async fn notebooks_catch_up() {
+    let (Ok(url), Ok(model), Ok(copy)) = (std::env::var("ROOMLAB_REAL_URL"), std::env::var("ROOMLAB_REAL_MODEL"), std::env::var("ROOMLAB_COPY")) else { panic!("set ROOMLAB_REAL_URL, ROOMLAB_REAL_MODEL and ROOMLAB_COPY") };
+    let e = roomlab_core::Engine::open_temp(std::path::Path::new(&copy)).unwrap();
+    point_provider_at(&e, &url, &model);
+    let run: String = e.read(|c| Ok(c.query_row("SELECT run_id FROM jobs ORDER BY enqueued_wall_ms DESC LIMIT 1", [], |r| r.get(0))?)).unwrap();
+    let last: i64 = count(&e, "SELECT MAX(MAX(enqueued_wall_ms, COALESCE(finished_wall_ms,0))) FROM jobs WHERE run_id=?1", &run);
+    let start = std::time::Instant::now();
+    while let Some(r) = e.review_memory(&run, last + 6 * 60_000, 0).await.unwrap() {
+        println!("[{:.0} s] {} {} in {}", start.elapsed().as_secs_f32(), r.agent_id, r.detail, r.room_id);
+    }
+    println!("done after {:.0} s", start.elapsed().as_secs_f32());
 }

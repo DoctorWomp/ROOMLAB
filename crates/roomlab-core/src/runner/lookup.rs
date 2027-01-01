@@ -3,6 +3,7 @@
 use futures_util::future::{BoxFuture, FutureExt};
 
 use super::*;
+use crate::actions::ModelAction;
 use crate::attachments::Source;
 use crate::receipt::{LookedUp, Saw, SawFile};
 use crate::scout::{self, Brief};
@@ -11,6 +12,12 @@ use crate::webaccess::{self, Kind};
 const TEMPLATE: &str = "roomlab-scout-v3";
 /// As many as a message can carry.
 const SOURCES: usize = 4;
+
+/// What an agent's own search came to.
+pub(super) struct OwnFound {
+    pub text: String,
+    pub sources: Vec<(Source, String)>,
+}
 
 /// What came of a lookup.
 struct Found {
@@ -103,7 +110,7 @@ impl Engine {
                 return Err(CoreError::Provider(format!("its own model, “{}”, isn't loaded", target.model_id)));
             }
             let mut show = |text: String| on_draft(DraftUpdate { text: if held { String::new() } else { text }, ..base.clone() });
-            self.look_up(run_id, job, agent, &target, &brief, &mut note, &mut used, &mut show).await
+            self.look_up(run_id, job, agent, &target, &brief, false, &mut note, &mut used, &mut show).await
         };
         let found = self.unless_cancelled(turn, work).await.and_then(|r| r);
         on_draft(DraftUpdate { done: true, ..base.clone() });
@@ -142,9 +149,31 @@ impl Engine {
         self.finish_lookup(run_id, job, before, r, found.from_model.then_some(model))
     }
 
+    /// An agent's own search, in the middle of its turn. Shorter than Scout's: at most two searches, one article
+    /// and the introduction of another.
+    /// None if it may not, which the action gate then says in words.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn search_for(&self, turn: Turn<'_>, run_id: &str, job: &Job, agent: &auth::AgentRow, target: &providers::Target, asked: &ModelAction, note: &mut Note<'_>, used: &mut Aside, place: &mut Option<impl Send>, show: &mut (dyn FnMut(String) + Send)) -> Result<Option<OwnFound>> {
+        let (question, _) = actions::web_question(&asked.args, asked.message_text.clone());
+        let audience = job.private_with.clone().map_or(Audience::Room, Audience::Private);
+        let brief = self.read(|c| match actions::check_search(c, run_id, &job.room_id, &agent.id, &audience, &question) {
+            Ok(()) => scout::own_brief(c, run_id, &job.room_id, &question).map(Some),
+            Err(CoreError::Rejected { .. }) => Ok(None),
+            Err(e) => Err(e),
+        })?;
+        let Some(brief) = brief else { return Ok(None) };
+        *place = None;
+        let found = match self.unless_cancelled(turn, self.look_up(run_id, job, agent, target, &brief, true, note, used, show)).await? {
+            Ok(f) => f,
+            Err(CoreError::Provider(e)) => only_says(format!("I tried to look this up, but it didn't work: {e}.")),
+            Err(e) => return Err(e),
+        };
+        Ok(Some(OwnFound { text: found.text, sources: found.sources }))
+    }
+
     /// The three steps. Everything they send and get is written into the receipt.
     #[allow(clippy::too_many_arguments)]
-    async fn look_up(&self, run_id: &str, job: &Job, agent: &auth::AgentRow, target: &providers::Target, brief: &Brief, note: &mut Note<'_>, used: &mut Aside, show: &mut (dyn FnMut(String) + Send)) -> Result<Found> {
+    async fn look_up(&self, run_id: &str, job: &Job, agent: &auth::AgentRow, target: &providers::Target, brief: &Brief, quick: bool, note: &mut Note<'_>, used: &mut Aside, show: &mut (dyn FnMut(String) + Send)) -> Result<Found> {
         let mut pages: Vec<(Source, String)> = brief.pages.iter().take(SOURCES).cloned().collect();
         for (s, t) in &pages {
             note.receipt.looked_up.push(LookedUp { kind: "SHARED".into(), what: s.url.clone(), result: format!("“{}”, {} characters", s.title, t.chars().count()) });
@@ -155,6 +184,13 @@ impl Engine {
         if pages.len() < SOURCES {
             show("Thinking of what to search for…".into());
             searches = brief.understood(&self.scout_asks(target, brief.search_prompt(), 140, "to write the searches", note, used).await?);
+            if quick {
+                // It wants to know something, so there is something to search for.
+                if searches.is_empty() {
+                    searches = brief.searches(&brief.asks.join(" "));
+                }
+                searches.truncate(2);
+            }
             if searches.is_empty() && pages.is_empty() {
                 return Ok(only_says(scout::UNCLEAR));
             }
@@ -189,9 +225,17 @@ impl Engine {
             };
             note.receipt.looked_up.push(LookedUp { kind: "SEARCH".into(), what: q.clone(), result });
         }
-        for (n, title) in scout::best(&found, scout::PAGES.max(found.len()).min(SOURCES - pages.len())).into_iter().enumerate() {
+        // Of the second article an agent's own search reads only the introduction, which came with the search.
+        let (most, whole) = if quick { (2, 1) } else { (scout::PAGES.max(found.len()).min(SOURCES - pages.len()), scout::WHOLE) };
+        let mut order = scout::best(&found, if quick { usize::MAX } else { most });
+        if quick {
+            // The article that is called just what was searched for comes first.
+            order.sort_by_key(|t| !searches.iter().any(|q| q.eq_ignore_ascii_case(t)));
+            order.truncate(most);
+        }
+        for (n, title) in order.into_iter().enumerate() {
             let intro = intros.iter().find(|p| p.title == title).cloned();
-            if let Some(p) = intro.clone().filter(|_| n >= scout::WHOLE) {
+            if let Some(p) = intro.clone().filter(|_| n >= whole) {
                 if !pages.iter().any(|(s, _)| web::same(&s.url, &p.url)) {
                     pages.push((Source::of(&p.url, &p, true), p.text));
                 }

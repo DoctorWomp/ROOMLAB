@@ -128,6 +128,7 @@ struct Chat {
 impl Chat {
     fn new() -> Chat {
         let env = engine();
+        env.e.set_web_access(true).unwrap();
         let run = env.e.new_run("random", None, SessionType::Sandbox, 7).unwrap();
         let rooms = env.e.tx(|c| {
             agent::ensure_human(c, &run)?;
@@ -301,7 +302,7 @@ impl Chat {
     /// An agent begins its turn: what it is given is checked.
     fn begin(&mut self) {
         let Some(job) = self.env.e.tx(|c| scheduler::claim(c, &self.run, Lane::Model)).unwrap() else { return };
-        let p = self.env.e.read(|c| context::build_turn(c, &self.run, &job.agent_id, &job.room_id, &job, None, context::FILE_CHARS, &[])).unwrap();
+        let p = self.env.e.read(|c| context::build_turn(c, &self.run, &job.agent_id, &job.room_id, &job, None, context::FILE_CHARS, &[], None)).unwrap();
         let text = prompt_text(&p);
         let readers = match p.audience.strip_prefix("PRIVATE:") {
             Some(w) => vec![w.to_string()],
@@ -331,12 +332,13 @@ impl Chat {
         let mut leak: Vec<String> = secrets(&prompt_text(&p)).into_iter().collect();
         let others: Vec<String> = self.members(&job.room_id).into_iter().filter(|a| *a != me).collect();
         let other = r.pick(&others).clone();
-        let (action, args) = match r.below(12) {
+        let (action, args) = match r.below(13) {
             0..=5 => (ActionKind::Speak, json!({})),
             6 => (ActionKind::Ask, json!({})),
             7..=8 => (ActionKind::Whisper, json!({"to": if r.chance(70) { other.clone() } else { HUMAN_ID.into() }})),
             9 => (ActionKind::Tool, json!({"tool": "WRITE_NOTE", "title": format!("My note {}", leak.join(" ")), "body": format!("harbour plan {}", leak.join(" "))})),
             10 => (ActionKind::Tool, json!({"tool": "SEARCH_KNOWLEDGE", "query": "harbour plan"})),
+            11 => (ActionKind::SearchWeb, json!({"question": format!("harbour plan {} {}", self.log.len(), leak.join(" "))})),
             _ => (ActionKind::NoOp, json!({})),
         };
         if action == ActionKind::Whisper && p.audience == "ROOM" && args["to"] != HUMAN_ID {
@@ -346,8 +348,9 @@ impl Chat {
         req.args = args.as_object().unwrap().clone();
         req.message_text = matches!(action, ActionKind::Speak | ActionKind::Ask | ActionKind::Whisper)
             .then(|| format!("{}number {} by {me}: harbour plan {}", if r.chance(30) { format!("@{other} ") } else { String::new() }, self.log.len(), leak.join(" ")));
-        let ctx = ActionContext { room_id: job.room_id.clone(), chain_depth: job.chain_depth, trigger_event_id: Some(job.trigger_event_id.clone()), private_with: job.private_with.clone(), questions: job.questions(), ..Default::default() };
+        let ctx = ActionContext { room_id: job.room_id.clone(), chain_depth: job.chain_depth, trigger_event_id: Some(job.trigger_event_id.clone()), private_with: job.private_with.clone(), questions: job.questions(), found: Some("Nothing much.".into()), ..Default::default() };
         let res = self.env.e.submit_action(&self.run, &req, &ctx).unwrap();
+        assert!(action != ActionKind::SearchWeb || job.private_with.is_none() || !res.accepted, "{me} searched the web from a private chat");
         self.log.push(format!("{me} {} {} {:?} → {}", action.as_str(), args, req.message_text, res.reason_code.as_str()));
         self.env.e.tx(|c| scheduler::finish(c, &self.run, &job.job_id, "DONE", "random")).unwrap();
         self.heard_since(seq);
@@ -469,7 +472,7 @@ fn story(steps: &[u64]) -> Vec<String> {
         let mut turns: BTreeMap<String, usize> = BTreeMap::new();
         for _ in 0..50 {
             let Some(job) = e.tx(|c| scheduler::claim(c, &run, Lane::Any)).unwrap() else { break };
-            let p = e.read(|c| context::build_turn(c, &run, &job.agent_id, &g, &job, None, context::FILE_CHARS, &[])).unwrap();
+            let p = e.read(|c| context::build_turn(c, &run, &job.agent_id, &g, &job, None, context::FILE_CHARS, &[], None)).unwrap();
             for s in secrets(&prompt_text(&p)) {
                 assert_eq!(whispers.get(&s), Some(&job.agent_id), "{} was shown what the person whispered to someone else", job.agent_id);
                 assert_eq!(p.audience, format!("PRIVATE:{HUMAN_ID}"), "{} has the person's whisper in a turn others hear", job.agent_id);

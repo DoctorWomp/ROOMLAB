@@ -8,7 +8,7 @@ use base64::Engine as _;
 use common::*;
 use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
 use roomlab_core::contracts::*;
-use roomlab_core::{attachments, Engine};
+use roomlab_core::{attachments, context, Engine};
 use serde_json::Value;
 
 const RED: Rgba<u8> = Rgba([220, 20, 20, 255]);
@@ -184,6 +184,40 @@ async fn a_refused_picture_does_not_cost_the_reply_and_is_not_retried_forever() 
         assert!(text_of(stub.log.chats().last().unwrap()).contains("not shown on this turn"));
         assert_eq!(notices(&env.e, &run), 1);
     }
+}
+
+/// With every picture on every turn, a local model took a minute to begin.
+#[tokio::test]
+async fn an_older_picture_comes_back_when_it_is_mentioned() {
+    let (env, run, room, stub) = seeing(&[OK]).await;
+    let a = attach(&env.e, &run, &room, &picture(30, 20, RED, ImageFormat::Png));
+    post(&env.e, &run, &room, "@Ada my car", vec![a]);
+    drain(&env.e, &run).await;
+    post(&env.e, &run, &room, "@Ada and what colour is it?", vec![]);
+    drain(&env.e, &run).await;
+    let last = || stub.log.chats().pop().unwrap();
+    assert_eq!(pictures(&last()).len(), 1, "a few messages later it is still there");
+    for i in 0..context::PICTURE_LINES {
+        post(&env.e, &run, &room, &format!("Something else, {i}."), vec![]);
+    }
+    env.e.tx(|c| roomlab_core::scheduler::cancel_queued(c, &run, "test")).unwrap();
+    post(&env.e, &run, &room, "@Ada what's for lunch?", vec![]);
+    drain(&env.e, &run).await;
+    assert!(pictures(&last()).is_empty());
+    assert!(text_of(&last()).contains("my car [a picture from earlier, not shown on this turn]"));
+    post(&env.e, &run, &room, "@Ada look at the picture again: how many doors?", vec![]);
+    drain(&env.e, &run).await;
+    assert_eq!(pictures(&last()).len(), 1);
+    assert!(text_of(&last()).contains("my car [picture 1]"));
+}
+
+/// Asked which model they are, agents made something up.
+#[tokio::test]
+async fn an_agent_knows_which_model_it_is() {
+    let (env, run, room, stub) = seeing(&[OK]).await;
+    post(&env.e, &run, &room, "@Ada which model are you?", vec![]);
+    drain(&env.e, &run).await;
+    assert!(stub.log.chats()[0]["messages"][0].to_string().contains("writes your replies is “stub-model”"));
 }
 
 #[tokio::test]

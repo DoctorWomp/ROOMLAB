@@ -39,10 +39,11 @@ export default function WebAccess({ on, runId, room, operator, onClose, onChange
         <div className={`small ${on ? "" : "faint"}`}>
           <b>Links you write.</b> RoomLab opens the page before your message goes out and shares its text with whoever gets the message. The site sees a visit from your computer. Links that agents write are never opened.
         </div>
+        {fits && <div className={`small ${on ? "" : "faint"}`}><b>What agents search for.</b> Each agent can search the English Wikipedia twice after each of your messages, and once more each time it breaks a silence. The question and the sources stand in the chat. You can switch this off for an agent in its profile.</div>}
         {fits && (
           <label className="switch-row">
             <input type="checkbox" checked={!!scout} disabled={busy || !on && !scout} onChange={() => change(() => api.setScout(runId, room.id, !scout))} />
-            <span><b>{scout ?? "Scout"} in {room.name}</b><span className="small muted">Write “@{scout ?? "Scout"}” and your question. It searches the English Wikipedia, reads up to three articles and answers with numbered sources. The other agents can ask it too, twice after each of your messages. It speaks only when asked by name.</span></span>
+            <span><b>{scout ?? "Scout"} in {room.name}</b><span className="small muted">Write “@{scout ?? "Scout"}” and your question. It looks deeper than the others can: several searches and up to four articles, answered with numbered sources. The other agents can ask it too, twice after each of your messages. It speaks only when asked by name.</span></span>
           </label>
         )}
         {!on && fits && !scout && <div className="small faint">To add Scout, allow web access first.</div>}

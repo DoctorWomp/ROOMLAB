@@ -439,6 +439,11 @@ pub fn offer_opener(conn: &Connection, run_id: &str, now: i64) -> Result<Option<
             let waiting = crate::memory::someone_waiting(conn, run_id, &room_id)?;
             able.sort_by_key(|id| !waiting.contains(id));
         }
+        // But nobody begins twice in a row while others could.
+        let before: Option<String> = conn
+            .query_row("SELECT agent_id FROM jobs WHERE run_id=?1 AND room_id=?2 AND reason=?3 AND enqueued_seq>?4 ORDER BY enqueued_seq DESC, rowid DESC LIMIT 1", params![run_id, room_id, QUIET_ROOM, human], |r| r.get(0))
+            .optional()?;
+        able.sort_by_key(|id| before.as_ref() == Some(id));
         let Some(agent) = able.into_iter().next() else { continue };
         let event: String = conn.query_row("SELECT source_event_id FROM messages WHERE run_id=?1 AND room_id=?2 ORDER BY seq DESC LIMIT 1", params![run_id, room_id], |r| r.get(0))?;
         return enqueue(conn, run_id, EnqueueSpec {

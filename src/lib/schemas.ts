@@ -13,7 +13,7 @@ export type ViewRole = "OPERATOR" | "PARTICIPANT";
 export type ActionKind =
   | "LOOK" | "INSPECT" | "MOVE" | "SPEAK" | "WHISPER" | "TAKE" | "DROP" | "USE" | "WAIT" | "ASK"
   | "REQUEST_SPAWN" | "NO_OP" | "SUMMON" | "TOOL" | "REPORT_PROGRESS" | "REPORT_FINAL" | "ASK_PARENT"
-  | "ASSIGN_TASK" | "UPDATE_TASK" | "KNOCK" | "SHOUT" | "LOOK_UP";
+  | "ASSIGN_TASK" | "UPDATE_TASK" | "KNOCK" | "SHOUT" | "LOOK_UP" | "SEARCH_WEB";
 export const ALL_ACTIONS: ActionKind[] = [
   "SPEAK", "ASK", "WHISPER", "NO_OP", "WAIT", "TOOL", "LOOK", "INSPECT", "MOVE", "TAKE", "DROP", "USE",
   "SUMMON", "REQUEST_SPAWN", "ASSIGN_TASK", "UPDATE_TASK", "REPORT_PROGRESS", "REPORT_FINAL", "ASK_PARENT", "KNOCK", "SHOUT",
@@ -86,7 +86,7 @@ export interface AgentProfile {
   model_id?: string | null;
   /** Looks things up when asked, instead of taking part in the talk. */
   researcher?: boolean;
-  /** May not have Scout look things up. */
+  /** May neither search the web nor have Scout look things up. */
   no_lookups?: boolean;
 }
 

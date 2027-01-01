@@ -1,5 +1,27 @@
 # RoomLab test report
 
+## 0.1.0-beta.11.3 — 2027-01-01 (agents search by themselves, notebooks catch up)
+
+| Suite | Result |
+|---|---|
+| Rust core + integration | **360 passed, 0 failed** (11 new) |
+| Random rules (`p15_random_rules.rs`), now with web access on and agents searching with private words in the question, `ROOMLAB_RANDOM_RUNS=250` | **250 random chats and 250 random stories, no rule broken** |
+| Frontend unit | **32 passed** |
+| GUI `web.mjs`, 1 check new | **14/14 checks passed** |
+| GUI smoke on the built `RoomLab.exe` (demo) | **27/27 checks passed** |
+| GUI `story` / `bench` / `steady_chat` / `memory` / `independent` / `rooms` / `new_agent` | **17/17**, **9/9**, **9/9**, **7/7**, **7/7**, **7/7** and **6/6 checks passed** |
+
+**With Gemma 4 26B, thinking off, and the real Wikipedia** (`real_scout.rs`, one run each, judged by eye):
+- Without Scout in the room, each of three requests led to real searches, four in all, of 14 to 32 seconds. Asked to try it one by one, two agents had done so when the trial's time was up. The heaviest bell came back
+  as the article has it. A question about impossible architecture found only a print by Escher, and the answer says what the article doesn't tell.
+- "Examples of the ship of Theseus" first led to two neighbouring articles. Now the plain name is searched as well and its own article is read first; the second try named the USS Constitution, the submersible
+  Alvin and the Ise shrine, all from the article.
+- Asked which model they run on, all three agents named it.
+- With Scout in the room, one of two quiet moments led to a good question to Scout, which the others took up. Two different agents began.
+- On a copy of a real chat, four notebooks that had stopped 139 to 148 messages before the end caught up completely, in 40 to 50 seconds each.
+
+Not tried: these changes with Gemma 4 E4B, and how replies with pictures speed up in a real chat.
+
 ## 0.1.0-beta.11.2 — 2027-01-01 (curiosity, longer talks, tables)
 
 | Suite | Result |

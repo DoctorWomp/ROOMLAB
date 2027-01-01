@@ -6,17 +6,19 @@ use rusqlite::Connection;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
+use crate::agent;
 use crate::attachments;
 use crate::audience::{self, Audience};
 use crate::auth::{self, AgentRow};
 use crate::comms::{self, PostSpec, Posted};
-use crate::context::{self, Lookups};
+use crate::context::{self, Lookups, OwnSearch};
 use crate::contracts::*;
 use crate::error::{reject, CoreError, Result};
 use crate::events::{self, NewEvent};
 use crate::ids::new_id;
 use crate::org::{self, TaskCluster};
 use crate::room;
+use crate::rounds;
 use crate::scheduler::{self, EnqueueSpec};
 use crate::scout;
 use crate::soma;
@@ -42,6 +44,8 @@ pub struct ActionContext {
     pub job_id: Option<String>,
     /// Pages this message names as its sources, and what was read of them.
     pub sources: Vec<(attachments::Source, String)>,
+    /// What an agent's own search found. Without it SEARCH_WEB can't be carried out.
+    pub found: Option<String>,
 }
 
 pub fn new_request(run_id: &str, agent_id: &str, based_on: i64, action: ActionKind) -> ActionRequest {
@@ -128,7 +132,7 @@ fn keep_private(conn: &Connection, run_id: &str, room_id: &str, req: &mut Action
             req.args.remove("text");
         }
         ActionKind::Shout => return reject(ReasonCode::CapabilityDenied, "SHOUT works only in Story rooms"),
-        ActionKind::LookUp => return reject(ReasonCode::AclDenied, scout::NOT_FROM_PRIVATE),
+        ActionKind::LookUp | ActionKind::SearchWeb => return reject(ReasonCode::AclDenied, scout::NOT_FROM_PRIVATE),
     }
     Ok(())
 }
@@ -146,16 +150,47 @@ pub fn outdated(conn: &Connection, run_id: &str, room_id: &str, since: i64) -> R
     Ok(n > 0)
 }
 
+fn one_line(t: &str) -> String {
+    t.replace('@', "").split_whitespace().collect::<Vec<_>>().join(" ").chars().take(scout::QUESTION_CHARS).collect()
+}
+
+/// The question in the arguments, or else in what the agent says. And what it says besides.
+pub fn web_question(args: &Map<String, Value>, said: Option<String>) -> (String, Option<String>) {
+    let given = ["question", "query", "text", "topic"].iter().find_map(|k| args.get(*k).and_then(|v| v.as_str())).map(one_line).filter(|q| !q.is_empty());
+    let said = said.filter(|t| !t.trim().is_empty());
+    match given {
+        Some(q) => (q, said),
+        None => (said.as_deref().map(one_line).unwrap_or_default(), None),
+    }
+}
+
+/// May this agent search for this now? If not, why not, in words that help it to go on.
+pub fn check_search(conn: &Connection, run_id: &str, room_id: &str, agent_id: &str, audience: &Audience, question: &str) -> Result<()> {
+    if matches!(audience, Audience::Private(_)) {
+        return reject(ReasonCode::AclDenied, scout::NOT_FROM_PRIVATE);
+    }
+    match context::own_search(conn, run_id, agent_id, room_id, audience)? {
+        OwnSearch::Yes => {}
+        OwnSearch::Enough => return reject(ReasonCode::InvalidSchema, "you can't search again before the person says something. Say what you know, and that you couldn't check it"),
+        OwnSearch::No => return reject(ReasonCode::InvalidSchema, "you can't search the web here. Say what you know, and that you couldn't check it"),
+    }
+    if question.is_empty() {
+        return reject(ReasonCode::InvalidSchema, "SEARCH_WEB requires args.question");
+    }
+    // While everyone answers on their own, nobody learns what the others do.
+    if rounds::open_since(conn, run_id, room_id)?.is_none() {
+        if let Some(who) = scout::already_searched(conn, run_id, room_id, question)? {
+            let who = if who == agent_id { "you have".into() } else { format!("{} has", agent::display_name(conn, run_id, &who)) };
+            return reject(ReasonCode::InvalidSchema, format!("{who} already searched for this, and what was found stands in the chat. Say what you make of it"));
+        }
+    }
+    Ok(())
+}
+
 /// LOOK_UP is the question to Scout, said in the room, so that everyone sees what is asked and the model
 /// doesn't have to know how to call someone.
 fn ask_for_lookup(conn: &Connection, run_id: &str, room_id: &str, agent_id: &str, audience: &Audience, req: &mut ActionRequest) -> Result<()> {
-    let one_line = |t: &str| t.replace('@', "").split_whitespace().collect::<Vec<_>>().join(" ").chars().take(scout::QUESTION_CHARS).collect::<String>();
-    let given = ["question", "query", "text", "topic"].iter().find_map(|k| req.args.get(*k).and_then(|v| v.as_str())).map(one_line).filter(|q| !q.is_empty());
-    let said = req.message_text.take().filter(|t| !t.trim().is_empty());
-    let (question, intro) = match given {
-        Some(q) => (q, said),
-        None => (said.as_deref().map(one_line).unwrap_or_default(), None),
-    };
+    let (question, intro) = web_question(&req.args, req.message_text.take());
     req.args = Map::new();
     req.action = ActionKind::Speak;
     let who = match context::lookups(conn, run_id, agent_id, room_id, audience)? {
@@ -220,6 +255,28 @@ pub fn apply_in_tx(conn: &Connection, run_id: &str, req: &ActionRequest, ctx: &A
     if req.action == ActionKind::LookUp {
         ask_for_lookup(conn, run_id, &ctx.room_id, &actor.id, &audience, &mut req)?;
     }
+    let mut search = None;
+    if req.action == ActionKind::SearchWeb {
+        let (question, intro) = web_question(&req.args, req.message_text.take());
+        check_search(conn, run_id, &ctx.room_id, &actor.id, &audience, &question)?;
+        let Some(found) = &ctx.found else { return reject(ReasonCode::InvalidSchema, "nothing was searched for") };
+        req.args = Map::from_iter([("question".to_string(), json!(question))]);
+        // Often the model says the question as well. Once is enough.
+        req.message_text = intro.filter(|t| !one_line(t).to_lowercase().contains(&question.to_lowercase()));
+        search = Some(format!("{} {question}\n{found}", scout::SEARCHED));
+    }
+    if actor.kind == AgentKind::Agent && matches!(req.action, ActionKind::Speak | ActionKind::Ask) && !agent::is_researcher(conn, run_id, &actor.id)? {
+        if let Some(t) = req.message_text.take() {
+            // Only a search that was really made carries this mark.
+            let t = t.replace(scout::SEARCHED, "");
+            // "Scout, can you find out…" is meant as a question to Scout, so it is one.
+            let called = match context::lookups(conn, run_id, &actor.id, &ctx.room_id, &audience)? {
+                Lookups::Ask(who) => scout::with_call(&t, &who),
+                _ => None,
+            };
+            req.message_text = Some(called.unwrap_or(t));
+        }
+    }
     let mut soma_adjust = vec![];
     if let Some(t) = text_of(&req) {
         let mode = if room::room_settings(conn, run_id, &ctx.room_id)?.soma_enabled { actor.soma_mode } else { SomaMode::Off };
@@ -253,8 +310,12 @@ pub fn apply_in_tx(conn: &Connection, run_id: &str, req: &ActionRequest, ctx: &A
             ev_ids.extend(out.event_ids);
             detail = out.summary;
         }
-        ActionKind::Speak | ActionKind::Ask => {
-            let text = text_of(&req).ok_or_else(|| CoreError::Rejected { code: ReasonCode::InvalidSchema, message: "SPEAK requires message_text".into() })?;
+        ActionKind::Speak | ActionKind::Ask | ActionKind::SearchWeb => {
+            let text = match (text_of(&req), search) {
+                (Some(intro), Some(found)) => format!("{}\n\n{found}", intro.trim()),
+                (_, Some(found)) => found,
+                (said, None) => said.ok_or_else(|| CoreError::Rejected { code: ReasonCode::InvalidSchema, message: "SPEAK requires message_text".into() })?,
+            };
             let (vis, recipients) = match &audience {
                 Audience::Room => (AudienceScope::RoomMembers, vec![]),
                 Audience::Private(with) => (AudienceScope::Direct, vec![with.clone()]),
@@ -631,14 +692,26 @@ fn extract_json(s: &str) -> Option<&str> {
     None
 }
 
+fn web_search(name: &str) -> bool {
+    matches!(name, "SEARCH_WEB" | "WEB_SEARCH" | "WEBSEARCH" | "SEARCH_WIKIPEDIA" | "WIKIPEDIA" | "WIKIPEDIA_SEARCH")
+}
+
 /// Normalise harmless representational variants (case of enum names, lane as list/string).
 fn normalise(v: &mut Value) {
     if let Some(o) = v.as_object_mut() {
         if let Some(Value::String(a)) = o.get_mut("action") {
             *a = a.trim().to_uppercase().replace([' ', '-'], "_");
-            if matches!(a.as_str(), "LOOKUP" | "ASK_SCOUT" | "WEB_SEARCH" | "SEARCH_WEB") {
+            if matches!(a.as_str(), "LOOKUP" | "ASK_SCOUT") {
                 *a = "LOOK_UP".into();
             }
+            if web_search(a) {
+                *a = "SEARCH_WEB".into();
+            }
+        }
+        // Or it takes the search for one of the tools.
+        let as_tool = o.get("action").is_some_and(|a| a == "TOOL") && o.get("args").and_then(|a| a.get("tool")).and_then(|t| t.as_str()).is_some_and(|t| web_search(&t.trim().to_uppercase().replace([' ', '-'], "_")));
+        if as_tool {
+            o.insert("action".into(), json!("SEARCH_WEB"));
         }
         if let Some(Value::String(c)) = o.get_mut("confidence") {
             *c = c.trim().to_uppercase().replace([' ', '-'], "_");

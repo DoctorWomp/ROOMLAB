@@ -276,3 +276,11 @@ the names of its columns, because Scout reads excerpts, and a row by itself says
 
 **ADR-066 Rows of tables are chosen differently from paragraphs.** By shared words alone, old rows with long notes beat "GPT-6.3; Dec 11", and a ranked list was read at random places. So words that are in most
 rows don't count, months match their short forms, "latest" reserves half of the room for the newest rows, and words like "tallest" or "top" start at the top of the list whose name fits best.
+
+**ADR-067 An agent's own search is the agent's message.** Without Scout, agents searched their notes and then said nothing useful. RoomLab now takes the same steps for them in the middle of their turn, only
+shorter: two searches, one article and an introduction. The checked answer is posted as it is, under the question, instead of being told again in the agent's words: the second telling would be unchecked.
+The 🔎 is set by RoomLab alone and taken out of everything else an agent writes, so a made-up search doesn't look like a real one.
+
+**ADR-068 Notebooks also read pages without the person.** Skipping them would have been cheaper, but then agents forget what they agreed on. In return, a full notebook lets go of what agents said first.
+
+**ADR-069 Pictures go along for eight messages.** In a real chat, replies with pictures took a median of 68 seconds and those without 13. An agent has said what it saw by then, and its words stay in the chat.
