@@ -284,3 +284,12 @@ The 🔎 is set by RoomLab alone and taken out of everything else an agent write
 **ADR-068 Notebooks also read pages without the person.** Skipping them would have been cheaper, but then agents forget what they agreed on. In return, a full notebook lets go of what agents said first.
 
 **ADR-069 Pictures go along for eight messages.** In a real chat, replies with pictures took a median of 68 seconds and those without 13. An agent has said what it saw by then, and its words stay in the chat.
+
+**ADR-070 The check quotes before it judges.** Asked only for YES or NO, the model approved a sentence with the date of one eclipse and the kind of another, 13 times out of 13, while it caught the same sentence among other wrong ones.
+Several ways of asking were measured with Gemma 4 26B on 44 answers made from real ones, half of them with one mixed-up fact at the end. Showing only the nearest lines caught most but rejected about a fifth of the right sentences; asking about
+each sentence alone missed five of 22. Copying the closest words first and then judging missed one, rejected two of 110 instead of nine, and caught the eclipse 13 times out of 13. On the other mixed-up facts it is no better than before.
+
+**ADR-071 RoomLab decides who listens.** In a real chat no agent stayed silent in over 250 turns, and telling the model that listening is just as good changed nothing (0 of 14 turns). So one agent at a time sits out four messages of the
+agents' own talk, by the run's seed. Answers to the person are never skipped, and naming an agent brings it back.
+
+**ADR-072 Being talked about earns no turns.** In that chat one provoking agent was named in 63 of 70 messages by the others. Giving the next turn to whoever is named without an @ would have handed it the conversation.

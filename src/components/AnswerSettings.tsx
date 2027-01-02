@@ -6,7 +6,7 @@ import { Modal, useRun } from "./ui";
 type Switch = "blind_first" | "shuffle_order" | "copy_check" | "fact_check" | "recall" | "memory_card" | "memory_ask" | "memory_everywhere" | "follow_up";
 const ANSWERS: { key: Switch; name: string; what: string }[] = [
   { key: "blind_first", name: "Answer blind first", what: "Everyone answers you without seeing what the others say. Their answers appear together, and then they can react to each other. Shows what each one thinks by itself." },
-  { key: "shuffle_order", name: "Shuffle who goes first", what: "A new order for each of your messages. Off: the same agent always opens, and the later ones tend to follow it." },
+  { key: "shuffle_order", name: "Shuffle who goes first", what: "A new order for each of your messages. In their own talk the order is loose, and one of them at a time only listens for a few messages. Off: the same agent always opens, and they talk in a fixed round." },
   { key: "copy_check", name: "Catch copied passages", what: "If a reply repeats 20 or more words in a row from another agent, it gets one try to say it in its own words. That reply takes about twice as long. Quotes are fine." },
   { key: "fact_check", name: "Check facts before answering", what: "The model is first asked about dates, numbers and names in your message without seeing what you wrote. If it says something else twice, the agent is told to speak up. Adds a few seconds to messages that hold such facts. It only knows what the model knows, so it can miss mistakes or be wrong itself." },
 ];

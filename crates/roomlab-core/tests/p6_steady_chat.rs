@@ -349,3 +349,38 @@ async fn the_room_log_is_about_one_room_only() {
     assert!(!std::fs::read_to_string(md.with_extension("json")).unwrap().contains("only in the other room"));
 }
 
+/// Who speaks in a long talk, one letter each, after the three have answered.
+async fn order(seed: i64, loose: bool) -> String {
+    let stub = start_stub((0..60).map(|i| say(&format!("Thought number {i} about {}.", i * 7919))).collect(), 0).await;
+    let env = engine();
+    point_provider_at(&env.e, &stub.base_url, "stub-model");
+    let run = env.e.new_run("order", None, SessionType::Sandbox, seed).unwrap();
+    let g = env.e.create_open_chat(&run, "talk").unwrap();
+    change_room(&env.e, &run, &g, |s| (s.talk_length, s.shuffle_order, s.memory_card, s.follow_up) = (TalkLength::UntilPaused, loose, false, false));
+    post(&env.e, &run, &g, "Hello");
+    while said(&env.e, &run, &g).len() < 44 {
+        if env.e.process_next(&run, &mut |_d| {}).await.unwrap().is_none() {
+            assert!(env.e.offer_opener(&run, now_ms() + QUIET_MS).unwrap());
+        }
+    }
+    said(&env.e, &run, &g).into_iter().filter(|(who, _)| who.starts_with("agent")).map(|(who, _)| who.chars().last().unwrap()).skip(3).collect()
+}
+
+#[tokio::test]
+async fn their_own_talk_is_no_round_and_one_of_them_listens() {
+    let a = order(1, true).await;
+    assert_eq!(a, order(1, true).await, "the same run repeats itself");
+    assert_ne!(a, order(2, true).await);
+    let c: Vec<char> = a.chars().collect();
+    assert!(c.windows(2).all(|w| w[0] != w[1]), "nobody answers themselves: {a}");
+    // In a round each speaks again after exactly two others.
+    let round = c.windows(4).filter(|w| w[0] == w[3] && w[0] != w[2]).count();
+    assert!(round * 3 < c.len() * 2, "{a}");
+    assert!(c.windows(4).any(|w| w[0] == w[2] && w[1] == w[3]), "two of them have an exchange: {a}");
+    for x in ['x', 'y', 'z'] {
+        assert!(a.split(x).all(|gap| gap.len() <= 8), "{x} is away for too long: {a}");
+        assert!(a.matches(x).count() * 5 >= c.len(), "{x} gets a fair share: {a}");
+    }
+    let fixed: Vec<char> = order(1, false).await.chars().take(5).collect();
+    assert!(fixed[0] == fixed[3] && fixed[1] == fixed[4], "switched off, they go round: {fixed:?}");
+}

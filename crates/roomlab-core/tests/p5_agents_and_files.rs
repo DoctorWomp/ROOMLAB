@@ -200,7 +200,7 @@ async fn an_open_chat_ends_when_nobody_has_more_to_say_or_the_human_is_asked() {
     let g = room_named(&env.e, &run, "open-chat");
     post(&env.e, &run, &g, "Hello", vec![]);
     drain(&env.e, &run).await;
-    assert_eq!(stub.log.chat_calls(), 4);
+    assert_eq!(stub.log.chat_calls(), 5, "when one has nothing to say, one other is asked, and then the chat rests");
     assert_eq!(speakers(&env.e, &run, &g).len(), 4);
     let (env, run, stub) = connected(vec![say("One."), say("Two."), say("@Human what do you think?")]).await;
     let g = room_named(&env.e, &run, "open-chat");

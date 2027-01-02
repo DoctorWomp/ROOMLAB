@@ -62,7 +62,7 @@ their question in the room. The same switch in its profile keeps an agent from a
 the name in quotes: "@Scout". Several questions in a row can take up to a minute each,
 because Wikipedia allows about ten requests a minute.
 
-Before an answer appears, your model checks each sentence against the articles, and those they don't support are left out. The answer says how many, and
+Before an answer appears, your model checks each sentence against the articles, also whether names, dates and numbers belong together, and those they don't support are left out. The answer says how many, and
 **What it saw** shows them. That finds much of what a small model makes up, but not everything.
 
 **What goes out.** The model that writes the search is shown only what everyone in the room can read: your question and the last few messages. Private chats,
@@ -103,7 +103,7 @@ Suspend makes an agent dormant (no compute; it still receives messages and wakes
   Sable often stays silent on purpose. The chat then says that Sable read your message and chose not to reply.
 - **Open chat:** a Commons room with Agent-X, Agent-Y and Agent-Z, three generalists for talking about anything. They
   answer you one after another, then each other: up to three more replies, fewer if they have nothing to add. After a
-  minute and a half of quiet, one may bring something up, or look something up if web access is on. When you write while they are talking among themselves, the line
+  minute or a little more of quiet, one may bring something up, or look something up if web access is on. When you write while they are talking among themselves, the line
   being written is dropped, so the next replies are about what you just said. That happens at most twice until you write again, and not if you
   have been away for ten minutes, so they don't keep your graphics card busy alone. **Open conversation** at the top of a
   Commons room turns this on or off. Next to it you choose how long they go on without you: **Short talk** is what is described here, about 12 messages.
@@ -168,7 +168,8 @@ looking up old messages is on in both halves. Notes are off in every other test.
 - **Answer blind first** (off): everyone answers you without seeing what the others say. You see that they have answered, and the
   answers appear together when the last one is in. With Open conversation on they then discuss them. If you add something in the
   meantime, those who are still to answer see it. A question to one agent is answered as usual.
-- **Shuffle who goes first** (on): a new order for each of your messages.
+- **Shuffle who goes first** (on): a new order for each of your messages. When they talk among themselves, the order is loose, and one of them at a time only listens for about four messages. Name it with @ and it
+  answers anyway. Off: a fixed round.
 - **Catch copied passages** (on): a reply that repeats 20 or more words in a row from another agent gets one try in its own words.
   That reply takes about twice as long.
 

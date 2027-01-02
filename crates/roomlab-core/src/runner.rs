@@ -197,6 +197,9 @@ impl Engine {
             events::advance_sim_clock(c, run_id, 1000)?;
             if status == "DONE" {
                 crucible::advance(c, run_id, job, produced.as_deref())?;
+                if produced.is_none() {
+                    scheduler::hand_on(c, run_id, job)?;
+                }
             }
             Ok(())
         })

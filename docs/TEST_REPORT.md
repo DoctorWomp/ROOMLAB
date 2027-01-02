@@ -1,5 +1,31 @@
 # RoomLab test report
 
+## 0.1.0-beta.11.4 — 2027-01-01 (facts that belong together, and who listens)
+
+| Suite | Result |
+|---|---|
+| Rust core + integration | **362 passed, 0 failed** (2 new) |
+| Random rules (`p15_random_rules.rs`), `ROOMLAB_RANDOM_RUNS=250` | **250 random chats and 250 random stories, no rule broken** |
+| Frontend unit | **32 passed** |
+| GUI `web.mjs` | **14/14 checks passed** |
+| GUI smoke on the built `RoomLab.exe` (demo) | **27/27 checks passed** |
+| GUI `story` / `bench` / `steady_chat` / `memory` / `independent` / `rooms` / `new_agent` | **17/17**, **9/9**, **9/9**, **7/7**, **7/7**, **7/7** and **6/6 checks passed** |
+
+**The check of facts, with Gemma 4 26B, thinking off.** 44 answers of three sentences, made from real sources. In 22 the last sentence pairs a date, number or name with the wrong thing.
+
+| Way of asking | Mixed-up facts let through | Right sentences rejected | The real eclipse answer, played again |
+|---|---|---|---|
+| Before: YES or NO for each | 3 and 1 of 22 (two runs) | 9 and 9 of 110 | let through 13 of 13 times |
+| Now: copy the closest words first | 1 of 22 (one run) | 2 of 110 | caught 13 of 13 times |
+
+So on most mixed-up facts the two do about equally well. What is better is the case that went wrong in a real chat, and fewer right sentences are taken out. The list for the first of the two runs differed slightly.
+
+The sentences and sources come from the chats this problem was found in, so the numbers say little about other subjects.
+
+**Real chats with Gemma 4 26B**, judged by eye: "Which solar eclipses are there in 2027?" is answered with an annular one on February 6 and a total one on August 2 (20 seconds). In a talk of 17 messages the order was XYZYXZXZ YZYZX ZYXZ.
+
+Not tried: Gemma 4 E4B, and a talk of an hour.
+
 ## 0.1.0-beta.11.3 — 2027-01-01 (agents search by themselves, notebooks catch up)
 
 | Suite | Result |

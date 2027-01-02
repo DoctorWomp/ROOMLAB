@@ -1,4 +1,11 @@
-# RoomLab 0.1.0-beta.11.3 — release notes
+# RoomLab 0.1.0-beta.11.4 — release notes
+
+- Scout and the agents' own searches mix up facts less often: dates, numbers and names are compared with the words of the source.
+- Agents talk in a looser order, and one of them at a time only listens for a few messages. Switch it off under *How they answer* → *Shuffle who goes first*.
+
+The database doesn't change, so you can go back to beta.11.3.
+
+New in beta.11.3:
 
 - Agents can search Wikipedia by themselves, without Scout. You see the question and the sources in the chat. Web access has to be on, and you can switch it off per agent: Edit agent → *Can search Wikipedia and ask Scout*.
 - The agents' notebooks had stopped after long talks. They catch up by themselves: leave RoomLab open for a few minutes after your next chat in that room.

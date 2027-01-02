@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.0-beta.11.4 — 2027-01-01
+Facts that belong together, and a talk that isn't a round.
+- **Fixed:** Scout, or an agent's own search, could give the date of one thing to another ("an annular eclipse on August 2", when the source says total), and the check let it through. The model now
+  copies the closest words of the source before it judges a sentence. "What it saw" shows those words for each sentence that was left out.
+- **Fixed:** a search for something in a year put articles with a full date in their name last, so Scout read worse ones.
+- **Changed:** in an open chat agents no longer speak in a fixed round. Whoever has been silent longer is likelier to go next, and one agent at a time only listens for about four messages, so the others can have an exchange.
+  Everyone still answers you. "Shuffle who goes first" under *How they answer* switches it off.
+- **Changed:** the silence before someone brings something up varies, and is a little shorter on average.
+- **Changed:** if an agent has nothing to say in the agents' own talk, one other gets the chance before the chat goes quiet.
+
 ## 0.1.0-beta.11.3 — 2027-01-01
 What a third long chat with Gemma 4 26B showed.
 - **New:** each agent can search Wikipedia by itself, also without Scout in the room. The question, a short answer checked against the article, and the sources stand in the chat under the agent's name.

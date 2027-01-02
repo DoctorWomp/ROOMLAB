@@ -302,11 +302,11 @@ impl Engine {
         }
         show("Checking the answer against the sources…".into());
         let parts = scout::sentences(&text);
-        match self.scout_asks(target, brief.check_prompt(&passages, &parts), 20 + 8 * parts.len() as i64, "to check each sentence against the pages", note, used).await {
+        match self.scout_asks(target, brief.check_prompt(&passages, &parts), 20 + 70 * parts.len() as i64, "to check each sentence against the pages", note, used).await {
             Ok(verdict) => {
                 let bad = scout::unsupported(&verdict, parts.len());
                 for i in &bad {
-                    note.receipt.looked_up.push(LookedUp { kind: "LEFT_OUT".into(), what: web::one_line(parts[*i]), result: "the sources don't say this".into() });
+                    note.receipt.looked_up.push(LookedUp { kind: "LEFT_OUT".into(), what: web::one_line(parts[*i]), result: scout::quoted(&verdict, *i, &passages).map_or("the sources don't say this".into(), |q| format!("the closest the sources come: “{q}”")) });
                 }
                 if bad.len() == parts.len() {
                     let read: Vec<String> = passages.iter().map(|p| format!("“{}”", p.source.title)).collect();

@@ -1,4 +1,4 @@
-# Known limitations (0.1.0-beta.11.3)
+# Known limitations (0.1.0-beta.11.4)
 
 ## Not validated
 - **Clean-machine test (T61/T63 manual):** the portable build was launched and GUI-tested on the
@@ -30,8 +30,9 @@
 - Scout and the agents search only the English Wikipedia. They read excerpts, so they can miss a fact that is in the article, and then say that the sources don't tell.
   They can also misread one: check the source when it matters.
 - Tables are read if an article has sections that are empty without them, or is called "List of …". Of other articles Scout reads only the text, and never the box at the side.
-- The check of Scout's sentences is made by the same model. In a test with Gemma 4 E4B it judged 44 of 45 prepared statements correctly, but later let a wrong comparison of two heights
-  through. Now and then it also takes out a sentence that was right.
+- The check of Scout's sentences is made by the same model. In a test with Gemma 4 26B it let 1 of 22 mixed-up facts through and took out 2 of 110 sentences that were right. It hasn't been measured
+  like this with other models. It adds about three seconds to an answer.
+- Only what comes from a search is checked like this. When agents retell it, or something said in the chat, they can still mix things up.
 - Wikipedia allows about ten requests a minute to a program that doesn't say who runs it. RoomLab keeps to that and waits, up to a minute.
 - Names of people in the room are taken out of searches unless you ask about them. Other personal details you write to the whole room are left out only by
   the model's judgement.
@@ -66,6 +67,7 @@
 - **Blind answers can still agree.** Agents that share a model often have the same first idea. In a test with Gemma 4 E4B all three
   named smartphones as the most overrated invention without seeing each other. That is the model, not copying.
 - The check for copied passages finds the same words in a row, not the same idea in other words.
+- Agents never choose to listen by themselves, so RoomLab decides whose turn it is to listen. It goes by turns, not by who has something to say.
 - Agents can agree too readily or wander off topic; that depends on the model. Tested with Gemma 4 26B only.
 
 ## Memory

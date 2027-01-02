@@ -204,3 +204,37 @@ async fn notebooks_catch_up() {
     }
     println!("done after {:.0} s", start.elapsed().as_secs_f32());
 }
+
+/// Agents left talking among themselves: who speaks, who listens, and in which order.
+#[tokio::test]
+#[ignore = "needs a real model"]
+async fn who_talks_and_who_listens() {
+    let (Ok(url), Ok(model)) = (std::env::var("ROOMLAB_REAL_URL"), std::env::var("ROOMLAB_REAL_MODEL")) else { panic!("set ROOMLAB_REAL_URL and ROOMLAB_REAL_MODEL") };
+    let env = engine();
+    let e = &env.e;
+    point_provider_at(e, &url, &model);
+    e.update_settings(|s| (s.provider.timeout_secs, s.provider.thinking) = (120, ThinkingMode::Off)).unwrap();
+    let run = e.new_run("order", None, SessionType::Sandbox, std::env::var("SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(1)).unwrap();
+    let room = e.create_open_chat(&run, "lab").unwrap();
+    change_room(e, &run, &room, |s| (s.talk_length, s.memory_card) = (TalkLength::UntilPaused, false));
+    let q = std::env::var("ROOMLAB_REAL_CHAT").unwrap_or("what makes a place feel like home? talk among yourselves for a bit, i'm making coffee".into());
+    e.post_human(&run, &room, &q, AudienceScope::RoomMembers, vec![], vec![]).unwrap();
+    let start = std::time::Instant::now();
+    let secs = std::env::var("SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(55);
+    let mut order = String::new();
+    while start.elapsed().as_secs() < secs {
+        let from = messages_text(e, &run, &room).len();
+        let Some(r) = e.process_next(&run, &mut |_d| {}).await.unwrap() else {
+            order.push('|');
+            if !e.offer_opener(&run, roomlab_core::ids::now_ms() + 91_000).unwrap() {
+                break;
+            }
+            continue;
+        };
+        let said = messages_text(e, &run, &room).split_off(from);
+        let c = r.agent_id.chars().last().unwrap_or('?');
+        order.push(if said.is_empty() { c } else { c.to_ascii_uppercase() });
+        println!("[{:.0} s] {} {}", start.elapsed().as_secs_f32(), r.agent_id, said.first().map_or("…listens", |s| s.1.as_str()).replace('\n', " "));
+    }
+    println!("order (small = listened): {order}");
+}

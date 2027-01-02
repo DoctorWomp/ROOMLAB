@@ -354,11 +354,111 @@ fn speakers(conn: &Connection, run_id: &str, room_id: &str) -> Result<Vec<(Strin
     rows.into_iter().map(|(id, c)| Ok((id, parse_enum(&c)?))).collect()
 }
 
-/// Who gets a turn after an agent spoke in an open chat: whoever it named, or else the agent that has
-/// been silent longest. Nobody, if it named only the human, someone's turn is still coming, or the
-/// agents have talked long enough without the human.
-fn listeners(conn: &Connection, run_id: &str, m: &MessageRecord, mentions: &[String]) -> Result<Vec<String>> {
-    let Some(human) = last_human_seq(conn, run_id, &m.room_id)? else { return Ok(vec![]) };
+/// Whose turn it is when nobody was named. Always the one that has been silent longest makes the chat go
+/// round like a clock. So the longer someone has been silent the likelier it is, and nobody is left out
+/// for more than two rounds. Decided by the run's seed, like `shuffle`.
+/// How often someone is talked about plays no part: who provokes the most must not get the most turns.
+fn whose_turn(conn: &Connection, run_id: &str, m: &MessageRecord, round: usize, able: Vec<String>, again: bool) -> Result<Option<String>> {
+    if able.len() < 2 {
+        return Ok(able.into_iter().next());
+    }
+    let mut waited: Vec<(i64, String)> = vec![];
+    for id in able {
+        // Words that others have had since this one's last turn.
+        let n: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM messages WHERE run_id=?1 AND room_id=?2 AND author_kind='AGENT' AND visibility='ROOM_MEMBERS' AND seq>MAX(
+               (SELECT COALESCE(MAX(seq),0) FROM messages x WHERE x.run_id=?1 AND x.room_id=?2 AND x.author_id=?3 AND x.visibility='ROOM_MEMBERS'),
+               (SELECT COALESCE(MAX(enqueued_seq),0) FROM jobs j WHERE j.run_id=?1 AND j.room_id=?2 AND j.agent_id=?3 AND j.status='DONE' AND j.private_with IS NULL))",
+            params![run_id, m.room_id, id],
+            |r| r.get(0),
+        )?;
+        waited.push((n, id));
+    }
+    waited.sort_by_key(|w| -w.0);
+    if waited[0].0 >= 2 * round as i64 {
+        return Ok(Some(waited.swap_remove(0).1));
+    }
+    let k = waited.len();
+    let seed: i64 = conn.query_row("SELECT seed FROM experiment_runs WHERE id=?1", [run_id], |r| r.get(0))?;
+    let hash = sha256_hex(format!("{seed}/{}/turn{}", m.seq, if again { "/2" } else { "" }).as_bytes());
+    // Of three, the first gets three chances in six, the second two and the third one.
+    let mut at = (u64::from_str_radix(&hash[..8], 16).unwrap_or(0) % (k * (k + 1) / 2) as u64) as usize;
+    for (i, (_, id)) in waited.into_iter().enumerate() {
+        if at < k - i {
+            return Ok(Some(id));
+        }
+        at -= k - i;
+    }
+    Ok(None)
+}
+
+/// How many messages long one of them only listens.
+pub const REST: i64 = 4;
+
+/// Who sits out this part of the agents' own talk, so that two or three can have an exchange and a voice
+/// comes back with something fresh. Invited to stay silent, a model never does: not once in 250 turns of a
+/// real chat. Another one each time, and nobody if fewer than two would be left to talk to each other.
+fn rests(conn: &Connection, run_id: &str, human: i64, said: i64, speakers: &[String]) -> Result<Option<String>> {
+    let part = said / REST;
+    if speakers.len() < 3 || part == 0 {
+        return Ok(None);
+    }
+    let seed: i64 = conn.query_row("SELECT seed FROM experiment_runs WHERE id=?1", [run_id], |r| r.get(0))?;
+    let mut all = speakers.to_vec();
+    // One order for each round of rests, and nobody twice in a row where two rounds meet.
+    let order = |all: &mut Vec<String>, round: i64| all.sort_by_cached_key(|a| sha256_hex(format!("{seed}/{human}/{round}/{a}/rest").as_bytes()));
+    let n = all.len() as i64;
+    let (round, at) = ((part - 1) / n, ((part - 1) % n) as usize);
+    let mut before = None;
+    for r in 0..=round {
+        order(&mut all, r);
+        if before.as_ref() == Some(&all[0]) {
+            all.swap(0, 1);
+        }
+        before = all.last().cloned();
+    }
+    Ok(all.into_iter().nth(at))
+}
+
+/// An agent had nothing to say: one other gets the chance. If that one has nothing either, the chat rests.
+pub fn hand_on(conn: &Connection, run_id: &str, job: &Job) -> Result<Option<String>> {
+    let Some(id) = job.trigger_message_id.as_deref().filter(|_| job.reason == CONVERSATION) else { return Ok(None) };
+    let offered = {
+        let mut st = conn.prepare("SELECT agent_id FROM jobs WHERE run_id=?1 AND room_id=?2 AND trigger_message_id=?3 AND reason=?4")?;
+        let v = st.query_map(params![run_id, job.room_id, id, CONVERSATION], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        v
+    };
+    let m = comms::get_message(conn, run_id, id)?.record;
+    let last: i64 = conn.query_row("SELECT MAX(seq) FROM messages WHERE run_id=?1 AND room_id=?2 AND author_kind IN ('HUMAN','AGENT') AND visibility='ROOM_MEMBERS'", params![run_id, job.room_id], |r| r.get(0))?;
+    if offered.len() != 1 || last != m.seq || !comms::parse_mentions(conn, run_id, &m.room_id, &m.text)?.is_empty() {
+        return Ok(None);
+    }
+    let Some(agent) = listeners(conn, run_id, &m, &[], &offered)?.0.into_iter().next() else { return Ok(None) };
+    enqueue(conn, run_id, EnqueueSpec {
+        agent_id: &agent,
+        room_id: &job.room_id,
+        trigger_event_id: &job.trigger_event_id,
+        trigger_message_id: Some(id),
+        priority: PRIO_GROUP,
+        chain_depth: job.chain_depth,
+        reason: CONVERSATION,
+        private_with: None,
+    })
+}
+
+/// How long it must be quiet before someone brings something up: now a little sooner, now later.
+fn quiet_for(conn: &Connection, run_id: &str, quiet_ms: i64, last_word: i64) -> Result<i64> {
+    let seed: i64 = conn.query_row("SELECT seed FROM experiment_runs WHERE id=?1", [run_id], |r| r.get(0))?;
+    let hash = sha256_hex(format!("{seed}/{last_word}/quiet").as_bytes());
+    let part = u64::from_str_radix(&hash[..8], 16).unwrap_or(0) % 41;
+    Ok(quiet_ms * (60 + part as i64) / 100)
+}
+
+/// Who gets a turn after an agent spoke in an open chat: whoever it named, or else see `whose_turn`. Nobody, if it named only the human, someone's turn is still coming, or the
+/// agents have talked long enough without the human. `not` are those who have had their chance.
+/// Also says who only listens for now.
+fn listeners(conn: &Connection, run_id: &str, m: &MessageRecord, mentions: &[String], not: &[String]) -> Result<(Vec<String>, Option<String>)> {
+    let Some(human) = last_human_seq(conn, run_id, &m.room_id)? else { return Ok((vec![], None)) };
     let speakers = speakers(conn, run_id, &m.room_id)?;
     let said: i64 = conn.query_row(
         // What was looked up is something to talk about, not part of the talk.
@@ -375,9 +475,10 @@ fn listeners(conn: &Connection, run_id: &str, m: &MessageRecord, mentions: &[Str
     let looked_up = webaccess::scout_in(conn, run_id, &m.room_id)?.is_some_and(|s| named.contains(&s));
     let named = speakers.iter().filter(|(id, _)| named.contains(id)).count();
     let expected = if named > 0 || looked_up { named } else { speakers.len() } as i64;
-    let talk = Talk::of(room::room_settings(conn, run_id, &m.room_id)?.talk_length);
+    let settings = room::room_settings(conn, run_id, &m.room_id)?;
+    let talk = Talk::of(settings.talk_length);
     if said >= expected + talk.follow_ups + openers * talk.follow_ups {
-        return Ok(vec![]);
+        return Ok((vec![], None));
     }
     let waiting = {
         let mut st = conn.prepare("SELECT agent_id FROM jobs WHERE run_id=?1 AND room_id=?2 AND status='QUEUED' AND private_with IS NULL")?;
@@ -385,12 +486,23 @@ fn listeners(conn: &Connection, run_id: &str, m: &MessageRecord, mentions: &[Str
         v
     };
     // Those already waiting will see this message when their turn comes.
-    let mut free = speakers.into_iter().filter(|(id, _)| id != &m.author_id && !waiting.contains(id));
+    let everyone: Vec<String> = speakers.iter().filter(|(_, c)| c.uses_model()).map(|(id, _)| id.clone()).collect();
+    let free = speakers.into_iter().filter(|(id, _)| id != &m.author_id && !waiting.contains(id) && !not.contains(id));
     if !mentions.is_empty() {
         let all = mentions.iter().any(|x| x == "*");
-        return Ok(free.filter(|(id, _)| all || mentions.contains(id)).map(|(id, _)| id).collect());
+        return Ok((free.filter(|(id, _)| all || mentions.contains(id)).map(|(id, _)| id).collect(), None));
     }
-    Ok(if waiting.is_empty() { free.find(|(_, c)| c.uses_model()).map(|(id, _)| id).into_iter().collect() } else { vec![] })
+    if !waiting.is_empty() {
+        return Ok((vec![], None));
+    }
+    let mut able: Vec<String> = free.filter(|(_, c)| c.uses_model()).map(|(id, _)| id).collect();
+    if !settings.shuffle_order {
+        able.truncate(1);
+        return Ok((able, None));
+    }
+    let rests = rests(conn, run_id, human, said, &everyone)?.filter(|r| able.len() > 1 && able.contains(r));
+    able.retain(|id| rests.as_ref() != Some(id));
+    Ok((whose_turn(conn, run_id, m, everyone.len(), able, !not.is_empty())?.into_iter().collect(), rests))
 }
 
 /// Let one agent bring something up in an open chat that has gone quiet. Only shortly after the human
@@ -426,10 +538,11 @@ pub fn offer_opener(conn: &Connection, run_id: &str, now: i64) -> Result<Option<
         )?;
         let settings = room::room_settings(conn, run_id, &room_id)?;
         let talk = Talk::of(settings.talk_length);
-        if busy > 0 || !last.is_some_and(|t| (talk.quiet_ms..CHAT_OVER_MS).contains(&(now - t))) || openers_since(conn, run_id, &room_id, human)? >= talk.openers {
+        let word: i64 = conn.query_row("SELECT MAX(seq) FROM messages WHERE run_id=?1 AND room_id=?2 AND author_kind IN ('HUMAN','AGENT') AND visibility='ROOM_MEMBERS'", params![run_id, room_id], |r| r.get(0))?;
+        let quiet = quiet_for(conn, run_id, talk.quiet_ms, word)?;
+        if busy > 0 || !last.is_some_and(|t| (quiet..CHAT_OVER_MS).contains(&(now - t))) || openers_since(conn, run_id, &room_id, human)? >= talk.openers {
             continue;
         }
-        let word: i64 = conn.query_row("SELECT MAX(seq) FROM messages WHERE run_id=?1 AND room_id=?2 AND author_kind IN ('HUMAN','AGENT') AND visibility='ROOM_MEMBERS'", params![run_id, room_id], |r| r.get(0))?;
         if openers_since(conn, run_id, &room_id, word)? >= DRY {
             continue;
         }
@@ -490,7 +603,7 @@ pub fn on_message(conn: &Connection, run_id: &str, posted: &Posted) -> Result<Ve
     let settings = room::room_settings(conn, run_id, &m.room_id)?;
     crate::memory::on_message(conn, run_id, posted, &settings, &mentions)?;
     let open = public_commons && settings.open_chat;
-    let next = if open && m.author_kind == OriginKind::Agent { Some(listeners(conn, run_id, m, &mentions)?) } else { None };
+    let next = if open && m.author_kind == OriginKind::Agent { Some(listeners(conn, run_id, m, &mentions, &[])?) } else { None };
     // Naming someone asks them. Everyone else would only use up the model's time.
     let someone_named = author_is_human && mentions.iter().any(|x| x != crate::HUMAN_ID);
     if open && author_is_human {
@@ -525,9 +638,9 @@ pub fn on_message(conn: &Connection, run_id: &str, posted: &Posted) -> Result<Ve
                 Ok(()) => (true, if author_is_human { PRIO_HUMAN_DIRECT } else { PRIO_GROUP }, if direct { DIRECT } else { "mentioned" }),
                 Err(why) => (false, PRIO_AMBIENT, why),
             }
-        } else if let Some(next) = &next {
+        } else if let Some((next, rests)) = &next {
             let on = next.contains(rid);
-            (on, PRIO_GROUP, if on { CONVERSATION } else { "not next in the conversation" })
+            (on, PRIO_GROUP, if on { CONVERSATION } else if rests.as_ref() == Some(rid) { "listens for a few messages" } else { "not next in the conversation" })
         } else if direct {
             (true, if author_is_human { PRIO_HUMAN_DIRECT } else { PRIO_TASK }, DIRECT)
         } else if mentioned {
